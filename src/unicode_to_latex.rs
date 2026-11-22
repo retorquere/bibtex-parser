@@ -7,6 +7,7 @@ use serde::Serialize;
 use std::sync::OnceLock;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use wasm_bindgen::prelude::*;
+use tl::{parse, HTMLTag, Node, NodeHandle, Parser, ParserOptions};
 
 /// The two TeX output modes; conversion starts in text mode.
 #[derive(Clone, Copy, PartialEq)]
@@ -521,6 +522,127 @@ impl Transform {
     Some(TeXChar::in_mode(mode, tex))
   }
 
+  pub fn html_to_latex(&self, html: &str, options: &mut TranslateOptions, biblatex: bool) -> String {
+    fn traverse(handle: &NodeHandle, parser: &Parser, options: &mut TranslateOptions, latex: &mut String) {
+        let Some(node) = handle.get(parser) else { return };
+        match node {
+            Node::Tag(tag) => tag(tag, parser),
+            Node::Raw(bytes) => {
+                latex.push_str(self.tolatex(bytes.as_utf8_str().as_ref(), options).as_ref());
+            }
+            Node::Comment(_) => {}
+        }
+    }
+
+    fn tag(tag: &HTMLTag, parser: &Parser, options: &mut TranslateOptions, latex: &mut String, biblatex: bool) {
+        let name = tag.name().as_utf8_str().as_ref()
+        let mut nocase = false;
+        let mut smallcaps = false;
+
+        let (prefix, suffix) = match name {
+            "i" | "em" | "italic" | "emphasis" => if biblatex { ("\\mkbibemph{", "}") } else { ("\\emph{", "}") },
+
+            "b" | "strong" => ("\\textbf{", "}"),
+
+            "tt" | "code" => ("\\texttt{", "}"),
+
+            "a" => {
+                let href = tag
+                    .attributes()
+                    .get("href")
+                    .flatten()
+                    .map(|b| b.as_utf8_str())
+                    .filter(|s| !s.is_empty());
+
+                if let Some(href) = href {
+                    let escaped = href
+                        .replace(['{', '}'], "")
+                        .replace('\\', r"\\")
+                        .replace('%', r"\%")
+                        .replace('#', r"\#");
+                    (format!(r"\href{{{escaped}}}{{"), "}".to_string())
+                }
+                else {
+                    (String::new(), String::new())
+                }
+            },
+
+            "sup" => ( "\\textsuperscript{", "}" ),
+            "sub" => ( "\\textsubscript{", "}" ),
+
+            "br" => {
+                // line-breaks on empty line makes LaTeX sad
+                let prefix = if !latex.is_empty() && !latex.ends_with("\n") { "\\\\" } else { "" }
+                ( format!("{{prefix}}\n"), "" )
+            },
+
+            "p" | "div" | "table" | "tr" => ( "\n\\par\n", "\n\\par\n" ),
+            "td" | "th" =>  (String::new(), String::new()),
+
+            "ol" => ( "\n\n\\begin{enumerate}\n", "\n\n\\end{enumerate}\n" ),
+            "ul" => ( "\n\n\\begin{itemize}\n", "\n\n\\end{itemize}\n" ),
+            "li" => ( "\n\\item ", "" ),
+
+            "sc" => {
+                smallcaps = true;
+                (String::new(), String::new())
+            }
+
+            "nc" => {
+                nocase = true;
+                (String::new(), String::new())
+            }
+
+            "span" => {
+                let class = tag
+                    .attributes()
+                    .get("class")
+                    .flatten()
+                    .map(|b| b.as_utf8_str())
+                    .filter(|s| !s.is_empty());
+                if let Some(class) = class {
+                    let classes: Vec<&str> = class.split(",").collect();
+                    for class in classes {
+                        match class {
+                            "nocase" { nocase = true; }
+                            "smallcaps" | "small-caps" { smallcaps = true; }
+                        }
+                    }
+                }
+
+                (String::new(), String::new())
+            }
+
+            "address" => (String::new(), String::new()), // take only contents
+
+            "header" | "section" => (String::new(), String::new()), // not really a good analogue for this
+
+            "#comment" | "#document" | "#document-fragment" | "tbody" | "html" | "head" | "body" => (String::new(), String::new()),
+
+            _ => {
+              if let Some(level) = name.strip_prefix('h').filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).and_then(|rest| rest.parse::<usize>().ok()) {
+                  let subs = "sub".repeat(level.saturating_sub(1));
+                  ( format!("\n\n\\{subs}section{{"), "}\n\n".to_string() )
+              }
+              else {
+                  eprintln!("unexpected tag '{name}'");
+                  (String::new(), String::new())
+              },
+        };
+        latex.push_str(prefix);
+        for child in tag.children().top().iter() {
+            traverse(child, parser, options, latex);
+        }
+        latex.push_str(suffix);
+    }
+
+    let dom = parse(html, ParserOptions::default()).unwrap();
+    let parser = dom.parser();
+    for handle in dom.children() {
+        traverse(handle, dom.parser());
+    }
+  }
+
   /// Transform NFD input to NFC LaTeX, accumulating package suggestions in options.
   pub fn tolatex(&self, text: &str, options: &mut TranslateOptions) -> String {
     // Output starts in text mode; each mapping may require switching modes.
@@ -610,7 +732,7 @@ impl Transform {
 /// Thin WASM boundary for direct JavaScript calls and the convenience adapter.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub struct RawTransform(Transform);
+pub struct JsTransform(Transform);
 
 #[cfg(target_arch = "wasm32")]
 #[derive(Serialize)]
@@ -621,10 +743,10 @@ struct TranslationResult {
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-impl RawTransform {
+impl JsTransform {
   /// Deserialize mapping options once, then retain the Rust transformer in WASM.
   #[wasm_bindgen(constructor)]
-  pub fn new(mode: &str, options: JsValue) -> Result<RawTransform, JsError> {
+  pub fn new(mode: &str, options: JsValue) -> Result<JsTransform, JsError> {
     let options = serde_wasm_bindgen::from_value(options).map_err(|error| JsError::new(&error.to_string()))?;
     Ok(Self(Transform::new(mode, options).map_err(|error| JsError::new(&error))?))
   }
