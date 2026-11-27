@@ -272,22 +272,29 @@ fn permutations(characters: &[char]) -> Vec<Vec<char>> {
   }
 }
 
-/// Borrow the original matcher's tie, combined, or single-character captures.
-#[derive(Default)]
-struct InputUnit<'a> {
-  matched: &'a str,
-  tie: Option<&'a str>,
-  combined: Option<&'a str>,
-  single: &'a str,
-  base: &'a str,
-  marks: &'a str,
+/// One input chunk translated as a whole, classified by the rule that matched it.
+#[derive(Clone, Copy)]
+enum Atom<'a> {
+  Tie(&'a str),
+  Combined { matched: &'a str, base: &'a str, marks: &'a str },
+  Single(&'a str),
+}
+
+impl<'a> Atom<'a> {
+  /// Return the complete source slice consumed by this atom.
+  fn matched(self) -> &'a str {
+    match self {
+      Self::Tie(text) | Self::Single(text) => text,
+      Self::Combined { matched, .. } => matched,
+    }
+  }
 }
 
 /// Scan NFD input without allocating captures; skip unmatched line terminators.
-struct InputUnits<'a>(&'a str);
+struct Atoms<'a>(&'a str);
 
-impl<'a> Iterator for InputUnits<'a> {
-  type Item = InputUnit<'a>;
+impl<'a> Iterator for Atoms<'a> {
+  type Item = Atom<'a>;
 
   /// Prefer the special tie, then an optional base plus marks, then a JS-dot character.
   fn next(&mut self) -> Option<Self::Item> {
@@ -297,30 +304,30 @@ impl<'a> Iterator for InputUnits<'a> {
     loop {
       let remaining = self.0;
       let first = remaining.chars().next()?;
-      let mut unit = InputUnit::default();
-      if remaining.starts_with(TIE) {
-        unit.matched = &remaining[..TIE.len()];
-        unit.tie = Some(unit.matched);
+      let unit = if remaining.starts_with(TIE) {
+        Atom::Tie(&remaining[..TIE.len()])
       } else {
         let base_end = if is_combining_mark(first) { 0 } else { first.len_utf8() };
-        let marks_end = remaining[base_end..]
-          .char_indices()
-          .take_while(|(_, character)| is_combining_mark(*character))
-          .last()
-          .map_or(base_end, |(index, character)| base_end + index + character.len_utf8());
+        let mut marks_end = base_end;
+        for (index, character) in remaining[base_end..].char_indices() {
+          if !is_combining_mark(character) {
+            break;
+          }
+          marks_end = base_end + index + character.len_utf8();
+        }
         if marks_end > base_end {
           // A terminator can be a base when marks follow it, unlike a lone terminator.
-          unit.matched = &remaining[..marks_end];
-          unit.combined = Some(unit.matched);
-          unit.base = &remaining[..base_end];
-          unit.marks = &remaining[base_end..marks_end];
+          Atom::Combined {
+            matched: &remaining[..marks_end],
+            base: &remaining[..base_end],
+            marks: &remaining[base_end..marks_end],
+          }
         } else {
-          unit.matched = &remaining[..first.len_utf8()];
-          unit.single = unit.matched;
+          Atom::Single(&remaining[..first.len_utf8()])
         }
-      }
-      self.0 = &remaining[unit.matched.len()..];
-      if unit.combined.is_none() && unit.tie.is_none() && js_line_terminator(first) {
+      };
+      self.0 = &remaining[unit.matched().len()..];
+      if matches!(unit, Atom::Single(_)) && js_line_terminator(first) {
         continue;
       }
       return Some(unit);
@@ -535,35 +542,38 @@ impl Transform {
     let mut latex = String::new();
     // ccc = combining character code(s)
     // Capture either the special tie sequence, a base plus combining character codes, or one character.
-    for InputUnit { matched, single, tie, combined, base, marks } in InputUnits(&text.nfd().collect::<String>()) {
-      let mapped = if self.minimal {
-        // Minimal mode intentionally performs only direct per-character table lookups.
-        self.map.get(single).cloned()
-      } else if tie.is_some_and(|tie| !self.map.contains_key(tie)) {
-        // The tie sequence has a readable fallback when no explicit tie mapping exists.
-        Some(TeXChar::in_mode(Mode::Text, "ia".into()))
-      } else if let Some(entry) = tie.and_then(|key| self.map.get(key)).or_else(|| combined.and_then(|key| self.map.get(key))).or_else(|| self.map.get(single)) {
-        // Exact full-sequence mappings take precedence over decomposing and composing marks.
-        Some(entry.clone())
-      } else if combined.is_some() {
-        // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
-        // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
-        let marks: Vec<char> = marks.chars().collect();
-        let base = self.map.get(base).cloned().unwrap_or_else(|| TeXChar {
-          text: Some(base.into()),
-          math: Some(base.into()),
-          ..TeXChar::default()
-        });
-        // Consume the longest prefix that can be mapped, leaving remaining marks for sequential application.
-        let permutations = permutations(&marks);
-        let resolved = (0..=marks.len())
-          .rev()
-          .find_map(|length| permutations.iter().find_map(|order| self.apply(&base, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
-        let (entry, remaining) = resolved.unwrap_or((base, marks));
-        remaining.into_iter().try_fold(entry, |entry, mark| self.apply(&entry, &mark.to_string()))
-      } else {
-        // No known mapping path applies; preserve the original matched input below.
-        None
+    for unit in Atoms(&text.nfd().collect::<String>()) {
+      let matched = unit.matched();
+      let mapped = match unit {
+        Atom::Single(single) => self.map.get(single).cloned(),
+        Atom::Tie(_) if self.minimal => None,
+        Atom::Tie(tie) => {
+          // The tie sequence has a readable fallback when no explicit tie mapping exists.
+          Some(self.map.get(tie).cloned().unwrap_or_else(|| TeXChar::in_mode(Mode::Text, "ia".into())))
+        }
+        Atom::Combined { .. } if self.minimal => None,
+        Atom::Combined { matched, base, marks } => {
+          if let Some(entry) = self.map.get(matched) {
+            // Exact full-sequence mappings take precedence over decomposing and composing marks.
+            Some(entry.clone())
+          } else {
+            // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
+            // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
+            let marks: Vec<char> = marks.chars().collect();
+            let base = self.map.get(base).cloned().unwrap_or_else(|| TeXChar {
+              text: Some(base.into()),
+              math: Some(base.into()),
+              ..TeXChar::default()
+            });
+            // Consume the longest prefix that can be mapped, leaving remaining marks for sequential application.
+            let permutations = permutations(&marks);
+            let resolved = (0..=marks.len())
+              .rev()
+              .find_map(|length| permutations.iter().find_map(|order| self.apply(&base, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
+            let (entry, remaining) = resolved.unwrap_or((base, marks));
+            remaining.into_iter().try_fold(entry, |entry, mark| self.apply(&entry, &mark.to_string()))
+          }
+        }
       };
       // Preserve unsupported characters verbatim rather than dropping them.
       let mapped = mapped.unwrap_or_else(|| TeXChar::in_mode(Mode::Text, matched.into()));
@@ -678,5 +688,21 @@ mod tests {
     assert_eq!(replace_macro_spacers("\\S\0 next\0, x\0y\0"), "\\S{} next, x y");
     assert_eq!(replace_macro_spacers("\0\u{feff}\0\u{0085}\0\0x"), "{}\u{feff} \u{0085} x");
     assert_eq!(replace_macro_spacers("\0\0 "), "{} ");
+  }
+
+  /// Preserve special and combining atoms while skipping only lone line terminators.
+  #[test]
+  fn atoms() {
+    let tie = "i\u{fe20}a\u{fe21}";
+    let combined = "e\u{0301}";
+    let marked_terminator = "\n\u{0308}";
+    let input = format!("{tie}{combined}\n{marked_terminator}x");
+    let units: Vec<_> = Atoms(&input).collect();
+
+    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, combined, marked_terminator, "x"]);
+    assert!(matches!(units[0], Atom::Tie(_)));
+    assert!(matches!(units[1], Atom::Combined { .. }));
+    assert!(matches!(units[2], Atom::Combined { .. }));
+    assert!(matches!(units[3], Atom::Single(_)));
   }
 }
