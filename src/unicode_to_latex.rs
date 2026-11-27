@@ -16,6 +16,49 @@ enum Mode {
   Math,
 }
 
+/// Conversion mode
+#[derive(Clone, Copy, PartialEq)]
+enum Markup {
+  None,
+  Minimal,
+  Full,
+}
+
+use regex::{Captures, Regex};
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+pub struct Mininal;
+
+impl Mininal {
+  const tag: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"<(/?)([^<>]*)>").unwrap()
+  });
+
+  const allowed: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(pre|emphasis|span|nc|sc|i|b|sup|sub|script)($|\s)").unwrap()
+  });
+
+  pub fn sanitize(source: &str) -> String {
+    let source = source.replace('&', "&amp;");
+
+    Self::tag
+      .replace_all(&source, |caps: &Captures| -> Cow<'_, str> {
+        let full_match = &caps[0];
+        let body = &caps[2];
+
+        if Self::allowed.is_match(body) {
+          Cow::Borrowed(full_match)
+        }
+        else {
+          Cow::Owned(full_match.replace('<', "&lt;").replace('>', "&gt;"))
+        }
+      })
+      .into_owned()
+  }
+}
+
+
 /// A loaded entry in the character tables.
 #[derive(Clone, Debug, Deserialize)]
 struct LoadedChar {
@@ -116,6 +159,7 @@ pub struct TranslateOptions {
   pub bracemath: bool,
   pub preservemacrospacers: bool,
   pub packages: IndexSet<String>,
+  pub markup: Markup,
 }
 
 impl Mode {
@@ -393,7 +437,12 @@ pub struct Transform {
   map: CharMap,
   creator: bool,
   minimal: bool,
+  options: TranslateOptions,
 }
+
+use regex::{Captures, Regex};
+use std::borrow::Cow;
+use std::sync::LazyLock;
 
 impl Transform {
   /// Load package layers before preferences, ASCII overrides, and custom entries.
@@ -522,7 +571,7 @@ impl Transform {
     Some(TeXChar::in_mode(mode, tex))
   }
 
-  pub fn html_to_latex(&self, html: &str, options: &mut TranslateOptions, biblatex: bool) -> String {
+  fn html_to_latex(&self, html: &str, options: &mut TranslateOptions, biblatex: bool) -> String {
     fn traverse(handle: &NodeHandle, parser: &Parser, options: &mut TranslateOptions, latex: &mut String) {
         let Some(node) = handle.get(parser) else { return };
         match node {
@@ -645,6 +694,20 @@ impl Transform {
 
   /// Transform NFD input to NFC LaTeX, accumulating package suggestions in options.
   pub fn tolatex(&self, text: &str, options: &mut TranslateOptions) -> String {
+    self.options = options
+
+    match options.markup {
+      Markup::Full => {
+        return self.html_to_latex(text, &options);
+      }
+      Markup::Minimal => {
+        return self.html_to_latex(Minimal.sanitize(text), &options);
+      })
+      }
+      Markup::None => {
+      }
+    }
+
     // Output starts in text mode; each mapping may require switching modes.
     let mut mode = Mode::Text;
     // Delimiters used when switching into each mode, optionally protected by braces.
@@ -661,13 +724,16 @@ impl Transform {
       let mapped = if self.minimal {
         // Minimal mode intentionally performs only direct per-character table lookups.
         self.map.get(single).cloned()
-      } else if tie.is_some_and(|tie| !self.map.contains_key(tie)) {
+      }
+      else if tie.is_some_and(|tie| !self.map.contains_key(tie)) {
         // The tie sequence has a readable fallback when no explicit tie mapping exists.
         Some(TeXChar::in_mode(Mode::Text, "ia".into()))
-      } else if let Some(entry) = tie.and_then(|key| self.map.get(key)).or_else(|| combined.and_then(|key| self.map.get(key))).or_else(|| self.map.get(single)) {
+      }
+      else if let Some(entry) = tie.and_then(|key| self.map.get(key)).or_else(|| combined.and_then(|key| self.map.get(key))).or_else(|| self.map.get(single)) {
         // Exact full-sequence mappings take precedence over decomposing and composing marks.
         Some(entry.clone())
-      } else if combined.is_some() {
+      }
+      else if combined.is_some() {
         // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
         // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
         let marks: Vec<char> = marks.chars().collect();
@@ -683,10 +749,12 @@ impl Transform {
           .find_map(|length| permutations.iter().find_map(|order| self.apply(&base, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
         let (entry, remaining) = resolved.unwrap_or((base, marks));
         remaining.into_iter().try_fold(entry, |entry, mark| self.apply(&entry, &mark.to_string()))
-      } else {
+      }
+      else {
         // No known mapping path applies; preserve the original matched input below.
         None
       };
+
       // Preserve unsupported characters verbatim rather than dropping them.
       let mapped = mapped.unwrap_or_else(|| TeXChar::in_mode(Mode::Text, matched.into()));
       // in and out of math mode
