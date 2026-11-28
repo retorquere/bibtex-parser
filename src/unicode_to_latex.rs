@@ -172,9 +172,7 @@ fn ends_control_word(text: &str) -> bool {
   text.rsplit_once('\\').is_some_and(|(_, command)| !command.is_empty() && command.bytes().all(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'0' | b'1')))
 }
 
-/// Match JavaScript's dot exclusions without excluding other Unicode whitespace.
 fn is_line_terminator(character: char) -> bool {
-  // Original regex atom: . (without the s flag)
   matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
@@ -266,14 +264,14 @@ fn permutations(characters: &[char]) -> Vec<Vec<char>> {
 
 /// One input chunk translated as a whole, classified by the rule that matched it.
 #[derive(Clone, Copy)]
-enum Atom<'a> {
+enum Char<'a> {
   Tie(&'a str),
   Combined { matched: &'a str, base: &'a str, marks: &'a str },
   Single(&'a str),
 }
 
-impl<'a> Atom<'a> {
-  /// Return the complete source slice consumed by this atom.
+impl<'a> Char<'a> {
+  /// Return the complete source slice consumed by this char.
   fn matched(self) -> &'a str {
     match self {
       Self::Tie(text) | Self::Single(text) => text,
@@ -282,24 +280,24 @@ impl<'a> Atom<'a> {
   }
 }
 
-/// Scan every NFD input character into atoms without allocating captures.
-struct Atoms<'a>(&'a str);
+/// Scan every NFD input character into combined chars without allocating captures.
+struct Chars<'a>(&'a str);
 
-impl<'a> Iterator for Atoms<'a> {
-  type Item = Atom<'a>;
+impl<'a> Iterator for Chars<'a> {
+  type Item = Char<'a>;
 
   /// Prefer the special tie, then an optional base plus marks; keep line terminators separate.
   fn next(&mut self) -> Option<Self::Item> {
-    // Unlike the original regex, preserve line terminators as standalone atoms:
+    // Unlike the original regex, preserve line terminators as standalone chars:
     // /(?<match>(?<tie>i\uFE20a\uFE21)|(?<combined>(?<base>[^\p{M}]?)(?<cccs>\p{M}+))|(?<single>.))/gu
     const TIE: &str = "i\u{fe20}a\u{fe21}";
     let remaining = self.0;
     let first = remaining.chars().next()?;
     let unit = if remaining.starts_with(TIE) {
-      Atom::Tie(&remaining[..TIE.len()])
+      Char::Tie(&remaining[..TIE.len()])
     } else if is_line_terminator(first) {
       // Marks must not attach across a line boundary or use the terminator as a base.
-      Atom::Single(&remaining[..first.len_utf8()])
+      Char::Single(&remaining[..first.len_utf8()])
     } else {
       let base_end = if is_combining_mark(first) { 0 } else { first.len_utf8() };
       let mut marks_end = base_end;
@@ -310,13 +308,13 @@ impl<'a> Iterator for Atoms<'a> {
         marks_end = base_end + index + character.len_utf8();
       }
       if marks_end > base_end {
-        Atom::Combined {
+        Char::Combined {
           matched: &remaining[..marks_end],
           base: &remaining[..base_end],
           marks: &remaining[base_end..marks_end],
         }
       } else {
-        Atom::Single(&remaining[..first.len_utf8()])
+        Char::Single(&remaining[..first.len_utf8()])
       }
     };
     self.0 = &remaining[unit.matched().len()..];
@@ -531,17 +529,17 @@ impl Transform {
     let mut latex = String::new();
     // ccc = combining character code(s)
     // Capture either the special tie sequence, a base plus combining character codes, or one character.
-    for unit in Atoms(&text.nfd().collect::<String>()) {
+    for unit in Chars(&text.nfd().collect::<String>()) {
       let matched = unit.matched();
       let mapped = match unit {
-        Atom::Single(single) => self.map.get(single).cloned(),
-        Atom::Tie(_) if self.minimal => None,
-        Atom::Tie(tie) => {
+        Char::Single(single) => self.map.get(single).cloned(),
+        Char::Tie(_) if self.minimal => None,
+        Char::Tie(tie) => {
           // The tie sequence has a readable fallback when no explicit tie mapping exists.
           Some(self.map.get(tie).cloned().unwrap_or_else(|| TeXChar::in_mode(Mode::Text, "ia".into())))
         }
-        Atom::Combined { .. } if self.minimal => None,
-        Atom::Combined { matched, base, marks } => {
+        Char::Combined { .. } if self.minimal => None,
+        Char::Combined { matched, base, marks } => {
           if let Some(entry) = self.map.get(matched) {
             // Exact full-sequence mappings take precedence over decomposing and composing marks.
             Some(entry.clone())
@@ -680,31 +678,31 @@ mod tests {
     assert_eq!(replace_macro_spacers("\0\0 "), "{} ");
   }
 
-  /// Preserve special and combining atoms as well as standalone line terminators.
+  /// Preserve special and combining chars as well as standalone line terminators.
   #[test]
-  fn atoms() {
+  fn chars() {
     let tie = "i\u{fe20}a\u{fe21}";
     let combined = "e\u{0301}";
     let input = format!("{tie}{combined}\nx\r\u{2028}\u{2029}");
-    let units: Vec<_> = Atoms(&input).collect();
+    let units: Vec<_> = Chars(&input).collect();
 
     assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, combined, "\n", "x", "\r", "\u{2028}", "\u{2029}"]);
-    assert!(matches!(units[0], Atom::Tie(_)));
-    assert!(matches!(units[1], Atom::Combined { .. }));
-    assert!(matches!(units[2], Atom::Single(_)));
-    assert!(matches!(units[3], Atom::Single(_)));
+    assert!(matches!(units[0], Char::Tie(_)));
+    assert!(matches!(units[1], Char::Combined { .. }));
+    assert!(matches!(units[2], Char::Single(_)));
+    assert!(matches!(units[3], Char::Single(_)));
   }
 
-  /// Keep marks after each line terminator in a separate atom without a base.
+  /// Keep marks after each line terminator in a separate chars without a base.
   #[test]
   fn marks_after_line_terminators() {
     for terminator in ["\n", "\r", "\u{2028}", "\u{2029}"] {
       let input = format!("e{terminator}\u{0308}\u{0301}x");
-      let units: Vec<_> = Atoms(&input).collect();
+      let units: Vec<_> = Chars(&input).collect();
 
       assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), ["e", terminator, "\u{0308}\u{0301}", "x"]);
-      assert!(matches!(units[1], Atom::Single(text) if text == terminator));
-      assert!(matches!(units[2], Atom::Combined { base: "", marks: "\u{0308}\u{0301}", .. }));
+      assert!(matches!(units[1], Char::Single(text) if text == terminator));
+      assert!(matches!(units[2], Char::Combined { base: "", marks: "\u{0308}\u{0301}", .. }));
     }
   }
 }
