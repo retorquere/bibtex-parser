@@ -43,7 +43,7 @@ anyhow = "1.0.104"
 csv = "1.4.0"
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sxd-document = "0.3.2"
