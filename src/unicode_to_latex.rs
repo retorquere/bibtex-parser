@@ -173,7 +173,7 @@ fn ends_control_word(text: &str) -> bool {
 }
 
 /// Match JavaScript's dot exclusions without excluding other Unicode whitespace.
-fn js_line_terminator(character: char) -> bool {
+fn is_line_terminator(character: char) -> bool {
   // Original regex atom: . (without the s flag)
   matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
@@ -188,7 +188,7 @@ fn grouped_accent(text: &str) -> bool {
     return false;
   }
   let argument = &text[2..];
-  (argument.starts_with('{') && argument.ends_with('}') && !argument.chars().any(js_line_terminator)) || is_control_word(argument)
+  (argument.starts_with('{') && argument.ends_with('}') && !argument.chars().any(is_line_terminator)) || is_control_word(argument)
 }
 
 /// Identify the creator forms that must count as one BibTeX character.
@@ -207,14 +207,6 @@ fn creator_group(text: &str) -> bool {
     || ends_control_word(text)
 }
 
-/// Match ECMAScript whitespace, including BOM but excluding Unicode NEL.
-fn js_whitespace(character: char) -> bool {
-  // Original regex atom: \s
-  matches!(character, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' |
-        '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' |
-        '\u{205f}' | '\u{3000}' | '\u{feff}')
-}
-
 /// Replace internal macro-boundary markers with TeX-safe spacing or grouping.
 #[wasm_bindgen]
 pub fn replace_macro_spacers(latex: &str) -> String {
@@ -228,7 +220,7 @@ pub fn replace_macro_spacers(latex: &str) -> String {
   let mut grouped = String::with_capacity(latex.len());
   let mut characters = latex.chars().peekable();
   while let Some(character) = characters.next() {
-    if character == '\0' && characters.peek().is_some_and(|next| js_whitespace(*next)) {
+    if character == '\0' && characters.peek().is_some_and(|next| next.is_whitespace()) {
       grouped.push_str("{}");
       grouped.push(characters.next().unwrap());
     } else {
@@ -290,48 +282,45 @@ impl<'a> Atom<'a> {
   }
 }
 
-/// Scan NFD input without allocating captures; skip unmatched line terminators.
+/// Scan every NFD input character into atoms without allocating captures.
 struct Atoms<'a>(&'a str);
 
 impl<'a> Iterator for Atoms<'a> {
   type Item = Atom<'a>;
 
-  /// Prefer the special tie, then an optional base plus marks, then a JS-dot character.
+  /// Prefer the special tie, then an optional base plus marks; keep line terminators separate.
   fn next(&mut self) -> Option<Self::Item> {
-    // Original regex:
+    // Unlike the original regex, preserve line terminators as standalone atoms:
     // /(?<match>(?<tie>i\uFE20a\uFE21)|(?<combined>(?<base>[^\p{M}]?)(?<cccs>\p{M}+))|(?<single>.))/gu
     const TIE: &str = "i\u{fe20}a\u{fe21}";
-    loop {
-      let remaining = self.0;
-      let first = remaining.chars().next()?;
-      let unit = if remaining.starts_with(TIE) {
-        Atom::Tie(&remaining[..TIE.len()])
-      } else {
-        let base_end = if is_combining_mark(first) { 0 } else { first.len_utf8() };
-        let mut marks_end = base_end;
-        for (index, character) in remaining[base_end..].char_indices() {
-          if !is_combining_mark(character) {
-            break;
-          }
-          marks_end = base_end + index + character.len_utf8();
+    let remaining = self.0;
+    let first = remaining.chars().next()?;
+    let unit = if remaining.starts_with(TIE) {
+      Atom::Tie(&remaining[..TIE.len()])
+    } else if is_line_terminator(first) {
+      // Marks must not attach across a line boundary or use the terminator as a base.
+      Atom::Single(&remaining[..first.len_utf8()])
+    } else {
+      let base_end = if is_combining_mark(first) { 0 } else { first.len_utf8() };
+      let mut marks_end = base_end;
+      for (index, character) in remaining[base_end..].char_indices() {
+        if !is_combining_mark(character) {
+          break;
         }
-        if marks_end > base_end {
-          // A terminator can be a base when marks follow it, unlike a lone terminator.
-          Atom::Combined {
-            matched: &remaining[..marks_end],
-            base: &remaining[..base_end],
-            marks: &remaining[base_end..marks_end],
-          }
-        } else {
-          Atom::Single(&remaining[..first.len_utf8()])
-        }
-      };
-      self.0 = &remaining[unit.matched().len()..];
-      if matches!(unit, Atom::Single(_)) && js_line_terminator(first) {
-        continue;
+        marks_end = base_end + index + character.len_utf8();
       }
-      return Some(unit);
-    }
+      if marks_end > base_end {
+        Atom::Combined {
+          matched: &remaining[..marks_end],
+          base: &remaining[..base_end],
+          marks: &remaining[base_end..marks_end],
+        }
+      } else {
+        Atom::Single(&remaining[..first.len_utf8()])
+      }
+    };
+    self.0 = &remaining[unit.matched().len()..];
+    Some(unit)
   }
 }
 
@@ -352,7 +341,7 @@ fn unpack_script(latex: &mut String) {
     return;
   };
   // JS's non-Unicode dot matches a single UTF-16 code unit, not an astral scalar.
-  if argument.len_utf16() != 1 || js_line_terminator(argument) {
+  if argument.len_utf16() != 1 || is_line_terminator(argument) {
     return;
   }
   let argument_start = content.len() - argument.len_utf8();
@@ -374,7 +363,7 @@ fn merge_scripts(latex: &mut String) {
   let Some(argument) = content.chars().next_back() else {
     return;
   };
-  if argument.len_utf16() != 1 || js_line_terminator(argument) {
+  if argument.len_utf16() != 1 || is_line_terminator(argument) {
     return;
   }
   let argument_start = content.len() - argument.len_utf8();
@@ -666,7 +655,8 @@ mod tests {
       ("biblatex", "££p", "\\pounds\\pounds p"),
       ("biblatex", "K\u{0305}", "$\\overline K$"),
       ("bibtex-creator", "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\'{\\u a}}ng"),
-      ("biblatex", "a\nb\rc\u{2028}d", "abcd"),
+      ("biblatex", "hello\nworld", "hello\nworld"),
+      ("biblatex", "a\r\nb\rc", "a\r\nb\rc"),
       ("minimal", "ñ", "ñ"),
     ] {
       assert_eq!(Transform::new(mode, MapOptions::default()).unwrap().tolatex(input, &mut TranslateOptions::default()), expected);
@@ -682,27 +672,39 @@ mod tests {
     assert_eq!(actual, expected);
   }
 
-  /// Match JS whitespace and ordered replacement behavior for adjacent markers.
+  /// Recognize Unicode whitespace and preserve ordered replacement behavior for adjacent markers.
   #[test]
   fn macro_spacers() {
     assert_eq!(replace_macro_spacers("\\S\0 next\0, x\0y\0"), "\\S{} next, x y");
-    assert_eq!(replace_macro_spacers("\0\u{feff}\0\u{0085}\0\0x"), "{}\u{feff} \u{0085} x");
+    assert_eq!(replace_macro_spacers("\0\u{feff}\0\u{0085}\0\0x"), " \u{feff}{}\u{0085} x");
     assert_eq!(replace_macro_spacers("\0\0 "), "{} ");
   }
 
-  /// Preserve special and combining atoms while skipping only lone line terminators.
+  /// Preserve special and combining atoms as well as standalone line terminators.
   #[test]
   fn atoms() {
     let tie = "i\u{fe20}a\u{fe21}";
     let combined = "e\u{0301}";
-    let marked_terminator = "\n\u{0308}";
-    let input = format!("{tie}{combined}\n{marked_terminator}x");
+    let input = format!("{tie}{combined}\nx\r\u{2028}\u{2029}");
     let units: Vec<_> = Atoms(&input).collect();
 
-    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, combined, marked_terminator, "x"]);
+    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, combined, "\n", "x", "\r", "\u{2028}", "\u{2029}"]);
     assert!(matches!(units[0], Atom::Tie(_)));
     assert!(matches!(units[1], Atom::Combined { .. }));
-    assert!(matches!(units[2], Atom::Combined { .. }));
+    assert!(matches!(units[2], Atom::Single(_)));
     assert!(matches!(units[3], Atom::Single(_)));
+  }
+
+  /// Keep marks after each line terminator in a separate atom without a base.
+  #[test]
+  fn marks_after_line_terminators() {
+    for terminator in ["\n", "\r", "\u{2028}", "\u{2029}"] {
+      let input = format!("e{terminator}\u{0308}\u{0301}x");
+      let units: Vec<_> = Atoms(&input).collect();
+
+      assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), ["e", terminator, "\u{0308}\u{0301}", "x"]);
+      assert!(matches!(units[1], Atom::Single(text) if text == terminator));
+      assert!(matches!(units[2], Atom::Combined { base: "", marks: "\u{0308}\u{0301}", .. }));
+    }
   }
 }
