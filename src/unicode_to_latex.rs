@@ -15,6 +15,15 @@ enum Mode {
   Text,
   Math,
 }
+impl Mode {
+  /// Return the opposite mode when the current representation is unavailable.
+  fn other(self) -> Self {
+    match self {
+      Self::Text => Self::Math,
+      Self::Math => Self::Text,
+    }
+  }
+}
 
 /// Conversion mode
 #[derive(Clone, Copy, PartialEq)]
@@ -160,16 +169,6 @@ pub struct TranslateOptions {
   pub preservemacrospacers: bool,
   pub packages: IndexSet<String>,
   pub markup: Markup,
-}
-
-impl Mode {
-  /// Return the opposite mode when the current representation is unavailable.
-  fn other(self) -> Self {
-    match self {
-      Self::Text => Self::Math,
-      Self::Math => Self::Text,
-    }
-  }
 }
 
 impl From<LoadedChar> for TeXChar {
