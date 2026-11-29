@@ -82,12 +82,19 @@ The parser exposes the same Unicode-to-LaTeX converter:
 ```rust
 use bibtex_parser::{MapOptions, Transform, TranslateOptions};
 
-fn main() {
+fn main() -> Result<(), String> {
     let transform = Transform::new("biblatex", MapOptions::default())?;
-    let latex = transform.tolatex("Overall Normalization → Reactions", &mut TranslateOptions::default());
+    let mut converter = transform.with_options(TranslateOptions::default());
+    let latex = converter.tolatex("Overall Normalization → Reactions");
     println!("{}", latex);  // Output with LaTeX commands
+    // converter.packages() returns package suggestions accumulated across calls.
+    Ok(())
 }
 ```
+
+`with_options` creates a context that borrows the transform's character map, with
+independent, fixed translation options. Package suggestions accumulate in the context
+across calls; cloning a context copies its current suggestions.
 
 Supported styles:
 - `"biblatex"` – Modern BibLaTeX style

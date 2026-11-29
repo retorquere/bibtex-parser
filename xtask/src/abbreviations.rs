@@ -207,7 +207,7 @@ impl Abbreviations {
     if abbr.starts_with('#') && abbr.ends_with('#') {
       abbr = abbr[1..abbr.len() - 2].to_string();
       if !full.contains('"') && accept(&abbr, full) {
-        let latex = self.translator.tolatex(full, &mut TranslateOptions::default());
+        let latex = self.translator.with_options(TranslateOptions::default()).tolatex(full);
         self.strings += &format!("@string{{{} = \"{}\"}}\n", abbr, latex);
       }
     }
