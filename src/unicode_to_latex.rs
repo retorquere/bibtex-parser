@@ -118,12 +118,11 @@ pub struct MapOptions {
   pub charmap: Option<CharMap>,
 }
 
-/// Math grouping, internal separator preservation, and accumulated package hints.
+/// Math grouping and internal separator preservation.
 #[derive(Clone, Debug, Default)]
 pub struct TranslateOptions {
   pub bracemath: bool,
   pub preservemacrospacers: bool,
-  pub packages: IndexSet<String>,
 }
 
 impl From<LoadedChar> for TeXChar {
@@ -392,6 +391,8 @@ pub struct Transform {
 pub struct Translation<'a> {
   transform: &'a Transform,
   options: TranslateOptions,
+  /// Package hints accumulated across calls to `tolatex`.
+  pub packages: IndexSet<String>,
 }
 
 impl Transform {
@@ -453,7 +454,7 @@ impl Transform {
 
   /// Create a translation context that borrows this map and owns its options.
   pub fn with_options(&self, options: TranslateOptions) -> Translation<'_> {
-    Translation { transform: self, options }
+    Translation { transform: self, options, packages: IndexSet::new() }
   }
 
   /// Apply creator-mode grouping or retain a marker for later control-word spacing.
@@ -528,11 +529,6 @@ impl Transform {
 }
 
 impl Translation<'_> {
-  /// Return the package hints accumulated by this context, including any initially supplied hints.
-  pub fn packages(&self) -> &IndexSet<String> {
-    &self.options.packages
-  }
-
   /// Transform NFD input to NFC LaTeX, accumulating package suggestions across calls.
   pub fn tolatex(&mut self, text: &str) -> String {
     // Output starts in text mode; each mapping may require switching modes.
@@ -609,7 +605,7 @@ impl Translation<'_> {
       }
       if let Some(packages) = mapped.alt {
         // Report packages required for the selected alternate mapping to the caller.
-        self.options.packages.extend(packages);
+        self.packages.extend(packages);
       }
     }
     // might still be in math mode at the end
@@ -647,17 +643,13 @@ impl RawTransform {
 
   /// Return translated text and package hints as a JavaScript object.
   pub fn translate(&self, text: &str, bracemath: bool, preservemacrospacers: bool) -> Result<JsValue, JsValue> {
-    let options = TranslateOptions {
-      bracemath,
-      preservemacrospacers,
-      ..TranslateOptions::default()
-    };
+    let options = TranslateOptions { bracemath, preservemacrospacers };
     // Keep the JavaScript API's package results scoped to this translation call.
     let mut translation = self.0.with_options(options);
     let latex = translation.tolatex(text);
     serde_wasm_bindgen::to_value(&TranslationResult {
       latex,
-      packages: translation.options.packages.into_iter().collect(),
+      packages: translation.packages.into_iter().collect(),
     })
     .map_err(|error| JsValue::from_str(&error.to_string()))
   }
@@ -723,25 +715,23 @@ mod tests {
     .into_iter()
     .collect();
     let template = Transform::new("biblatex", MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
-    let mut converter = template.with_options(TranslateOptions {
-      bracemath: true,
-      preservemacrospacers: true,
-      packages: ["initial".to_string()].into_iter().collect(),
-    });
+    let mut converter = template.with_options(TranslateOptions { bracemath: true, preservemacrospacers: true });
 
+    assert!(converter.packages.is_empty());
+    converter.packages.insert("initial".to_string());
     assert_eq!(converter.tolatex("x"), "{$X$}");
     let mut copy = converter.clone();
     assert_eq!(converter.tolatex("y"), "\\foo\0");
     assert_eq!(copy.tolatex("x"), "{$X$}");
     assert_eq!(copy.tolatex("z"), "Z");
-    assert_eq!(converter.packages().iter().map(String::as_str).collect::<Vec<_>>(), ["initial", "package-a", "package-b"]);
-    assert_eq!(copy.packages().iter().map(String::as_str).collect::<Vec<_>>(), ["initial", "package-a", "package-c"]);
+    assert_eq!(converter.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["initial", "package-a", "package-b"]);
+    assert_eq!(copy.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["initial", "package-a", "package-c"]);
 
     let mut reset = template.with_options(TranslateOptions::default());
-    assert!(reset.packages().is_empty());
+    assert!(reset.packages.is_empty());
     assert_eq!(reset.tolatex("x"), "$X$");
     assert_eq!(reset.tolatex("y"), "\\foo");
-    assert_eq!(reset.packages().iter().map(String::as_str).collect::<Vec<_>>(), ["package-a", "package-b"]);
+    assert_eq!(reset.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["package-a", "package-b"]);
   }
 
   /// Recognize Unicode whitespace and preserve ordered replacement behavior for adjacent markers.

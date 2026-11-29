@@ -87,7 +87,7 @@ fn main() -> Result<(), String> {
     let mut converter = transform.with_options(TranslateOptions::default());
     let latex = converter.tolatex("Overall Normalization → Reactions");
     println!("{}", latex);  // Output with LaTeX commands
-    // converter.packages() returns package suggestions accumulated across calls.
+    // converter.packages contains package suggestions accumulated across calls.
     Ok(())
 }
 ```
