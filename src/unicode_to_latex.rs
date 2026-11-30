@@ -1,6 +1,7 @@
 //! Unicode-to-LaTeX conversion using mappings compiled from the shared configuration.
 
 use indexmap::{IndexMap, IndexSet};
+use regex::Regex;
 use serde::Deserialize;
 #[cfg(target_arch = "wasm32")]
 use serde::Serialize;
@@ -223,14 +224,8 @@ fn is_line_terminator(character: char) -> bool {
 /// Preserve an accent's argument group or control word inside an additional group.
 fn grouped_accent(text: &str) -> bool {
   // Original regex: /^\\[`\'^~"=.](?:\{.*\}|\\[a-z]+)$/i
-  let [b'\\', accent, ..] = text.as_bytes() else {
-    return false;
-  };
-  if !b"`'^~\"=.".contains(accent) {
-    return false;
-  }
-  let argument = &text[2..];
-  (argument.starts_with('{') && argument.ends_with('}') && !argument.chars().any(is_line_terminator)) || is_control_word(argument)
+  static GROUPED_ACCENT: OnceLock<Regex> = OnceLock::new();
+  GROUPED_ACCENT.get_or_init(|| Regex::new(r#"^\\[`'^~"=.](?:\{[^\r\n\u{2028}\u{2029}]*\}|\\[A-Za-z]+)\z"#).expect("grouped accent pattern is valid")).is_match(text)
 }
 
 /// Identify the creator forms that must count as one BibTeX character.
@@ -366,63 +361,56 @@ impl<'a> Iterator for Chars<'a> {
   }
 }
 
-/// Unpack a trailing one-code-unit script immediately before a math closing delimiter.
-fn unpack_script(latex: &mut String) {
+/// Remove redundant braces around a trailing single-character script when math mode closes.
+///
+/// The translator can emit a one-character script as `^{x}`; its braces are redundant for a
+/// single TeX token, so this rewrites it as `^x`. Longer arguments stay grouped to preserve scope.
+fn unpack_trailing_sub_or_superscript(latex: &mut String) {
   // Original regex: /([\^_])\{(.)\}(\$\}?)$/
-  let end = if latex.ends_with("$}") {
-    latex.len() - 2
-  } else if latex.ends_with('$') {
-    latex.len() - 1
-  } else {
-    return;
+  // bracemath controls whether the math-closing `$` is followed by a grouping brace.
+  static TRAILING_SCRIPT: OnceLock<Regex> = OnceLock::new();
+  let pattern = TRAILING_SCRIPT.get_or_init(|| Regex::new(r"([\^_])\{([^\r\n\u{2028}\u{2029}])\}(\$\}?)\z").expect("trailing script pattern is valid"));
+  let (start, end, replacement) = {
+    let Some(captures) = pattern.captures(latex) else {
+      return;
+    };
+    let marker = captures.get(1).expect("trailing script pattern captures its marker");
+    let argument = captures.get(2).expect("trailing script pattern captures its argument");
+    let delimiter = captures.get(3).expect("trailing script pattern captures its delimiter");
+    // The pattern excludes line terminators; keep multi-unit characters grouped as explicit arguments.
+    if argument.as_str().encode_utf16().count() != 1 {
+      return;
+    }
+    (marker.start(), delimiter.start(), format!("{}{}", marker.as_str(), argument.as_str()))
   };
-  let Some(content) = latex[..end].strip_suffix('}') else {
-    return;
-  };
-  let Some(argument) = content.chars().next_back() else {
-    return;
-  };
-  // JS's non-Unicode dot matches a single UTF-16 code unit, not an astral scalar.
-  if argument.len_utf16() != 1 || is_line_terminator(argument) {
-    return;
-  }
-  let argument_start = content.len() - argument.len_utf8();
-  let Some(start) = argument_start.checked_sub(2) else {
-    return;
-  };
-  if matches!(&latex.as_bytes()[start..argument_start], [b'^' | b'_', b'{']) {
-    let replacement = format!("{}{argument}", char::from(latex.as_bytes()[start]));
-    latex.replace_range(start..end, &replacement);
-  }
+  latex.replace_range(start..end, &replacement);
 }
 
-/// Merge adjacent matching scripts only when the final argument is one JS-dot code unit.
-fn merge_scripts(latex: &mut String) {
-  // Original regex: /(([\^_])\{[^{}]+)\}\2{(.\})$/
-  let Some(content) = latex.strip_suffix('}') else {
-    return;
+/// Merge adjacent subscript or superscript groups containing one letter or number each.
+///
+/// For example, `x^{a}^{b}` becomes `x^{ab}`. Restricting both groups to literal letters or
+/// numbers avoids concatenating TeX commands or larger expressions.
+fn merge_adjacent_sub_or_superscripts(latex: &mut String) {
+  // The earlier pattern admitted arbitrary content in the first group and any one-unit character
+  // in the second: /(([\^_])\{[^{}]+)\}\2{(.\})$/
+  // Separate alternatives require matching markers and one Unicode letter or number in each group.
+  static SCRIPT_GROUPS: OnceLock<Regex> = OnceLock::new();
+  let pattern = SCRIPT_GROUPS.get_or_init(|| Regex::new(r"(?:\^\{([\p{L}\p{N}])\}\^\{([\p{L}\p{N}])\}|_\{([\p{L}\p{N}])\}_\{([\p{L}\p{N}])\})\z").expect("script group pattern is valid"));
+  let (start, end, replacement) = {
+    let Some(captures) = pattern.captures(latex) else {
+      return;
+    };
+    let whole = captures.get(0).expect("script group pattern captures the complete match");
+    let replacement = if let (Some(first), Some(second)) = (captures.get(1), captures.get(2)) {
+      format!("^{{{}{}}}", first.as_str(), second.as_str())
+    } else {
+      let first = captures.get(3).expect("subscript pattern captures its first character");
+      let second = captures.get(4).expect("subscript pattern captures its second character");
+      format!("_{{{}{}}}", first.as_str(), second.as_str())
+    };
+    (whole.start(), whole.end(), replacement)
   };
-  let Some(argument) = content.chars().next_back() else {
-    return;
-  };
-  if argument.len_utf16() != 1 || is_line_terminator(argument) {
-    return;
-  }
-  let argument_start = content.len() - argument.len_utf8();
-  let Some(start) = argument_start.checked_sub(2) else {
-    return;
-  };
-  let bytes = latex.as_bytes();
-  if !matches!(&bytes[start..argument_start], [b'^' | b'_', b'{']) || start == 0 || bytes[start - 1] != b'}' {
-    return;
-  }
-  // The nearest preceding brace must open a nonempty argument without nested groups.
-  let Some(open) = latex[..start - 1].rfind(['{', '}']) else {
-    return;
-  };
-  if bytes[open] == b'{' && open > 0 && open + 1 < start - 1 && bytes[open - 1] == bytes[start] {
-    latex.replace_range(start - 1..argument_start, "");
-  }
+  latex.replace_range(start..end, &replacement);
 }
 
 /// A Unicode-to-TeX map with creator and minimal-mode policies.
@@ -776,7 +764,7 @@ impl Translation<'_> {
       // The extra option brace is for when we're not in bracemath mode (see switchTo)
       // This undo is limited to a trailing single-character script to keep ordinary groups intact.
       if switched && mode == Mode::Text {
-        unpack_script(&mut latex);
+        unpack_trailing_sub_or_superscript(&mut latex);
       }
       // macrospacer \0 clean up below
       // A mapping may have no representation in the final active mode; skip that unit.
@@ -787,7 +775,7 @@ impl Translation<'_> {
       // only try to merge sup/sub if we were already in math mode, because if we were previously in text mode, testing for _^ is tricky.
       // Merge adjacent scripts only when no mode transition makes their grouping ambiguous.
       if !switched && mode == Mode::Math {
-        merge_scripts(&mut latex);
+        merge_adjacent_sub_or_superscripts(&mut latex);
       }
       if let Some(packages) = mapped.alt {
         // Report packages required for the selected alternate mapping to the caller.
@@ -926,6 +914,45 @@ mod tests {
     assert_eq!(replace_macro_spacers("\\S\0 next\0, x\0y\0"), "\\S{} next, x y");
     assert_eq!(replace_macro_spacers("\0\u{feff}\0\u{0085}\0\0x"), " \u{feff}{}\u{0085} x");
     assert_eq!(replace_macro_spacers("\0\0 "), "{} ");
+  }
+
+  /// Merge only adjacent same-marker scripts whose arguments are each one Unicode letter or number.
+  #[test]
+  fn adjacent_single_character_scripts() {
+    for (input, expected) in [
+      ("x^{a}^{b}", "x^{ab}"),
+      ("x_{1}_{2}", "x_{12}"),
+      ("x^{é}^{β}", "x^{éβ}"),
+      ("x^{\\alpha}^{b}", "x^{\\alpha}^{b}"),
+      ("x^{a}^{bc}", "x^{a}^{bc}"),
+      ("x_{a}^{b}", "x_{a}^{b}"),
+      ("x^{a}^{b}\n", "x^{a}^{b}\n"),
+    ] {
+      let mut latex = input.to_string();
+      merge_adjacent_sub_or_superscripts(&mut latex);
+      assert_eq!(latex, expected);
+    }
+  }
+
+  /// Recognize grouped accents while rejecting line breaks and trailing text.
+  #[test]
+  fn grouped_accent_patterns() {
+    for text in ["\\~{e}", "\\'{e}", "\\~\\foo", "\\~{a{b}}"] {
+      assert!(grouped_accent(text), "{text:?}");
+    }
+    for text in ["\\x{e}", "\\~{e}tail", "\\~{e}\n", "\\~{e\nf}", "\\~{e\r}", "\\~{e\u{2028}f}", "\\~{e\u{2029}f}"] {
+      assert!(!grouped_accent(text), "{text:?}");
+    }
+  }
+
+  /// Unwrap only one-unit braced scripts immediately before a math closing delimiter.
+  #[test]
+  fn unpack_trailing_sub_or_superscript_cases() {
+    for (input, expected) in [("x^{a}$", "x^a$"), ("x_{é}$}", "x_é$}"), ("x^{𝒜}$", "x^{𝒜}$"), ("x^{ab}$", "x^{ab}$"), ("x^{a}\n$", "x^{a}\n$"), ("x^{a}$\n", "x^{a}$\n")] {
+      let mut latex = input.to_string();
+      unpack_trailing_sub_or_superscript(&mut latex);
+      assert_eq!(latex, expected);
+    }
   }
 
   /// Preserve special and combining chars as well as standalone line terminators.
