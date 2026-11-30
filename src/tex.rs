@@ -806,22 +806,9 @@ fn narguments(name: &str, in_math: bool) -> usize {
   match name {
     "frac" | "href" => 2,
     "discretionary" => 3,
-    "advance" | "allcaps" | "bar" | "begin" | "bibcyr" | "bibstring" | "chsf" | "cite" | "citeauthor" | "cyrchar" | "ding"
-      | "ElsevierGlyph" | "emph" | "end" | "enquote" | "hbox" | "hskip" | "hspace" | "ht" | "mbox"
-      | "mkbibbold" | "mkbibemph" | "mkbibitalic" | "mkbibquote" | "noopsort" | "ocirc" | "overline" | "rlap" | "sb" | "section" | "sp"
-      | "subsection" | "subsubsection" | "subsubsubsection"
-      | "symbol" | "t"
-      | "textbf" | "mathbf"
-      | "textcite"
-      | "textit" | "mathit"
-      | "textrm" | "mathrm"
-      | "textsc" | "mathsc"
-      | "textsf" | "mathsf"
-      | "textsl" | "mathsl"
-      | "texttt" | "mathtt"
-      | "textup"
-      | "url" | "vphantom" | "vspace" | "wd" | "textsubscript" | "textsuperscript"
-    => 1,
+    "advance" | "allcaps" | "bar" | "begin" | "bibcyr" | "bibstring" | "chsf" | "cite" | "citeauthor" | "cyrchar" | "ding" | "ElsevierGlyph" | "emph" | "end" | "enquote" | "hbox" | "hskip" | "hspace" | "ht" | "mbox" | "mkbibbold" | "mkbibemph" | "mkbibitalic" | "mkbibquote" | "noopsort"
+    | "ocirc" | "overline" | "rlap" | "sb" | "section" | "sp" | "subsection" | "subsubsection" | "subsubsubsection" | "symbol" | "t" | "textbf" | "mathbf" | "textcite" | "textit" | "mathit" | "textrm" | "mathrm" | "textsc" | "mathsc" | "textsf" | "mathsf" | "textsl" | "mathsl" | "texttt"
+    | "mathtt" | "textup" | "url" | "vphantom" | "vspace" | "wd" | "textsubscript" | "textsuperscript" => 1,
     "_" | "^" if in_math => 1,
     // Unlisted macros stay intact and do not consume following groups as arguments.
     _ => 0,
@@ -1988,8 +1975,7 @@ impl LibraryRenderer {
         let label = if name == "url" { url.clone() } else { self.render_argument(arguments, 1, context) };
         return format!("<a href=\"{url}\">{label}</a>");
       }
-      "textbf" | "mathbf" | "mkbibbold"
-        => {
+      "textbf" | "mathbf" | "mkbibbold" => {
         // Render the argument inside a bold wrapper.
         let content = self.render_argument(arguments, 0, context);
         return if content.is_empty() { String::new() } else { format!("<b>{content}</b>") };

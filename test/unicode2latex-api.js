@@ -35,6 +35,21 @@ test('custom maps, math bracing, and package hints are preserved', () => {
   assert.deepEqual([...packages], ['already-present', 'textcomp'])
 })
 
+test('package hints accumulate in the supplied set across calls', () => {
+  const options = { charmap: {
+    x: { text: 'A', alt: ['package-a'] },
+    y: { text: 'B', alt: ['package-b'] },
+  } }
+  const transform = new Transform('minimal', options)
+  const packages = new Set(['existing'])
+  assert.equal(transform.tolatex('xx', { packages }), 'AA')
+  assert.equal(transform.tolatex('y', { packages }), 'B')
+  assert.deepEqual([...packages], ['existing', 'package-a', 'package-b'])
+  const separate = new Set()
+  assert.equal(transform.tolatex('y', { packages: separate }), 'B')
+  assert.deepEqual([...separate], ['package-b'])
+})
+
 test('macro spacer helper follows ordered TeX-safe replacements', () => {
   assert.equal(replace_macro_spacers('\\S\0 next\0, x\0y\0'), '\\S{} next, x y')
   assert.equal(replace_macro_spacers('\0\0 '), '{} ')

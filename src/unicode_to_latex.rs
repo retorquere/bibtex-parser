@@ -26,8 +26,9 @@ impl Mode {
 }
 
 /// Conversion mode
-#[derive(Clone, Copy, PartialEq)]
-enum Markup {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Markup {
+  #[default]
   None,
   Minimal,
   Full,
@@ -162,12 +163,11 @@ pub struct MapOptions {
   pub charmap: Option<CharMap>,
 }
 
-/// Math grouping, internal separator preservation, and accumulated package hints.
-#[derive(Debug, Default)]
+/// Math grouping, internal separator preservation, and markup mode.
+#[derive(Clone, Debug, Default)]
 pub struct TranslateOptions {
   pub bracemath: bool,
   pub preservemacrospacers: bool,
-  pub packages: IndexSet<String>,
   pub markup: Markup,
 }
 
@@ -425,17 +425,21 @@ fn merge_scripts(latex: &mut String) {
   }
 }
 
-/// An isolated Unicode-to-TeX map with creator and minimal-mode policies.
+/// A Unicode-to-TeX map with creator and minimal-mode policies.
 pub struct Transform {
   map: CharMap,
   creator: bool,
   minimal: bool,
-  options: TranslateOptions,
 }
 
-use regex::{Captures, Regex};
-use std::borrow::Cow;
-use std::sync::LazyLock;
+/// A translation context borrowing a map, with fixed settings and accumulated package hints.
+#[derive(Clone)]
+pub struct Translation<'a> {
+  transform: &'a Transform,
+  options: TranslateOptions,
+  /// Package hints accumulated across calls to `tolatex`.
+  pub packages: IndexSet<String>,
+}
 
 impl Transform {
   /// Load package layers before preferences, ASCII overrides, and custom entries.
@@ -492,6 +496,11 @@ impl Transform {
       }
     }
     Ok(Self { map, creator, minimal })
+  }
+
+  /// Create a translation context that borrows this map and owns its options.
+  pub fn with_options(&self, options: TranslateOptions) -> Translation<'_> {
+    Translation { transform: self, options, packages: IndexSet::new() }
   }
 
   /// Apply creator-mode grouping or retain a marker for later control-word spacing.
@@ -563,8 +572,12 @@ impl Transform {
     };
     Some(TeXChar::in_mode(mode, tex))
   }
+}
 
+impl Translation<'_> {
+  /// Convert parsed HTML and its text nodes to LaTeX.
   fn html_to_latex(&self, html: &str, options: &mut TranslateOptions, biblatex: bool) -> String {
+    /// Translate a DOM node and append it to the output.
     fn traverse(handle: &NodeHandle, parser: &Parser, options: &mut TranslateOptions, latex: &mut String) {
         let Some(node) = handle.get(parser) else { return };
         match node {
@@ -576,6 +589,7 @@ impl Transform {
         }
     }
 
+    /// Translate a tag and its children using the selected bibliography style.
     fn tag(tag: &HTMLTag, parser: &Parser, options: &mut TranslateOptions, latex: &mut String, biblatex: bool) {
         let name = tag.name().as_utf8_str().as_ref()
         let mut nocase = false;
@@ -685,17 +699,14 @@ impl Transform {
     }
   }
 
-  /// Transform NFD input to NFC LaTeX, accumulating package suggestions in options.
-  pub fn tolatex(&self, text: &str, options: &mut TranslateOptions) -> String {
-    self.options = options
-
-    match options.markup {
+  /// Transform NFD input to NFC LaTeX, accumulating package suggestions across calls.
+  pub fn tolatex(&mut self, text: &str) -> String {
+    match self.options.markup {
       Markup::Full => {
-        return self.html_to_latex(text, &options);
+        return self.html_to_latex(text, &self.options);
       }
       Markup::Minimal => {
-        return self.html_to_latex(Minimal.sanitize(text), &options);
-      })
+        return self.html_to_latex(Minimal.sanitize(text), &self.options);
       }
       Markup::None => {
       }
@@ -704,7 +715,8 @@ impl Transform {
     // Output starts in text mode; each mapping may require switching modes.
     let mut mode = Mode::Text;
     // Delimiters used when switching into each mode, optionally protected by braces.
-    let delimiter = |mode| match (mode, options.bracemath) {
+    let bracemath = self.options.bracemath;
+    let delimiter = |mode| match (mode, bracemath) {
       (Mode::Math, true) => "{$",
       (Mode::Math, false) => "$",
       (Mode::Text, true) => "$}",
@@ -716,22 +728,22 @@ impl Transform {
     for unit in Chars(&text.nfd().collect::<String>()) {
       let matched = unit.matched();
       let mapped = match unit {
-        Char::Single(single) => self.map.get(single).cloned(),
-        Char::Tie(_) if self.minimal => None,
+        Char::Single(single) => self.transform.map.get(single).cloned(),
+        Char::Tie(_) if self.transform.minimal => None,
         Char::Tie(tie) => {
           // The tie sequence has a readable fallback when no explicit tie mapping exists.
-          Some(self.map.get(tie).cloned().unwrap_or_else(|| TeXChar::in_mode(Mode::Text, "ia".into())))
+          Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeXChar::in_mode(Mode::Text, "ia".into())))
         }
-        Char::Combined { .. } if self.minimal => None,
+        Char::Combined { .. } if self.transform.minimal => None,
         Char::Combined { matched, base, marks } => {
-          if let Some(entry) = self.map.get(matched) {
+          if let Some(entry) = self.transform.map.get(matched) {
             // Exact full-sequence mappings take precedence over decomposing and composing marks.
             Some(entry.clone())
           } else {
             // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
             // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
             let marks: Vec<char> = marks.chars().collect();
-            let base = self.map.get(base).cloned().unwrap_or_else(|| TeXChar {
+            let base = self.transform.map.get(base).cloned().unwrap_or_else(|| TeXChar {
               text: Some(base.into()),
               math: Some(base.into()),
               ..TeXChar::default()
@@ -740,9 +752,9 @@ impl Transform {
             let permutations = permutations(&marks);
             let resolved = (0..=marks.len())
               .rev()
-              .find_map(|length| permutations.iter().find_map(|order| self.apply(&base, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
+              .find_map(|length| permutations.iter().find_map(|order| self.transform.apply(&base, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
             let (entry, remaining) = resolved.unwrap_or((base, marks));
-            remaining.into_iter().try_fold(entry, |entry, mark| self.apply(&entry, &mark.to_string()))
+            remaining.into_iter().try_fold(entry, |entry, mark| self.transform.apply(&entry, &mark.to_string()))
           }
         }
       };
@@ -767,7 +779,7 @@ impl Transform {
       let Some(text) = mapped.get(mode) else {
         continue;
       };
-      latex.push_str(&self.braceorspace(mode, text, mapped.macrospacer));
+      latex.push_str(&self.transform.braceorspace(mode, text, mapped.macrospacer));
       // only try to merge sup/sub if we were already in math mode, because if we were previously in text mode, testing for _^ is tricky.
       // Merge adjacent scripts only when no mode transition makes their grouping ambiguous.
       if !switched && mode == Mode::Math {
@@ -775,14 +787,14 @@ impl Transform {
       }
       if let Some(packages) = mapped.alt {
         // Report packages required for the selected alternate mapping to the caller.
-        options.packages.extend(packages);
+        self.packages.extend(packages);
       }
     }
     // might still be in math mode at the end
     if mode == Mode::Math {
       latex.push_str(delimiter(Mode::Text));
     }
-    if !options.preservemacrospacers {
+    if !self.options.preservemacrospacers {
       latex = replace_macro_spacers(&latex);
     }
     latex.nfc().collect()
@@ -813,15 +825,13 @@ impl JsTransform {
 
   /// Return translated text and package hints as a JavaScript object.
   pub fn translate(&self, text: &str, bracemath: bool, preservemacrospacers: bool) -> Result<JsValue, JsValue> {
-    let mut options = TranslateOptions {
-      bracemath,
-      preservemacrospacers,
-      ..TranslateOptions::default()
-    };
-    let latex = self.0.tolatex(text, &mut options);
+    let options = TranslateOptions { bracemath, preservemacrospacers, ..TranslateOptions::default() };
+    // Keep the JavaScript API's package results scoped to this translation call.
+    let mut translation = self.0.with_options(options);
+    let latex = translation.tolatex(text);
     serde_wasm_bindgen::to_value(&TranslationResult {
       latex,
-      packages: options.packages.into_iter().collect(),
+      packages: translation.packages.into_iter().collect(),
     })
     .map_err(|error| JsValue::from_str(&error.to_string()))
   }
@@ -842,7 +852,7 @@ mod tests {
       ("biblatex", "a\r\nb\rc", "a\r\nb\rc"),
       ("minimal", "ñ", "ñ"),
     ] {
-      assert_eq!(Transform::new(mode, MapOptions::default()).unwrap().tolatex(input, &mut TranslateOptions::default()), expected);
+      assert_eq!(Transform::new(mode, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex(input), expected);
     }
   }
 
@@ -851,8 +861,59 @@ mod tests {
   fn generated_json_matches_converter() {
     let table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/biblatex.json"))).unwrap();
     let expected = table["base"]["£"]["text"].as_str().unwrap();
-    let actual = Transform::new("biblatex", MapOptions::default()).unwrap().tolatex("£", &mut TranslateOptions::default());
+    let actual = Transform::new("biblatex", MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
     assert_eq!(actual, expected);
+  }
+
+  /// Keep settings and package hints independent across contexts borrowing the same transform.
+  #[test]
+  fn independent_translation_contexts() {
+    let charmap = [
+      (
+        "x".into(),
+        TeXChar {
+          math: Some("X".into()),
+          alt: Some(vec!["package-a".into()]),
+          ..TeXChar::default()
+        },
+      ),
+      (
+        "y".into(),
+        TeXChar {
+          text: Some("\\foo".into()),
+          alt: Some(vec!["package-b".into()]),
+          ..TeXChar::default()
+        },
+      ),
+      (
+        "z".into(),
+        TeXChar {
+          text: Some("Z".into()),
+          alt: Some(vec!["package-c".into()]),
+          ..TeXChar::default()
+        },
+      ),
+    ]
+    .into_iter()
+    .collect();
+    let template = Transform::new("biblatex", MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mut converter = template.with_options(TranslateOptions { bracemath: true, preservemacrospacers: true, ..TranslateOptions::default() });
+
+    assert!(converter.packages.is_empty());
+    converter.packages.insert("initial".to_string());
+    assert_eq!(converter.tolatex("x"), "{$X$}");
+    let mut copy = converter.clone();
+    assert_eq!(converter.tolatex("y"), "\\foo\0");
+    assert_eq!(copy.tolatex("x"), "{$X$}");
+    assert_eq!(copy.tolatex("z"), "Z");
+    assert_eq!(converter.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["initial", "package-a", "package-b"]);
+    assert_eq!(copy.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["initial", "package-a", "package-c"]);
+
+    let mut reset = template.with_options(TranslateOptions::default());
+    assert!(reset.packages.is_empty());
+    assert_eq!(reset.tolatex("x"), "$X$");
+    assert_eq!(reset.tolatex("y"), "\\foo");
+    assert_eq!(reset.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["package-a", "package-b"]);
   }
 
   /// Recognize Unicode whitespace and preserve ordered replacement behavior for adjacent markers.
