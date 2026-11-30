@@ -703,15 +703,19 @@ impl Translation<'_> {
   pub fn tolatex(&mut self, text: &str) -> String {
     match self.options.markup {
       Markup::Full => {
-        return self.html_to_latex(text, &self.options);
+        return self.html_to_latex(text);
       }
       Markup::Minimal => {
-        return self.html_to_latex(Minimal.sanitize(text), &self.options);
+        return self.html_to_latex(Minimal.sanitize(text));
       }
       Markup::None => {
+        return self.text_to_latex(Minimal.sanitize(text));
       }
     }
+  }
 
+  /// Transform NFD input to NFC LaTeX, accumulating package suggestions across calls.
+  fn text_to_latex(&mut self, text: &str) -> String {
     // Output starts in text mode; each mapping may require switching modes.
     let mut mode = Mode::Text;
     // Delimiters used when switching into each mode, optionally protected by braces.
