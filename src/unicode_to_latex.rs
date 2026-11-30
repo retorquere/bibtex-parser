@@ -320,9 +320,13 @@ impl<'a> Iterator for Chars<'a> {
   }
 }
 
-/// Unpack a trailing one-code-unit script immediately before a math closing delimiter.
-fn unpack_script(latex: &mut String) {
+/// Remove redundant braces around a trailing single-character script when math mode closes.
+///
+/// The translator can emit a one-character script as `^{x}`; its braces are redundant for a
+/// single TeX token, so this rewrites it as `^x`. Longer arguments stay grouped to preserve scope.
+fn unpack_trailing_sub_or_superscript(latex: &mut String) {
   // Original regex: /([\^_])\{(.)\}(\$\}?)$/
+  // bracemath controls whether the math-closing `$` is followed by a grouping brace.
   let end = if latex.ends_with("$}") {
     latex.len() - 2
   } else if latex.ends_with('$') {
@@ -330,17 +334,20 @@ fn unpack_script(latex: &mut String) {
   } else {
     return;
   };
+  // Only consider a braced script whose closing `}` is immediately before the math delimiter.
   let Some(content) = latex[..end].strip_suffix('}') else {
     return;
   };
   let Some(argument) = content.chars().next_back() else {
     return;
   };
-  // JS's non-Unicode dot matches a single UTF-16 code unit, not an astral scalar.
+  // This compact form is only for a one-unit script token. Supplementary characters take two
+  // UTF-16 units, and line terminators cannot safely follow a bare script marker, so keep both grouped.
   if argument.len_utf16() != 1 || is_line_terminator(argument) {
     return;
   }
   let argument_start = content.len() - argument.len_utf8();
+  // The argument must be preceded by exactly a script marker and its opening brace.
   let Some(start) = argument_start.checked_sub(2) else {
     return;
   };
@@ -350,19 +357,26 @@ fn unpack_script(latex: &mut String) {
   }
 }
 
-/// Merge adjacent matching scripts only when the final argument is one JS-dot code unit.
-fn merge_scripts(latex: &mut String) {
+/// Merge consecutive one-character subscript or superscript groups that use the same marker.
+///
+/// For example, `x^{a}^{b}` becomes `x^{ab}`. The final group must contain exactly one UTF-16 code
+/// unit; a multi-character group such as `x^{a}^{bc}` is left unchanged.
+fn merge_adjacent_sub_or_superscripts(latex: &mut String) {
   // Original regex: /(([\^_])\{[^{}]+)\}\2{(.\})$/
+  // Only rewrite a final braced script group; a suffix after it means the output is not adjacent.
   let Some(content) = latex.strip_suffix('}') else {
     return;
   };
   let Some(argument) = content.chars().next_back() else {
     return;
   };
+  // This merge handles one appended character at a time; keep longer groups separate. A
+  // supplementary character takes two UTF-16 units, and a line terminator cannot be unbraced.
   if argument.len_utf16() != 1 || is_line_terminator(argument) {
     return;
   }
   let argument_start = content.len() - argument.len_utf8();
+  // Require the final group to start with a subscript/superscript marker and an opening brace.
   let Some(start) = argument_start.checked_sub(2) else {
     return;
   };
@@ -370,10 +384,11 @@ fn merge_scripts(latex: &mut String) {
   if !matches!(&bytes[start..argument_start], [b'^' | b'_', b'{']) || start == 0 || bytes[start - 1] != b'}' {
     return;
   }
-  // The nearest preceding brace must open a nonempty argument without nested groups.
+  // The preceding group must be nonempty and un-nested; its nearest brace must be an opener.
   let Some(open) = latex[..start - 1].rfind(['{', '}']) else {
     return;
   };
+  // Merge only matching markers, and only if the previous group contains at least one character.
   if bytes[open] == b'{' && open > 0 && open + 1 < start - 1 && bytes[open - 1] == bytes[start] {
     latex.replace_range(start - 1..argument_start, "");
   }
@@ -590,7 +605,7 @@ impl Translation<'_> {
       // The extra option brace is for when we're not in bracemath mode (see switchTo)
       // This undo is limited to a trailing single-character script to keep ordinary groups intact.
       if switched && mode == Mode::Text {
-        unpack_script(&mut latex);
+        unpack_trailing_sub_or_superscript(&mut latex);
       }
       // macrospacer \0 clean up below
       // A mapping may have no representation in the final active mode; skip that unit.
@@ -601,7 +616,7 @@ impl Translation<'_> {
       // only try to merge sup/sub if we were already in math mode, because if we were previously in text mode, testing for _^ is tricky.
       // Merge adjacent scripts only when no mode transition makes their grouping ambiguous.
       if !switched && mode == Mode::Math {
-        merge_scripts(&mut latex);
+        merge_adjacent_sub_or_superscripts(&mut latex);
       }
       if let Some(packages) = mapped.alt {
         // Report packages required for the selected alternate mapping to the caller.
