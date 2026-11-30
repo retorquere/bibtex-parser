@@ -1,5 +1,5 @@
 /** @module @retorquere/bibtex-parser */
-import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, RawTransform, replace_macro_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm } from './bibtex_parser.js'
+import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsTransform, replace_macro_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm } from './bibtex_parser.js'
 import englishDefaults from './data/english.json' with { type: 'json' }
 import biblatexTable from './data/unicode2latex/biblatex.json' with { type: 'json' }
 import bibtexTable from './data/unicode2latex/bibtex.json' with { type: 'json' }
@@ -417,11 +417,11 @@ export { replace_macro_spacers }
 
 /** Convert Unicode text to LaTeX with the initialized Rust transformer. */
 export class Transform {
-  #transform: RawTransform
+  #transform: JsTransform
 
   /** Load the selected mode and mapping options into the Rust transformer. */
   constructor(mode: TranslationMode, options: MapOptions = {}) {
-    this.#transform = new RawTransform(mode, options)
+    this.#transform = new JsTransform(mode, options)
   }
 
   /** Translate text and add suggested package names to the caller's set. */

@@ -622,7 +622,7 @@ impl Translation<'_> {
 /// Thin WASM boundary for direct JavaScript calls and the convenience adapter.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub struct RawTransform(Transform);
+pub struct JsTransform(Transform);
 
 #[cfg(target_arch = "wasm32")]
 #[derive(Serialize)]
@@ -633,10 +633,10 @@ struct TranslationResult {
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-impl RawTransform {
+impl JsTransform {
   /// Deserialize mapping options once, then retain the Rust transformer in WASM.
   #[wasm_bindgen(constructor)]
-  pub fn new(mode: &str, options: JsValue) -> Result<RawTransform, JsError> {
+  pub fn new(mode: &str, options: JsValue) -> Result<JsTransform, JsError> {
     let options = serde_wasm_bindgen::from_value(options).map_err(|error| JsError::new(&error.to_string()))?;
     Ok(Self(Transform::new(mode, options).map_err(|error| JsError::new(&error))?))
   }
