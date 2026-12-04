@@ -1,30 +1,38 @@
-//! Recognize title tokens without changing their source text. Rule priority determines both
-//! token categories and sentence-casing decisions in `tex`. Handwritten recognizers match
-//! prefixes; `recognize` selects the first successful rule, not the longest across categories.
-//! Unicode scans reuse the existing category predicates instead of generating duplicate tables.
-//! Recognition uses UTF-8 slices; token emission converts lengths to half-open Unicode scalar ranges.
+//! Split title text into tokens without changing its source. Rule priority determines token
+//! categories and the sentence-casing decisions made by `tex`. Each recognizer matches a prefix,
+//! and the first matching rule wins so special forms are not split by more general rules.
+//! Unicode character classes share predicates, while UTF-8 byte offsets are converted to Unicode
+//! scalar indices for token ranges.
 
 use unicode_general_category::{GeneralCategory, get_general_category};
 
-/// Return the nonempty prefix satisfying a scalar predicate, stopping only at UTF-8 boundaries.
+/// Return the longest nonempty prefix whose characters satisfy `predicate`.
+///
+/// `str::find` returns a byte offset at a character boundary, so the resulting slice is valid UTF-8.
 fn prefix_while(source: &str, mut predicate: impl FnMut(char) -> bool) -> Option<&str> {
   let end = source.find(|character| !predicate(character)).unwrap_or(source.len());
   (end > 0).then_some(&source[..end])
 }
 
-/// Recognize a complete tag through its first closing `>`; an unfinished opener consumes nothing.
+/// Recognize a tag from `<` through its first `>`.
+///
+/// An unfinished tag opener is left for ordinary tokenization rather than consuming the rest.
 fn markup(source: &str) -> Option<&str> {
   source.strip_prefix('<')?;
   let end = source.find('>')?;
   Some(&source[..end + 1])
 }
 
-/// Count leading ASCII digits in bytes; the returned offset is also a valid UTF-8 boundary.
+/// Count leading ASCII digits and return their byte length.
+///
+/// ASCII digits occupy one byte each, so this count can also be used as a UTF-8 slice offset.
 fn ascii_digits(source: &str) -> usize {
   source.bytes().take_while(u8::is_ascii_digit).count()
 }
 
-/// Recognize lowercase ASCII ordinal suffixes only at a complete word boundary.
+/// Recognize an ASCII integer followed by a lowercase ordinal suffix at a word boundary.
+///
+/// Requiring a boundary prevents a prefix such as `21st` in `21stPlace` from becoming an ordinal.
 fn ordinal(source: &str) -> Option<&str> {
   let digits = ascii_digits(source);
   if digits == 0 || !matches!(source.get(digits..digits + 2)?, "st" | "nd" | "rd" | "th") {
@@ -33,7 +41,9 @@ fn ordinal(source: &str) -> Option<&str> {
   bounded(source, Some(&source[..digits + 2]))
 }
 
-/// Recognize an `@` handle with at least two ASCII alphanumeric/hyphen characters and a word boundary.
+/// Recognize `@` followed by at least two ASCII alphanumeric or hyphen characters.
+///
+/// The boundary check prevents accepting a handle prefix of a longer word.
 fn handle(source: &str) -> Option<&str> {
   let suffix = source.strip_prefix('@')?;
   let text = prefix_while(suffix, |character| character.is_ascii_alphanumeric() || character == '-')?;
@@ -43,14 +53,17 @@ fn handle(source: &str) -> Option<&str> {
   bounded(source, Some(&source[..text.len() + 1]))
 }
 
-/// Return a maximal Unicode word prefix, rejecting non-word starters.
-/// Shared predicates keep recognition and casing on the same Unicode category tables.
+/// Return the longest Unicode word prefix, or `None` when the first character is not a word character.
+///
+/// The shared predicate keeps word recognition consistent with token-boundary checks.
 fn word_run(source: &str) -> Option<&str> {
   prefix_while(source, is_word_character)
 }
 
-/// Extend an uppercase starter through dotted initials; fewer than two pairs reject the rule.
-/// The caller checks the final word boundary before accepting the complete initialism.
+/// Read consecutive uppercase-letter-and-period pairs as a dotted initialism.
+///
+/// At least two pairs are required to distinguish an initialism from an ordinary abbreviation;
+/// the caller separately verifies that the result ends at a word boundary.
 fn initialism(source: &str) -> Option<&str> {
   let mut characters = source.char_indices();
   let mut end = 0;
@@ -65,7 +78,9 @@ fn initialism(source: &str) -> Option<&str> {
   (pairs >= 2).then_some(&source[..end])
 }
 
-/// Accept a prefix only before end-of-input or a non-word scalar, without consuming the boundary.
+/// Accept a candidate only when it ends at input end or before a non-word character.
+///
+/// The boundary is checked but not consumed, leaving it available to the next token.
 fn bounded<'source>(source: &'source str, text: Option<&'source str>) -> Option<&'source str> {
   let text = text?;
   (!source[text.len()..].chars().next().is_some_and(is_word_character)).then_some(text)
@@ -109,27 +124,30 @@ pub(crate) struct SentenceToken {
 }
 
 impl SentenceToken {
-  /// Recover this token's original characters without normalizing the surrounding source.
+  /// Recover this token's text from its half-open Unicode scalar range.
+  ///
+  /// Collecting only the selected characters preserves the original spelling and leaves adjacent
+  /// whitespace, markup, and punctuation untouched.
   pub(crate) fn text(&self, characters: &[char]) -> String {
     characters[self.start..self.end].iter().collect()
   }
 
-  /// Count UTF-16 code units for the TypeScript string-length guess heuristic.
+  /// Count UTF-16 code units in this token.
+  ///
+  /// This preserves the length measure used by consumers that operate on UTF-16 strings.
   pub(crate) fn text_len(&self, characters: &[char]) -> usize {
     characters[self.start..self.end].iter().map(|character| character.len_utf16()).sum()
   }
 }
 
-/// Tokenize title text while tracking the TypeScript sentence and colon-start state.
+/// Tokenize title text and mark words that begin sentences or colon-introduced phrases.
 ///
-/// `characters` is the rendered field split into Unicode scalar values. Markup tags, whitespace,
-/// and punctuation remain distinct; preposition phrases, contractions, acronyms, domains, URLs,
-/// handles, numbers, and ordinals receive separate token kinds so casing and guessing can follow
-/// the same branches as `tokenizer.ts`. Direct edge cases live in this module's tests;
-/// shared parser cases live in
-/// `test/other/sentence-case-utf16.bib` and its default snapshot. Token priority keeps letter-started
-/// runs ahead of number matching, uses ASCII-only ordinal/version digits, and recognizes URLs only
-/// with letter-bearing dotted host labels; only reference word-like tokens clear pending starts.
+/// `characters` contains the rendered field as Unicode scalar values. Keeping markup, whitespace,
+/// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
+/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, numbers, and ordinals.
+/// Rule order protects these forms from being split by general word recognition. Sentence-start
+/// state resets only at terminal punctuation, and the optional sub-sentence state is set by a colon
+/// followed by whitespace. Word-like tokens consume pending starts; other tokens leave them pending.
 pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, recognize_markup: bool) -> Vec<SentenceToken> {
   let (mut position, mut sentence_start, mut sub_sentence_start) = (0, true, false);
   let source: String = characters.iter().collect();
@@ -138,7 +156,7 @@ pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, 
   while position < characters.len() {
     let start = position;
     let (text, kind, subtype) = recognize(remaining, characters, position, recognize_markup);
-    // Matchers return byte slices; only emitted ranges use Unicode scalar indices.
+    // Recognizers slice the UTF-8 source by bytes; tokens expose offsets into `characters`.
     let end = start + text.chars().count();
     remaining = &remaining[text.len()..];
 
@@ -153,15 +171,15 @@ pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, 
     };
     let token_text = token.text(characters);
     if kind == SentenceTokenKind::Other {
-      // Only terminal punctuation before whitespace/end resets sentence or colon state.
+      // Punctuation inside a token or before another character is not a sentence boundary.
       if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?') && (end == characters.len() || is_case_whitespace(characters[end])) {
         sentence_start = true;
       } else if preserve_sub_sentence && characters[start] == ':' && end < characters.len() && is_case_whitespace(characters[end]) {
         sub_sentence_start = true;
       }
     }
-    // These lexer categories consume pending starts; punctuation, whitespace, and fallback
-    // tokens leave the state available for the next word.
+    // Only word-like tokens identify the next phrase's first word; punctuation and spacing can
+    // appear between a boundary and that word, so they do not consume the pending state.
     if matches!(kind, SentenceTokenKind::Word | SentenceTokenKind::Number | SentenceTokenKind::Email | SentenceTokenKind::Handle | SentenceTokenKind::Domain | SentenceTokenKind::Website) {
       sentence_start = false;
       sub_sentence_start = false;
@@ -172,9 +190,10 @@ pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, 
   tokens
 }
 
-/// Select the first successful token rule; later rules never win merely by matching more bytes.
-/// `position` is a scalar offset into `characters`, while `source` is its remaining UTF-8 suffix.
-/// The final punctuation fallback guarantees a nonempty prefix for every nonempty source.
+/// Apply token rules in priority order and return the first match.
+///
+/// `position` is a scalar offset into `characters`; `source` is the corresponding UTF-8 suffix.
+/// The final fallback consumes one character (or an ellipsis) so progress is guaranteed.
 fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, SentenceTokenKind, SentenceTokenSubtype) {
   use SentenceTokenKind as Kind;
   use SentenceTokenSubtype as Subtype;
@@ -192,7 +211,8 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   } else if !inside_markup(characters, position)
     && let Some(text) = preposition(source)
   {
-    // Markup content remains ordinary text; outside it, prepositions outrank domains/contractions.
+    // Inside markup, leave text to ordinary word recognition; elsewhere, identify prepositions
+    // before domains and contractions can absorb the same prefix.
     (text, Kind::Word, Subtype::Preposition)
   } else if let Some(text) = acronym(source) {
     (text, Kind::Word, Subtype::Acronym)
@@ -208,8 +228,10 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   }
 }
 
-/// Recognize a letter-bearing word, then extend it through a contraction and dotted word labels.
-/// Each domain label needs a letter; a domain retains the initial word's contraction subtype.
+/// Recognize a Unicode word containing a letter, optionally followed by a contraction or domain.
+///
+/// Requiring a letter rejects runs made only of digits or marks. Domain labels must also contain a
+/// letter, and a domain keeps the subtype of its initial word.
 fn word(source: &str) -> Option<(&str, SentenceTokenKind, SentenceTokenSubtype)> {
   let text = word_run(source)?;
   if !text.chars().any(is_unicode_letter) {
@@ -220,7 +242,7 @@ fn word(source: &str) -> Option<(&str, SentenceTokenKind, SentenceTokenSubtype)>
   if let Some(quote @ ('\'' | '\u{2019}')) = source[end..].chars().next()
     && let Some(contraction) = word_run(&source[end + quote.len_utf8()..])
   {
-    // The reference accepts any word run after the apostrophe, including numeric-only suffixes.
+    // Treat any following word run as the contraction suffix, including a numeric-only suffix.
     end += quote.len_utf8() + contraction.len();
     subtype = SentenceTokenSubtype::Contraction;
   }
@@ -235,11 +257,11 @@ fn word(source: &str) -> Option<(&str, SentenceTokenKind, SentenceTokenSubtype)>
   Some((&source[..end], kind, subtype))
 }
 
-/// Detect words inside an HTML-style markup element, which TS tokenizes as word-joiner text.
+/// Determine whether the scalar offset is inside an HTML-style markup element.
 ///
-/// Only complete tags before `start` affect depth: closing tags decrement it, declarations beginning
-/// with `!` are ignored, and other opening tags increment it. This lightweight scan only prevents
-/// preposition recognition inside markup; it is not a general HTML parser.
+/// Only complete tags before `start` affect depth. Closing tags decrement it, declarations
+/// beginning with `!` are ignored, and other opening tags increment it. This small scan is used to
+/// avoid classifying markup contents as prepositions; it is not intended to validate HTML.
 fn inside_markup(characters: &[char], start: usize) -> bool {
   let (mut position, mut depth) = (0, 0usize);
   while position < start {
@@ -260,13 +282,11 @@ fn inside_markup(characters: &[char], start: usize) -> bool {
   depth > 0
 }
 
-/// Find a TypeScript-style hyphenated run that ends before a non-word, non-hyphen token.
+/// Find a multiword hyphenated run whose final word is followed by a boundary.
 ///
-/// The first index identifies the initial word, and the returned index identifies the final
-/// component. A following punctuation or whitespace token forms the boundary; another word or
-/// hyphen does not. The combined run is one token for both guess and casing, preserving the first
-/// component's subtype and capitalization state just like `tokenizer.ts`. The direct tokenizer
-/// test and shared `sentence-case-utf16.bib` snapshot cover these grouping decisions.
+/// `start` and the result are token indices, with the result identifying the final word. A following
+/// punctuation or whitespace token forms a boundary; another word or hyphen does not. Requiring a
+/// complete run lets downstream casing and guessing treat it as one phrase.
 pub(crate) fn hyphenated_end(tokens: &[SentenceToken], characters: &[char], start: usize) -> Option<usize> {
   if tokens.get(start)?.kind != SentenceTokenKind::Word {
     return None;
@@ -279,9 +299,11 @@ pub(crate) fn hyphenated_end(tokens: &[SentenceToken], characters: &[char], star
   (end > start && boundary).then_some(end)
 }
 
-/// Build the tokenizer's case-shape string using TypeScript's number, case, and Unicode-category order.
-/// Direct sentence-case cases and the shared sentence-case fixture cover its letter, number, and
-/// punctuation shapes.
+/// Replace letters and numbers with markers that describe a token's casing pattern.
+///
+/// Numbers become `d`, uppercase/titlecase letters `X`, and lowercase-like letters `x`; uncased
+/// characters and punctuation remain unchanged. Numbers are tested first so numeric characters
+/// are not mistaken for uncased letters.
 fn token_shape(characters: &[char]) -> String {
   let mut shape = String::new();
   for character in characters {
@@ -301,14 +323,15 @@ fn token_shape(characters: &[char]) -> String {
   shape
 }
 
-/// Recover one token's original text using its internal half-open character range.
+/// Recover a token's original text using its half-open Unicode scalar range.
 pub(crate) fn token_text(token: &SentenceToken, characters: &[char]) -> String {
   token.text(characters)
 }
 
-/// Consume an English preposition or multiword preposition at the current word boundary.
-/// Compare all boundary-valid phrases so a rejected longer phrase can fall back to a shorter one.
-/// The embedded list is generated at build time; invalid bundled JSON fails the build.
+/// Match the longest English preposition or multiword preposition at the current position.
+///
+/// Checking every candidate allows a shorter valid phrase to match when a longer phrase fails its
+/// word boundary. The preposition list is generated at build time from the bundled data.
 fn preposition(source: &str) -> Option<&str> {
   if !source.chars().next()?.is_alphabetic() {
     return None;
@@ -316,7 +339,10 @@ fn preposition(source: &str) -> Option<&str> {
   PREPOSITIONS.iter().filter_map(|preposition| match_preposition(source, preposition)).max_by_key(|text| text.len())
 }
 
-/// Match one preposition case-insensitively, allowing TypeScript whitespace between its words.
+/// Match a preposition without regard to case, allowing supported whitespace between its words.
+///
+/// Require a word boundary after the phrase so a preposition is not taken from the start of a
+/// longer word.
 fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option<&'source str> {
   let mut remaining = source;
   for expected in preposition.chars() {
@@ -337,9 +363,10 @@ fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option
   (!remaining.chars().next().is_some_and(is_word_character)).then_some(&source[..source.len() - remaining.len()])
 }
 
-/// Recognize dotted initialisms and lowercase `v.`/`vs.` aliases used by the reference tokenizer.
-/// Uppercase `VS.` is intentionally left as punctuation plus a word; the shared fixture and direct
-/// sentence-case regressions cover this case-sensitive distinction.
+/// Recognize dotted initialisms and lowercase `v.` or `vs.` before whitespace.
+///
+/// The aliases are deliberately lowercase and require following whitespace, so forms such as
+/// `VS.` or a terminal `vs.` are handled by the ordinary word and punctuation rules.
 fn acronym(source: &str) -> Option<&str> {
   for abbreviation in ["vs.", "v."] {
     if let Some(remainder) = source.strip_prefix(abbreviation)
@@ -351,8 +378,10 @@ fn acronym(source: &str) -> Option<&str> {
   bounded(source, initialism(source))
 }
 
-/// Recognize a boundary-terminated ASCII integer/version without accepting a partial Unicode suffix.
-/// Letter-started versions such as `v2` belong to the ordinary word rule, not this numeric rule.
+/// Recognize an ASCII integer or dotted version at a word boundary.
+///
+/// Letter-started forms such as `v2` are left to word recognition. A following Unicode numeric
+/// character rejects the candidate rather than allowing a misleading ASCII-only prefix.
 fn number(source: &str) -> Option<&str> {
   let mut end = ascii_digits(source);
   if end == 0 {
@@ -361,7 +390,7 @@ fn number(source: &str) -> Option<&str> {
   while let Some(suffix) = source[end..].strip_prefix('.') {
     let digits = ascii_digits(suffix);
     if digits == 0 {
-      // Leave terminal punctuation untouched; the Unicode-numeric rejection below is stricter.
+      // Leave a trailing period as punctuation; a Unicode numeric after it is rejected below.
       break;
     }
     end += 1 + digits;
@@ -370,26 +399,27 @@ fn number(source: &str) -> Option<&str> {
   if let Some(remainder) = source[text.len()..].strip_prefix('.')
     && remainder.chars().next().is_some_and(char::is_numeric)
   {
-    // A Unicode numeric suffix invalidates the whole number, rather than accepting its prefix.
+    // Reject the whole candidate instead of splitting off an ASCII prefix of a Unicode number.
     return None;
   }
   Some(text)
 }
 
-/// Recognize an ASCII email address before generic words or domains can split its components.
+/// Recognize an ASCII email candidate before word or domain rules can split it.
 fn email(source: &str) -> Option<&str> {
   if !source.chars().next()?.is_ascii_alphanumeric() {
     return None;
   }
-  // Validate the entire maximal candidate, never a valid prefix of a malformed longer address.
+  // Validate the maximal candidate so malformed suffixes cannot leave a valid-looking email prefix.
   let candidate = prefix_while(source, |character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '%' | '+' | '-' | '@'))?;
   let (local, host) = candidate.split_once('@')?;
   (local.chars().all(|character| character.is_ascii_alphanumeric() || "._%+-".contains(character)) && host.contains('.') && host.chars().all(|character| character.is_ascii_alphanumeric() || ".-".contains(character)) && !host.starts_with('.') && !host.ends_with('.')).then_some(candidate)
 }
 
-/// Recognize all Unicode letters, numbers, and marks used by the TypeScript `LNM` pattern.
-/// Unicode mark and number entries in the direct tokenizer test and shared sentence-case fixture
-/// cover the category branches.
+/// Identify characters that may continue a word: Unicode letters, numbers, marks, and joiners.
+///
+/// Combining marks and soft/word joiners remain attached to neighboring letters instead of
+/// creating separate punctuation tokens.
 fn is_word_character(character: char) -> bool {
   is_unicode_letter(character) || is_unicode_number(character) || is_unicode_mark(character) || matches!(character, '\u{00ad}' | '\u{2060}')
 }
@@ -400,10 +430,9 @@ const CATEGORY_MARK: u8 = 4;
 const CATEGORY_UPPER_OR_TITLE: u8 = 8;
 const CATEGORY_LOWER_MODIFIER_OR_OTHER: u8 = 16;
 
-/// Return the Unicode category flags used by tokenization and case-shape generation.
+/// Encode Unicode letter, number, mark, and case categories as bit flags.
 ///
-/// Standalone wasm delegates property lookup to JavaScript so it does not embed a second Unicode
-/// category database; native tests and the full parser use the Rust category table.
+/// Sharing this classification keeps word boundaries and casing-shape generation consistent.
 fn category_flags(character: char) -> u8 {
   let category = get_general_category(character);
   u8::from(matches!(
@@ -415,35 +444,31 @@ fn category_flags(character: char) -> u8 {
     | (u8::from(matches!(category, GeneralCategory::LowercaseLetter | GeneralCategory::ModifierLetter | GeneralCategory::OtherLetter)) << 4)
 }
 
-/// Identify Unicode letter categories used by the TypeScript `\p{L}` class.
-/// The direct sentence-case test and combining-mark fixture entry exercise non-ASCII letter runs.
+/// Return whether a character belongs to any Unicode letter category.
 fn is_unicode_letter(character: char) -> bool {
   category_flags(character) & CATEGORY_LETTER != 0
 }
 
-/// Identify Unicode number categories used by the TypeScript `\p{N}` class.
-/// The direct sentence-case test and Unicode-number fixture entry exercise this predicate.
+/// Return whether a character belongs to any Unicode number category.
 fn is_unicode_number(character: char) -> bool {
   category_flags(character) & CATEGORY_NUMBER != 0
 }
 
-/// Identify all Unicode mark categories used by the TypeScript `\p{M}` class.
-/// The direct sentence-case test and combining-mark fixture entry exercise this predicate.
+/// Return whether a character is a nonspacing, spacing, or enclosing mark.
 fn is_unicode_mark(character: char) -> bool {
   category_flags(character) & CATEGORY_MARK != 0
 }
 
-/// Recognize the exact whitespace characters accepted by the TypeScript sentence tokenizer.
+/// Identify whitespace characters treated as token separators by this tokenizer.
 pub(crate) fn is_case_whitespace(character: char) -> bool {
   matches!(character, ' ' | '\t' | '\n' | '\r' | '\u{00a0}')
 }
 
-/// Recognize the reference URL token only when its host contains valid dotted letter labels.
+/// Recognize a URL with a dotted host whose labels each contain a Unicode letter.
 ///
-/// `source` starts with lowercase `http://` or `https://`. Each host label must contain a Unicode
-/// letter, matching the tokenizer's `W(?:[.]W)+` rule; malformed hosts fall back to ordinary
-/// tokens. The URL then extends to TypeScript whitespace, excluding terminal sentence punctuation.
-/// The malformed-host entry in `test/other/sentence-case-utf16.bib` exercises the fallback branch.
+/// Only lowercase `http://` and `https://` prefixes are accepted. Requiring nonempty,
+/// letter-bearing labels prevents malformed hosts from swallowing following text. The token ends
+/// at whitespace, with terminal sentence punctuation left for separate tokenization.
 fn website(source: &str) -> Option<&str> {
   let rest = source.strip_prefix("https://").or_else(|| source.strip_prefix("http://"))?;
   let host_end = rest.find(|character| !is_word_character(character) && character != '.').unwrap_or(rest.len());
@@ -460,9 +485,11 @@ fn website(source: &str) -> Option<&str> {
 mod tests {
   use super::*;
 
-  /// Measure first-use and warmed tokenization separately; run explicitly with release optimizations.
-  /// Seven trials alternate traversal order and report the median to reduce scheduling/order noise.
-  /// `TOKENIZER_BENCH_ITERATIONS` overrides the 2,000-iteration default; invalid values fail loudly.
+  /// Measure first-use and repeated tokenization separately.
+  ///
+  /// Seven trials alternate input traversal order and report the median to reduce order and
+  /// scheduling noise. Run with release optimizations; `TOKENIZER_BENCH_ITERATIONS` can override
+  /// the 2,000-iteration default, and invalid values are reported as errors.
   #[test]
   #[ignore = "manual tokenizer benchmark; use --release --ignored --nocapture"]
   fn benchmark_tokenization() {
@@ -500,7 +527,7 @@ mod tests {
   }
 
   #[test]
-  /// Lock down first-rule precedence, rejected boundaries, and Unicode callback fallbacks.
+  /// Verify token-rule priority, boundary rejection, and handling of Unicode edge cases.
   fn recognition_priority_and_boundaries() {
     use SentenceTokenKind::*;
     use SentenceTokenSubtype as Subtype;
@@ -541,7 +568,7 @@ mod tests {
   }
 
   #[test]
-  /// Verify scalar offsets and pending sentence/colon starts across markup and astral characters.
+  /// Verify scalar offsets and pending sentence/colon starts around markup and astral characters.
   fn scalar_offsets_markup_and_pending_starts() {
     let characters: Vec<char> = "\u{1f600} <i>Inside</i>: Next. Final".chars().collect();
     let tokens = sentence_tokens(&characters, true, true);

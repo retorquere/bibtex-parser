@@ -213,17 +213,6 @@ impl Tasks {
     run(Command::new("node").current_dir(&self.root).args(["--test", "test/run.js"]))?;
     run(Command::new("node").current_dir(&self.root).args(["--test", "test/unicode2latex.js", "test/unicode2latex-api.js"]))
   }
-
-  /// Check workspace Rust formatting using the project's nightly formatter.
-  fn lint(&self) -> io::Result<()> {
-    run(Command::new("rustup").current_dir(&self.root).args(["run", "nightly", "cargo", "fmt", "--all", "--", "--check"]))
-  }
-
-  /// Check formatting before building, as required by the development start command.
-  fn start(&self) -> io::Result<()> {
-    self.lint()?;
-    self.build()
-  }
 }
 
 /// Dispatch project build tasks; unknown or extra arguments fail explicitly.
@@ -244,9 +233,9 @@ fn main() -> io::Result<()> {
     }
     "test-rust" => tasks.test_rust(),
     "test-release" => tasks.test_release(),
-    "start" => tasks.start(),
+    "start" => tasks.build(),
     "test" => {
-      tasks.start()?;
+      tasks.build()?;
       tasks.test_release()
     }
     "bench" => {

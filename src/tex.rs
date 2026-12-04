@@ -59,7 +59,8 @@ pub(crate) fn verbatim_range(chars: &[char], start: usize) -> Option<std::ops::R
       position += 1;
     }
     (depth == 0).then_some(position)?
-  } else {
+  }
+  else {
     content_start + chars[content_start..].iter().position(|character| *character == delimiter)?
   };
   Some(content_start..content_end)
@@ -170,7 +171,8 @@ impl Parser {
       if *ch == '\n' {
         line += 1;
         column = 1;
-      } else {
+      }
+      else {
         column += ch.len_utf16();
       }
       positions.push(SourcePosition { offset, line, column });
@@ -280,7 +282,8 @@ impl Parser {
           let (content, matched) = self.sequence(true, math, environment_end);
           if matched {
             nodes.push(Node::Group(content, self.span(start, self.position)));
-          } else {
+          }
+          else {
             // A missing close must not hide the opener or discard the content parsed so far.
             nodes.push(Node::String("{".to_string(), self.span(start, start + 1)));
             nodes.extend(content);
@@ -296,7 +299,8 @@ impl Parser {
               let environment = arguments.first().map(|argument| serialize_argument(argument)).unwrap_or_default().trim().to_string();
               if environment.is_empty() {
                 nodes.push(Node::Macro { name, arguments, span });
-              } else {
+              }
+              else {
                 // A nested parser may return a parent's end token for its owner to consume.
                 self.environment_ends.push(environment.clone());
                 let (content, matched) = self.sequence(false, math, Some(&environment));
@@ -307,7 +311,8 @@ impl Parser {
                     content,
                     span: self.span(start, self.position),
                   });
-                } else {
+                }
+                else {
                   // An unclosed environment falls back to its opening macro and body,
                   // rather than inventing a closing delimiter or losing source content.
                   nodes.push(Node::Macro { name, arguments, span });
@@ -453,7 +458,8 @@ impl Parser {
               nodes.pop();
             }
             nodes.push(Node::Parbreak(self.span(parbreak_start, self.position)));
-          } else {
+          }
+          else {
             Self::push_whitespace(&mut nodes, self.chars[start..self.position].iter().collect(), self.span(start, self.position));
           }
         }
@@ -480,12 +486,11 @@ impl Parser {
 
   /// Merge adjacent whitespace only when source spans touch; gaps must retain distinct nodes.
   fn push_whitespace(nodes: &mut Vec<Node>, content: String, span: SourceSpan) {
-    if let Some(Node::Whitespace(previous, previous_span)) = nodes.last_mut()
-      && previous_span.end.offset == span.start.offset
-    {
+    if let Some(Node::Whitespace(previous, previous_span)) = nodes.last_mut() && previous_span.end.offset == span.start.offset {
       previous.push_str(&content);
       previous_span.end = span.end;
-    } else {
+    }
+    else {
       nodes.push(Node::Whitespace(content, span));
     }
   }
@@ -512,7 +517,8 @@ impl Parser {
       while self.position < self.chars.len() && self.chars[self.position].is_alphabetic() {
         self.position += 1;
       }
-    } else {
+    }
+    else {
       self.position += 1;
     }
     let mut name: String = self.chars[start..self.position].iter().collect();
@@ -626,7 +632,8 @@ impl Parser {
       if self.chars.get(self.position) == Some(&'\n') {
         self.position += 1;
       }
-    } else {
+    }
+    else {
       self.position += 1;
     }
     while self.position < self.chars.len() && matches!(self.chars[self.position], ' ' | '\t') {
@@ -652,14 +659,17 @@ impl Parser {
       if !matched {
         content.insert(0, Node::String("{".to_string(), self.span(start, start + 1)));
         content
-      } else {
+      }
+      else {
         vec![Node::Group(content, self.span(start, self.position))]
       }
     // An unbraced argument may itself be a macro; otherwise it consumes one character.
-    } else if self.chars[self.position] == '\\' {
+    }
+    else if self.chars[self.position] == '\\' {
       let node = self.parse_macro(math, environment_end);
       if matches!(&node, Node::Expansion(children, _) if children.is_empty()) { Vec::new() } else { vec![node] }
-    } else {
+    }
+    else {
       let start = self.position;
       let ch = self.chars[self.position];
       self.position += 1;
@@ -1042,17 +1052,22 @@ impl LibraryRenderer {
           ..context
         },
       );
+
       if mode == RenderMode::RichText && is_parbreak {
         paragraph_boundary = true;
-      } else if !matches!(node, Node::Comment { .. }) && !rendered.is_empty() {
+      }
+      else if !matches!(node, Node::Comment { .. }) && !rendered.is_empty() {
         paragraph_boundary = false;
       }
+
       let mut rendered = markup.wrap(rendered);
       if context.mark_case_groups && protect_group {
         rendered = format!("<case-protection>{rendered}</case-protection>");
-      } else if protect_group && self.case_protection.enabled() && needs_case_protection(&rendered) {
+      }
+      else if protect_group && self.case_protection.enabled() && needs_case_protection(&rendered) {
         rendered = format!("<nocase>{rendered}</nocase>");
       }
+
       output.push_str(&rendered);
     }
     output
@@ -1102,7 +1117,8 @@ fn collapse_markup_pairs(text: &str, open: &str, close: &str) -> String {
         if character.is_whitespace() {
           // Keep the separator, but look past it for an equal wrapper to merge.
           next_open = after_close + offset + character.len_utf8();
-        } else {
+        }
+        else {
           break;
         }
       }
@@ -1112,7 +1128,8 @@ fn collapse_markup_pairs(text: &str, open: &str, close: &str) -> String {
         output.push_str(&current[after_close..next_open]);
         cursor = next_open + open.len();
         replaced = true;
-      } else {
+      }
+      else {
         // A different tag or non-whitespace content ends this merge opportunity.
         output.push_str(close);
         cursor = after_close;
@@ -1192,7 +1209,8 @@ fn needs_case_protection(text: &str) -> bool {
     {
       tokenized.extend(std::iter::repeat_n('\u{2060}', relative_end + 1));
       position += relative_end + 1;
-    } else {
+    }
+    else {
       tokenized.push(characters[position]);
       position += 1;
     }
@@ -1244,9 +1262,7 @@ fn strip_markup(text: &str) -> MarkupView {
   let mut source_to_visible = vec![0; source.len() + 1];
   let mut position = 0;
   while position < source.len() {
-    if source[position] == '<'
-      && let Some(relative_end) = source[position..].iter().position(|character| *character == '>')
-    {
+    if source[position] == '<' && let Some(relative_end) = source[position..].iter().position(|character| *character == '>') {
       let end = position + relative_end + 1;
       // Tags are zero-width to tokenization; every source boundary inside one maps here.
       markup.push(InlineMarkup {
@@ -1257,7 +1273,8 @@ fn strip_markup(text: &str) -> MarkupView {
       source_to_visible[position..=end].fill(characters.len());
       position = end;
       source_to_visible[position] = characters.len();
-    } else {
+    }
+    else {
       // Ordinary characters survive unchanged and advance the visible coordinate by one.
       source_to_visible[position] = characters.len();
       characters.push(source[position]);
@@ -1281,9 +1298,11 @@ fn replacement_boundaries(source: &[char], replacement: &str) -> Vec<usize> {
     let lowercase: Vec<char> = character.to_lowercase().collect();
     let output_length = if replacement[output..].starts_with(std::slice::from_ref(character)) {
       1
-    } else if replacement[output..].starts_with(&lowercase) {
+    }
+    else if replacement[output..].starts_with(&lowercase) {
       lowercase.len()
-    } else {
+    }
+    else {
       // Sentence-case replacements normally preserve or lowercase characters; keep unusual
       // whole-token rewrites positionable by assigning the next output scalar to this input.
       usize::from(output < replacement.len())
@@ -1320,11 +1339,10 @@ fn restore_preserved_ranges(source: &[char], cased: &str, ranges: &[std::ops::Ra
   sorted.sort_by_key(|range| (range.start, range.end));
   let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
   for range in sorted {
-    if let Some(previous) = merged.last_mut()
-      && range.start <= previous.end
-    {
+    if let Some(previous) = merged.last_mut() && range.start <= previous.end {
       previous.end = previous.end.max(range.end);
-    } else {
+    }
+    else {
       merged.push(range);
     }
   }
@@ -1414,7 +1432,8 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
         for token in &tokens[index..=end] {
           if token.kind == SentenceTokenKind::Word {
             rendered.push_str(&sentence_word(token, &view.characters, all_caps, true));
-          } else {
+          }
+          else {
             rendered.push_str(&token_text(token, &view.characters));
           }
         }
@@ -1498,16 +1517,19 @@ pub(crate) fn sentence_case_title(text: &str, guess: bool, sub_sentence: bool, p
       if case_protection == CaseProtection::Off {
         // Off keeps the source spelling without adding protection markup.
         output.push_str(original);
-      } else {
+      }
+      else {
         // Strict and as-needed preserve this group through later consumer casing.
         output.push_str("<nocase>");
         output.push_str(original);
         output.push_str("</nocase>");
       }
-    } else if case_protection == CaseProtection::AsNeeded {
+    }
+    else if case_protection == CaseProtection::AsNeeded {
       // No protection is needed, so retain the source group's spelling.
       output.push_str(original);
-    } else {
+    }
+    else {
       // Defensive fallback: current policies either preserve above or select the as-needed path.
       output.push_str(transformed);
     }
@@ -1544,7 +1566,8 @@ fn looks_sentence_cased(text: &str) -> bool {
     if !shape.contains('X') && shape.contains('x') {
       // Lowercase-shaped words support sentence case; uppercase-shaped words count against it.
       sentence_case += 1;
-    } else {
+    }
+    else {
       other_case += 1;
     }
     index = end + 1;
@@ -1644,10 +1667,12 @@ fn lower_connected_inner_words(text: &str) -> String {
       // The connected word begins the sentence, so preserve its first component.
       result.push_str(word);
       first = false;
-    } else if title_cased_word(word) {
+    }
+    else if title_cased_word(word) {
       // Lower components with one uppercase initial and an otherwise lowercase remainder.
       result.extend(word.chars().flat_map(char::to_lowercase));
-    } else {
+    }
+    else {
       // Preserve components that are already lowercase, acronym-shaped, or mixed-case.
       result.push_str(word);
     }
@@ -1683,10 +1708,12 @@ fn visible_case_text(text: &str, omit_nocase: bool) -> String {
       if tag == "<case-protection>" || tag == "<nocase>" || tag.starts_with("<span class=\"nocase\"") {
         // Begin hiding a protected range from guess-mode's visible text.
         preserve_depth += 1;
-      } else if preserve_depth > 0 && tag.starts_with("<span") {
+      }
+      else if preserve_depth > 0 && tag.starts_with("<span") {
         // Count nested spans so their closing tags cannot end the outer protected range.
         preserve_depth += 1;
-      } else if preserve_depth > 0 && (tag.starts_with("</span") || tag == "</case-protection>" || tag == "</nocase>") {
+      }
+      else if preserve_depth > 0 && (tag.starts_with("</span") || tag == "</case-protection>" || tag == "</nocase>") {
         preserve_depth -= 1;
         if preserve_depth == 0 && omit_nocase && omitted_space {
           // Replace omitted whitespace with one separator so neighboring words stay apart.
@@ -1700,7 +1727,8 @@ fn visible_case_text(text: &str, omit_nocase: bool) -> String {
     if preserve_depth == 0 || !omit_nocase {
       // Keep ordinary text, and keep protected text when the caller only wants tags stripped.
       visible.push(characters[index]);
-    } else if is_case_whitespace(characters[index]) {
+    }
+    else if is_case_whitespace(characters[index]) {
       // Remember spacing inside omitted content without exposing its protected words.
       omitted_space = true;
     }
@@ -1725,10 +1753,12 @@ fn nocase_ranges(characters: &[char]) -> Vec<std::ops::Range<usize>> {
           start = Some(end);
         }
         depth += 1;
-      } else if depth > 0 && tag.starts_with("<span") {
+      }
+      else if depth > 0 && tag.starts_with("<span") {
         // Balance nested markup before accepting a closing tag as the range end.
         depth += 1;
-      } else if depth > 0 && (tag.starts_with("</span") || tag == "</case-protection>" || tag == "</nocase>") {
+      }
+      else if depth > 0 && (tag.starts_with("</span") || tag == "</case-protection>" || tag == "</nocase>") {
         depth -= 1;
         if depth == 0
           && let Some(start) = start.take()
@@ -1738,7 +1768,8 @@ fn nocase_ranges(characters: &[char]) -> Vec<std::ops::Range<usize>> {
         }
       }
       index = end;
-    } else {
+    }
+    else {
       index += 1;
     }
   }
@@ -1828,9 +1859,11 @@ impl LibraryRenderer {
         // and transformed text; ordinary rendering emits no-case markup only when needed.
         if context.mark_case_groups && context.title_case_protection && !context.protected_ancestor {
           format!("<case-protection>{rendered}</case-protection>")
-        } else if context.title_case_protection && !context.protected_ancestor && self.case_protection.enabled() && needs_case_protection(&rendered) {
+        }
+        else if context.title_case_protection && !context.protected_ancestor && self.case_protection.enabled() && needs_case_protection(&rendered) {
           format!("<nocase>{rendered}</nocase>")
-        } else {
+        }
+        else {
           rendered
         }
       }
@@ -1856,9 +1889,11 @@ impl LibraryRenderer {
             .any(|(index, argument)| !(matches!(name.as_str(), "url" | "href") && index == 0) && matches!(argument.as_slice(), [Node::Group(children, _)] if !children.is_empty() && !matches!(children[0], Node::Macro { .. })));
         if context.mark_case_groups && protect_argument {
           format!("<case-protection>{rendered}</case-protection>")
-        } else if protect_argument && self.case_protection.enabled() && needs_case_protection(&rendered) {
+        }
+        else if protect_argument && self.case_protection.enabled() && needs_case_protection(&rendered) {
           format!("<nocase>{rendered}</nocase>")
-        } else {
+        }
+        else {
           rendered
         }
       }
@@ -1894,7 +1929,8 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
     if let Some((end, mapped)) = replacement {
       output.push_str(mapped);
       position = end;
-    } else {
+    }
+    else {
       output.push(characters[position]);
       position += 1;
     }
@@ -1955,9 +1991,11 @@ impl LibraryRenderer {
         // All-caps markup is explicit author intent, so title casing must preserve its contents.
         return if context.title_case_protection && context.mark_case_groups {
           format!("<case-protection>{content}</case-protection>")
-        } else if context.title_case_protection && case_protection.enabled() {
+        }
+        else if context.title_case_protection && case_protection.enabled() {
           format!("<nocase>{content}</nocase>")
-        } else {
+        }
+        else {
           content
         };
       }
@@ -2033,7 +2071,8 @@ impl LibraryRenderer {
         let protected_root_argument = context.title_case_protection && context.root_scope && !context.protected_ancestor && matches!(arguments.first().map(Vec::as_slice), Some([Node::Group(children, _)]) if !children.is_empty() && !matches!(children[0], Node::Macro { .. }));
         if protected_root_argument && context.mark_case_groups {
           content = format!("<case-protection>{content}</case-protection>");
-        } else if protected_root_argument && self.case_protection.enabled() && needs_case_protection(&content) {
+        }
+        else if protected_root_argument && self.case_protection.enabled() && needs_case_protection(&content) {
           content = format!("<nocase>{content}</nocase>");
         }
         return if content.is_empty() { String::new() } else { format!("“{content}”") };
@@ -2158,9 +2197,11 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
       if let Some(mapping) = unicode_mapping(&latex) {
         if mode == RenderMode::Math { mapping.math.as_deref().or(mapping.text.as_deref())?.to_string() } else { mapping.text.clone()? }
       // Legacy one-letter base control words are accepted only in this accent-argument position.
-      } else if arguments.is_empty() && name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
+      }
+      else if arguments.is_empty() && name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
         name.clone()
-      } else {
+      }
+      else {
         return None;
       }
     }
@@ -2233,7 +2274,8 @@ impl LibraryRenderer {
     let value = self.render_argument(arguments, index, context);
     if let Some(script) = script_text(&value, script_macro) {
       script
-    } else {
+    }
+    else {
       let tag = if script_macro == "^" { "sup" } else { "sub" };
       format!("<{tag}>{value}</{tag}>")
     }
@@ -2368,9 +2410,11 @@ fn serialize_macro_with_mode(name: &str, arguments: &[Vec<Node>], print_raw: boo
     // Reuse retained source groups; adding another wrapper would change exact mapping keys.
     if matches!(argument.as_slice(), [Node::Group(_, _)]) {
       source.push_str(&serialize_nodes_with_mode(argument, print_raw));
-    } else if print_raw {
+    }
+    else if print_raw {
       source.push_str(&serialize_nodes_with_mode(argument, true));
-    } else {
+    }
+    else {
       source.push('{');
       source.push_str(&serialize_nodes_with_mode(argument, print_raw));
       source.push('}');
@@ -2407,14 +2451,16 @@ fn serialize_nodes_with_mode(nodes: &[Node], print_raw: bool) -> String {
       Node::Whitespace(text, _) => {
         if print_raw {
           " ".to_string()
-        } else {
+        }
+        else {
           text.clone()
         }
       }
       Node::Parbreak(_) => {
         if print_raw {
           " ".to_string()
-        } else {
+        }
+        else {
           "\n\n".to_string()
         }
       }

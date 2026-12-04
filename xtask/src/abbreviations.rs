@@ -1,4 +1,4 @@
-use bibtex_parser::{MapOptions, Options as BibTeXOptions, Transform, TranslateOptions, parse as parse_bibtex};
+use bibtex_parser::{ConversionMode, MapOptions, Options as BibTeXOptions, Transform, TranslateOptions, parse as parse_bibtex};
 use glob::glob;
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use serde_json::Value;
@@ -17,7 +17,7 @@ impl Abbreviations {
       unabbr: std::collections::HashMap::new(),
       strings: String::new(),
       // The BibLaTeX mode matches the mappings previously used to build string definitions.
-      translator: Transform::new("biblatex", MapOptions::default()).expect("biblatex is a built-in translation mode"),
+      translator: Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).expect("biblatex is a built-in translation mode"),
     }
   }
 

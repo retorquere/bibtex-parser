@@ -1,7 +1,7 @@
 //! Unicode-to-LaTeX conversion using mappings compiled from the shared configuration.
 
 use indexmap::{IndexMap, IndexSet};
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde::Deserialize;
 #[cfg(target_arch = "wasm32")]
 use serde::Serialize;
@@ -35,7 +35,6 @@ pub enum Markup {
   Full,
 }
 
-use regex::{Captures, Regex};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -50,19 +49,20 @@ impl Mininal {
     Regex::new(r"(?i)^(pre|emphasis|span|nc|sc|i|b|sup|sub|script)($|\s)").unwrap()
   });
 
+  /// Escape ampersands and disallowed HTML tags while retaining permitted tags.
   pub fn sanitize(source: &str) -> String {
     let source = source.replace('&', "&amp;");
 
     Self::tag
-      .replace_all(&source, |caps: &Captures| -> Cow<'_, str> {
+      .replace_all(&source, |caps: &Captures| -> String {
         let full_match = &caps[0];
         let body = &caps[2];
 
         if Self::allowed.is_match(body) {
-          Cow::Borrowed(full_match)
+          full_match.to_string()
         }
         else {
-          Cow::Owned(full_match.replace('<', "&lt;").replace('>', "&gt;"))
+          full_match.replace('<', "&lt;").replace('>', "&gt;")
         }
       })
       .into_owned()
@@ -260,7 +260,8 @@ pub fn replace_macro_spacers(latex: &str) -> String {
     if character == '\0' && characters.peek().is_some_and(|next| next.is_whitespace()) {
       grouped.push_str("{}");
       grouped.push(characters.next().unwrap());
-    } else {
+    }
+    else {
       grouped.push(character);
     }
   }
@@ -271,7 +272,8 @@ pub fn replace_macro_spacers(latex: &str) -> String {
   while let Some(character) = characters.next() {
     if character != '\0' {
       output.push(character);
-    } else if characters.peek().is_some_and(|next| !";.,!?${}_^\\/".contains(*next)) {
+    }
+    else if characters.peek().is_some_and(|next| !";.,!?${}_^\\/".contains(*next)) {
       output.push(' ');
       // The final cleanup removes even a marker consumed as the following character.
       let next = characters.next().unwrap();
@@ -334,10 +336,12 @@ impl<'a> Iterator for Chars<'a> {
     let first = remaining.chars().next()?;
     let unit = if remaining.starts_with(TIE) {
       Char::Tie(&remaining[..TIE.len()])
-    } else if is_line_terminator(first) {
+    }
+    else if is_line_terminator(first) {
       // Marks must not attach across a line boundary or use the terminator as a base.
       Char::Single(&remaining[..first.len_utf8()])
-    } else {
+    }
+    else {
       let base_end = if is_combining_mark(first) { 0 } else { first.len_utf8() };
       let mut marks_end = base_end;
       for (index, character) in remaining[base_end..].char_indices() {
@@ -352,7 +356,8 @@ impl<'a> Iterator for Chars<'a> {
           base: &remaining[..base_end],
           marks: &remaining[base_end..marks_end],
         }
-      } else {
+      }
+      else {
         Char::Single(&remaining[..first.len_utf8()])
       }
     };
@@ -403,7 +408,8 @@ fn merge_adjacent_sub_or_superscripts(latex: &mut String) {
     let whole = captures.get(0).expect("script group pattern captures the complete match");
     let replacement = if let (Some(first), Some(second)) = (captures.get(1), captures.get(2)) {
       format!("^{{{}{}}}", first.as_str(), second.as_str())
-    } else {
+    }
+    else {
       let first = captures.get(3).expect("subscript pattern captures its first character");
       let second = captures.get(4).expect("subscript pattern captures its second character");
       format!("_{{{}{}}}", first.as_str(), second.as_str())
@@ -413,11 +419,23 @@ fn merge_adjacent_sub_or_superscripts(latex: &mut String) {
   latex.replace_range(start..end, &replacement);
 }
 
-/// A Unicode-to-TeX map with creator and minimal-mode policies.
+/// Selects the Unicode mapping table and mode-specific conversion policies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ConversionMode {
+  /// Use the BibTeX mapping table.
+  BibTeX,
+  /// Use BibTeX mappings with creator-specific grouping.
+  BibTeXCreator,
+  /// Use the BibLaTeX mapping table.
+  BibLaTeX,
+  /// Pass unmapped Unicode through unchanged.
+  Minimal,
+}
+
+/// A Unicode-to-TeX map with its selected conversion policy.
 pub struct Transform {
   map: CharMap,
-  creator: bool,
-  minimal: bool,
+  mode: ConversionMode,
 }
 
 /// A translation context borrowing a map, with fixed settings and accumulated package hints.
@@ -431,16 +449,13 @@ pub struct Translation<'a> {
 
 impl Transform {
   /// Load package layers before preferences, ASCII overrides, and custom entries.
-  pub fn new(mode: &str, options: MapOptions) -> Result<Self, String> {
+  pub fn new(mode: ConversionMode, options: MapOptions) -> Result<Self, String> {
     let tables = load_unicode_tables();
-    let creator = mode == "bibtex-creator";
-    let minimal = mode == "minimal";
     // Creator mode uses the bibtex table, then applies creator-specific grouping below.
     let base = match mode {
-      "bibtex" | "bibtex-creator" => &tables.bibtex,
-      "biblatex" => &tables.biblatex,
-      "minimal" => &tables.minimal,
-      _ => return Err(format!("unknown translation mode: {mode}")),
+      ConversionMode::BibTeX | ConversionMode::BibTeXCreator => &tables.bibtex,
+      ConversionMode::BibLaTeX => &tables.biblatex,
+      ConversionMode::Minimal => &tables.minimal,
     };
     // Work on a deep copy so per-instance adjustments do not mutate shared table data.
     let mut map: CharMap = base.base.iter().map(|(key, entry)| ((*key).clone(), (*entry).clone().into())).collect();
@@ -483,7 +498,7 @@ impl Transform {
         entry.macrospacer = true;
       }
     }
-    Ok(Self { map, creator, minimal })
+    Ok(Self { map, mode })
   }
 
   /// Create a translation context that borrows this map and owns its options.
@@ -505,7 +520,7 @@ impl Transform {
     //
     // Only testing .text because that's the only place (so far)
     // that these have turned up.
-    if mode == Mode::Text && self.creator {
+    if mode == Mode::Text && self.mode == ConversionMode::BibTeXCreator {
       // These patterns identify TeX forms that bibtex creator must count as one unit.
       if creator_group(text) {
         return format!("{{{text}}}");
@@ -553,9 +568,11 @@ impl Transform {
     let is_single = character.chars().count() == 1 || is_control_word(character);
     let tex = if is_macro && is_single {
       format!("\\{command} {character}")
-    } else if is_macro || !is_single {
+    }
+    else if is_macro || !is_single {
       format!("\\{command}{{{character}}}")
-    } else {
+    }
+    else {
       format!("\\{command}{character}")
     };
     Some(TeXChar::in_mode(mode, tex))
@@ -564,140 +581,113 @@ impl Transform {
 
 impl Translation<'_> {
   /// Convert parsed HTML and its text nodes to LaTeX.
-  fn html_to_latex(&self, html: &str, options: &mut TranslateOptions, biblatex: bool) -> String {
-    /// Translate a DOM node and append it to the output.
-    fn traverse(handle: &NodeHandle, parser: &Parser, options: &mut TranslateOptions, latex: &mut String) {
-        let Some(node) = handle.get(parser) else { return };
-        match node {
-            Node::Tag(tag) => tag(tag, parser),
-            Node::Raw(bytes) => {
-                latex.push_str(self.tolatex(bytes.as_utf8_str().as_ref(), options).as_ref());
-            }
-            Node::Comment(_) => {}
-        }
-    }
-
-    /// Translate a tag and its children using the selected bibliography style.
-    fn tag(tag: &HTMLTag, parser: &Parser, options: &mut TranslateOptions, latex: &mut String, biblatex: bool) {
-        let name = tag.name().as_utf8_str().as_ref()
-        let mut nocase = false;
-        let mut smallcaps = false;
-
-        let (prefix, suffix) = match name {
-            "i" | "em" | "italic" | "emphasis" => if biblatex { ("\\mkbibemph{", "}") } else { ("\\emph{", "}") },
-
-            "b" | "strong" => ("\\textbf{", "}"),
-
-            "tt" | "code" => ("\\texttt{", "}"),
-
-            "a" => {
-                let href = tag
-                    .attributes()
-                    .get("href")
-                    .flatten()
-                    .map(|b| b.as_utf8_str())
-                    .filter(|s| !s.is_empty());
-
-                if let Some(href) = href {
-                    let escaped = href
-                        .replace(['{', '}'], "")
-                        .replace('\\', r"\\")
-                        .replace('%', r"\%")
-                        .replace('#', r"\#");
-                    (format!(r"\href{{{escaped}}}{{"), "}".to_string())
-                }
-                else {
-                    (String::new(), String::new())
-                }
-            },
-
-            "sup" => ( "\\textsuperscript{", "}" ),
-            "sub" => ( "\\textsubscript{", "}" ),
-
-            "br" => {
-                // line-breaks on empty line makes LaTeX sad
-                let prefix = if !latex.is_empty() && !latex.ends_with("\n") { "\\\\" } else { "" }
-                ( format!("{{prefix}}\n"), "" )
-            },
-
-            "p" | "div" | "table" | "tr" => ( "\n\\par\n", "\n\\par\n" ),
-            "td" | "th" =>  (String::new(), String::new()),
-
-            "ol" => ( "\n\n\\begin{enumerate}\n", "\n\n\\end{enumerate}\n" ),
-            "ul" => ( "\n\n\\begin{itemize}\n", "\n\n\\end{itemize}\n" ),
-            "li" => ( "\n\\item ", "" ),
-
-            "sc" => {
-                smallcaps = true;
-                (String::new(), String::new())
-            }
-
-            "nc" => {
-                nocase = true;
-                (String::new(), String::new())
-            }
-
-            "span" => {
-                let class = tag
-                    .attributes()
-                    .get("class")
-                    .flatten()
-                    .map(|b| b.as_utf8_str())
-                    .filter(|s| !s.is_empty());
-                if let Some(class) = class {
-                    let classes: Vec<&str> = class.split(",").collect();
-                    for class in classes {
-                        match class {
-                            "nocase" { nocase = true; }
-                            "smallcaps" | "small-caps" { smallcaps = true; }
-                        }
-                    }
-                }
-
-                (String::new(), String::new())
-            }
-
-            "address" => (String::new(), String::new()), // take only contents
-
-            "header" | "section" => (String::new(), String::new()), // not really a good analogue for this
-
-            "#comment" | "#document" | "#document-fragment" | "tbody" | "html" | "head" | "body" => (String::new(), String::new()),
-
-            _ => {
-              if let Some(level) = name.strip_prefix('h').filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).and_then(|rest| rest.parse::<usize>().ok()) {
-                  let subs = "sub".repeat(level.saturating_sub(1));
-                  ( format!("\n\n\\{subs}section{{"), "}\n\n".to_string() )
-              }
-              else {
-                  eprintln!("unexpected tag '{name}'");
-                  (String::new(), String::new())
-              },
-        };
-        latex.push_str(prefix);
-        for child in tag.children().top().iter() {
-            traverse(child, parser, options, latex);
-        }
-        latex.push_str(suffix);
-    }
-
+  fn html_to_latex(&mut self, html: &str) -> String {
     let dom = parse(html, ParserOptions::default()).unwrap();
     let parser = dom.parser();
+    let mut latex = String::new();
+    let mut needs_break = false;
     for handle in dom.children() {
-        traverse(handle, dom.parser());
+      let rendered = self.traverse(handle, parser, needs_break);
+      if !rendered.is_empty() {
+        needs_break = !rendered.ends_with('\n');
+      }
+      latex.push_str(&rendered);
+    }
+    latex
+  }
+
+  /// Translate a DOM node, preserving whether preceding output needs a line break.
+  fn traverse(&mut self, handle: &NodeHandle, parser: &Parser, needs_break: bool) -> String {
+    let Some(node) = handle.get(parser) else { return String::new() };
+    match node {
+      Node::Tag(tag) => self.tag(tag, parser, needs_break),
+      Node::Raw(bytes) => self.text_to_latex(bytes.as_utf8_str().as_ref()),
+      Node::Comment(_) => String::new(),
     }
   }
 
-  /// Transform NFD input to NFC LaTeX, accumulating package suggestions across calls.
+  /// Translate a tag and its children using the selected bibliography style.
+  fn tag(&mut self, tag: &HTMLTag, parser: &Parser, needs_break: bool) -> String {
+    let name = tag.name();
+    let name = name.as_utf8_str();
+    let name = name.as_ref();
+    let (prefix, suffix): (Cow<'static, str>, Cow<'static, str>) = match name {
+      "i" | "em" | "italic" | "emphasis" => {
+        if self.transform.mode == ConversionMode::BibLaTeX { (r"\mkbibemph{".into(), "}".into()) } else { (r"\emph{".into(), "}".into()) }
+      }
+      "b" | "strong" => (r"\textbf{".into(), "}".into()),
+      "tt" | "code" => (r"\texttt{".into(), "}".into()),
+      "a" => {
+        let href = tag
+          .attributes()
+          .get("href")
+          .flatten()
+          .map(|bytes| bytes.as_utf8_str())
+          .filter(|value| !value.is_empty());
+        if let Some(href) = href {
+          let escaped = href
+            .replace(['{', '}'], "")
+            .replace('\\', r"\\")
+            .replace('%', r"\%")
+            .replace('#', r"\#");
+          (Cow::Owned(format!(r"\href{{{escaped}}}{{")), "}".into())
+        }
+        else {
+          (Cow::Borrowed(""), Cow::Borrowed(""))
+        }
+      }
+      "sup" => (r"\textsuperscript{".into(), "}".into()),
+      "sub" => (r"\textsubscript{".into(), "}".into()),
+      "br" => {
+        // Avoid emitting a TeX line break when the preceding output is empty or already a newline.
+        (if needs_break { "\\\\" } else { "" }.into(), "\n".into())
+      }
+      "p" | "div" | "table" | "tr" => ("\n\\par\n".into(), "\n\\par\n".into()),
+      "td" | "th" => (String::new().into(), String::new().into()),
+      "ol" => ("\n\n\\begin{enumerate}\n".into(), "\n\n\\end{enumerate}\n".into()),
+      "ul" => ("\n\n\\begin{itemize}\n".into(), "\n\n\\end{itemize}\n".into()),
+      "li" => ("\n\\item ".into(), "".into()),
+      "span" | "sc" | "nc" | "address" | "header" | "section" | "#comment" | "#document" | "#document-fragment" | "tbody" | "html" | "head" | "body" => {
+        (String::new().into(), String::new().into())
+      }
+      _ => {
+        if let Some(level) = name.strip_prefix('h').filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())).and_then(|rest| rest.parse::<usize>().ok()) {
+          let subs = "sub".repeat(level.saturating_sub(1));
+          (Cow::Owned(format!("\n\n\\{subs}section{{")), Cow::Owned("}\n\n".into()))
+        }
+        else {
+          eprintln!("unexpected tag '{name}'");
+          (String::new().into(), String::new().into())
+        }
+      }
+    };
+
+    let mut rendered = prefix.into_owned();
+    let mut child_needs_break = if rendered.is_empty() { needs_break } else { !rendered.ends_with('\n') };
+    for child in tag.children().top().iter() {
+      let child_rendered = self.traverse(child, parser, child_needs_break);
+      if !child_rendered.is_empty() {
+        child_needs_break = !child_rendered.ends_with('\n');
+      }
+      rendered.push_str(&child_rendered);
+    }
+    rendered.push_str(&suffix);
+    rendered
+  }
+
+  /// Convert text or markup to NFC LaTeX, accumulating package suggestions across calls.
   pub fn tolatex(&mut self, text: &str) -> String {
     match self.options.markup {
       Markup::Full => {
         return self.html_to_latex(text);
       }
       Markup::Minimal => {
-        return self.html_to_latex(Minimal.sanitize(text));
+        // Only the supported tags should reach the HTML parser as markup.
+        return self.html_to_latex(&Mininal::sanitize(text));
       }
       Markup::None => {
-        return self.text_to_latex(Minimal.sanitize(text));
+        // Plain text must bypass HTML escaping to avoid translating entity spellings.
+        return self.text_to_latex(text);
       }
     }
   }
@@ -721,17 +711,18 @@ impl Translation<'_> {
       let matched = unit.matched();
       let mapped = match unit {
         Char::Single(single) => self.transform.map.get(single).cloned(),
-        Char::Tie(_) if self.transform.minimal => None,
+        Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
         Char::Tie(tie) => {
           // The tie sequence has a readable fallback when no explicit tie mapping exists.
           Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeXChar::in_mode(Mode::Text, "ia".into())))
         }
-        Char::Combined { .. } if self.transform.minimal => None,
+        Char::Combined { .. } if self.transform.mode == ConversionMode::Minimal => None,
         Char::Combined { matched, base, marks } => {
           if let Some(entry) = self.transform.map.get(matched) {
             // Exact full-sequence mappings take precedence over decomposing and composing marks.
             Some(entry.clone())
-          } else {
+          }
+          else {
             // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
             // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
             let marks: Vec<char> = marks.chars().collect();
@@ -812,6 +803,13 @@ impl JsTransform {
   #[wasm_bindgen(constructor)]
   pub fn new(mode: &str, options: JsValue) -> Result<JsTransform, JsError> {
     let options = serde_wasm_bindgen::from_value(options).map_err(|error| JsError::new(&error.to_string()))?;
+    let mode = match mode {
+      "bibtex" => ConversionMode::BibTeX,
+      "bibtex-creator" => ConversionMode::BibTeXCreator,
+      "biblatex" => ConversionMode::BibLaTeX,
+      "minimal" => ConversionMode::Minimal,
+      _ => return Err(JsError::new(&format!("unknown translation mode: {mode}"))),
+    };
     Ok(Self(Transform::new(mode, options).map_err(|error| JsError::new(&error))?))
   }
 
@@ -837,15 +835,29 @@ mod tests {
   #[test]
   fn translation_regressions() {
     for (mode, input, expected) in [
-      ("biblatex", "££p", "\\pounds\\pounds p"),
-      ("biblatex", "K\u{0305}", "$\\overline K$"),
-      ("bibtex-creator", "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\'{\\u a}}ng"),
-      ("biblatex", "hello\nworld", "hello\nworld"),
-      ("biblatex", "a\r\nb\rc", "a\r\nb\rc"),
-      ("minimal", "ñ", "ñ"),
+      (ConversionMode::BibLaTeX, "££p", "\\pounds\\pounds p"),
+      (ConversionMode::BibLaTeX, "K\u{0305}", "$\\overline K$"),
+      (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\'{\\u a}}ng"),
+      (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
+      (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
+      (ConversionMode::Minimal, "ñ", "ñ"),
     ] {
       assert_eq!(Transform::new(mode, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex(input), expected);
     }
+  }
+
+  /// Exercise plain text and both markup paths through the public translator.
+  #[test]
+  fn translation_markup_modes() {
+    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let mut plain = transform.with_options(TranslateOptions::default());
+    assert_eq!(plain.tolatex("a & b"), "a \\& b");
+
+    let mut minimal = transform.with_options(TranslateOptions { markup: Markup::Minimal, ..TranslateOptions::default() });
+    assert_eq!(minimal.tolatex("<i>word</i>"), "\\emph{word}");
+
+    let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
+    assert_eq!(full.tolatex("<strong>word</strong>"), "\\textbf{word}");
   }
 
   /// Ensure the converter and exported JSON agree on a real configured mapping.
@@ -853,7 +865,7 @@ mod tests {
   fn generated_json_matches_converter() {
     let table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/biblatex.json"))).unwrap();
     let expected = table["base"]["£"]["text"].as_str().unwrap();
-    let actual = Transform::new("biblatex", MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
+    let actual = Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
     assert_eq!(actual, expected);
   }
 
@@ -888,7 +900,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let template = Transform::new("biblatex", MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let template = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
     let mut converter = template.with_options(TranslateOptions { bracemath: true, preservemacrospacers: true, ..TranslateOptions::default() });
 
     assert!(converter.packages.is_empty());
