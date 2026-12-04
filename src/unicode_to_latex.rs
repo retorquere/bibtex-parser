@@ -39,7 +39,6 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 pub struct Mininal;
-
 impl Mininal {
   const tag: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<(/?)([^<>]*)>").unwrap()
@@ -69,10 +68,9 @@ impl Mininal {
   }
 }
 
-
-/// A loaded entry in the character tables.
+/// Text/math TeX outputs and conversion metadata used to represent one Unicode character.
 #[derive(Clone, Debug, Deserialize)]
-struct LoadedChar {
+struct TeX {
   text: Option<String>,
   math: Option<String>,
   macrospacer: bool,
@@ -81,58 +79,61 @@ struct LoadedChar {
   alt: Vec<String>,
 }
 
-/// Sorted entries for efficient binary search.
-type LoadedCharMap = Vec<(String, LoadedChar)>;
+/// Unicode-to-TeX map stored in key order for binary search.
+type UnicodeToTeXMap = Vec<(String, TeX)>;
 
-/// Base and package maps loaded from compressed binary.
-struct LoadedMap {
-  base: LoadedCharMap,
-  packages: Vec<(String, LoadedCharMap)>,
+/// Named package overrides, each containing a Unicode-to-TeX map.
+type PackageOverrides = Vec<(String, UnicodeToTeXMap)>;
+
+/// Default Unicode-to-TeX map and package-specific overrides for one conversion mode.
+struct CharacterTable {
+  default_map: UnicodeToTeXMap,
+  package_overrides: PackageOverrides,
 }
 
-/// Loaded Unicode maps, named by translation mode, with shared combining-mark data.
-struct LoadedUnicodeTables {
-  minimal: LoadedMap,
-  bibtex: LoadedMap,
-  biblatex: LoadedMap,
-  combining: Vec<(String, String, String)>,
-}
-
-/// Serializable format for all Unicode tables.
-#[derive(Deserialize)]
+/// Mappings for each conversion mode and shared combining-mark recipes.
 struct UnicodeTables {
-  minimal: (Vec<(String, LoadedChar)>, Vec<(String, Vec<(String, LoadedChar)>)>),
-  bibtex: (Vec<(String, LoadedChar)>, Vec<(String, Vec<(String, LoadedChar)>)>),
-  biblatex: (Vec<(String, LoadedChar)>, Vec<(String, Vec<(String, LoadedChar)>)>),
-  combining: Vec<(String, String, String)>,
+  minimal: CharacterTable,
+  bibtex: CharacterTable,
+  biblatex: CharacterTable,
+  combining_marks: Vec<(String, String, String)>,
 }
 
-/// Lazy-loaded compressed Unicode tables.
-static UNICODE_TABLES: OnceLock<LoadedUnicodeTables> = OnceLock::new();
+/// Compact serialized representation emitted by the table generator.
+#[derive(Deserialize)]
+struct SerializedUnicodeTables {
+  minimal: (UnicodeToTeXMap, PackageOverrides),
+  bibtex: (UnicodeToTeXMap, PackageOverrides),
+  biblatex: (UnicodeToTeXMap, PackageOverrides),
+  combining_marks: Vec<(String, String, String)>,
+}
+
+/// Unicode mappings decompressed and indexed once for the current process.
+static UNICODE_TABLES: OnceLock<UnicodeTables> = OnceLock::new();
 
 /// Decompress and deserialize the Unicode tables from the binary blob.
-fn load_unicode_tables() -> &'static LoadedUnicodeTables {
+fn load_unicode_tables() -> &'static UnicodeTables {
   UNICODE_TABLES.get_or_init(|| {
     const COMPRESSED_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unicode_to_latex_tables.deflate"));
     let decompressed = miniz_oxide::inflate::decompress_to_vec(COMPRESSED_TABLES).expect("Unicode table decompression succeeds");
-    let tables: UnicodeTables = postcard::from_bytes(&decompressed).expect("Unicode table deserialization succeeds");
+    let tables: SerializedUnicodeTables = postcard::from_bytes(&decompressed).expect("Unicode table deserialization succeeds");
 
-    let minimal = LoadedMap {
-      base: tables.minimal.0,
-      packages: tables.minimal.1.into_iter().map(|(name, entries)| (name, entries)).collect(),
+    let minimal = CharacterTable {
+      default_map: tables.minimal.0,
+      package_overrides: tables.minimal.1,
     };
 
-    let bibtex = LoadedMap {
-      base: tables.bibtex.0,
-      packages: tables.bibtex.1.into_iter().map(|(name, entries)| (name, entries)).collect(),
+    let bibtex = CharacterTable {
+      default_map: tables.bibtex.0,
+      package_overrides: tables.bibtex.1,
     };
 
-    let biblatex = LoadedMap {
-      base: tables.biblatex.0,
-      packages: tables.biblatex.1.into_iter().map(|(name, entries)| (name, entries)).collect(),
+    let biblatex = CharacterTable {
+      default_map: tables.biblatex.0,
+      package_overrides: tables.biblatex.1,
     };
 
-    LoadedUnicodeTables { minimal, bibtex, biblatex, combining: tables.combining }
+    UnicodeTables { minimal, bibtex, biblatex, combining_marks: tables.combining_marks }
   })
 }
 
@@ -172,16 +173,16 @@ pub struct TranslateOptions {
   pub markup: Markup,
 }
 
-impl From<LoadedChar> for TeXChar {
-  /// Convert a loaded character entry to mutable per-instance data.
-  fn from(entry: LoadedChar) -> Self {
+impl From<TeX> for TeXChar {
+  /// Convert serialized output data to mutable per-transform data.
+  fn from(representation: TeX) -> Self {
     Self {
-      text: entry.text,
-      math: entry.math,
-      macrospacer: entry.macrospacer,
-      stopgap: entry.stopgap,
-      combining: entry.combining,
-      alt: (!entry.alt.is_empty()).then_some(entry.alt),
+      text: representation.text,
+      math: representation.math,
+      macrospacer: representation.macrospacer,
+      stopgap: representation.stopgap,
+      combining: representation.combining,
+      alt: (!representation.alt.is_empty()).then_some(representation.alt),
     }
   }
 }
@@ -217,6 +218,7 @@ fn ends_control_word(text: &str) -> bool {
   text.rsplit_once('\\').is_some_and(|(_, command)| !command.is_empty() && command.bytes().all(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'0' | b'1')))
 }
 
+/// Identify line terminators that must remain separate from adjacent combining marks.
 fn is_line_terminator(character: char) -> bool {
   matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
@@ -307,7 +309,7 @@ fn permutations(characters: &[char]) -> Vec<Vec<char>> {
 #[derive(Clone, Copy)]
 enum Char<'a> {
   Tie(&'a str),
-  Combined { matched: &'a str, base: &'a str, marks: &'a str },
+  Combined { matched: &'a str, base_char: &'a str, marks: &'a str },
   Single(&'a str),
 }
 
@@ -327,7 +329,7 @@ struct Chars<'a>(&'a str);
 impl<'a> Iterator for Chars<'a> {
   type Item = Char<'a>;
 
-  /// Prefer the special tie, then an optional base plus marks; keep line terminators separate.
+  /// Prefer the special tie, then a base character plus marks; keep line terminators separate.
   fn next(&mut self) -> Option<Self::Item> {
     // Unlike the original regex, preserve line terminators as standalone chars:
     // /(?<match>(?<tie>i\uFE20a\uFE21)|(?<combined>(?<base>[^\p{M}]?)(?<cccs>\p{M}+))|(?<single>.))/gu
@@ -338,7 +340,7 @@ impl<'a> Iterator for Chars<'a> {
       Char::Tie(&remaining[..TIE.len()])
     }
     else if is_line_terminator(first) {
-      // Marks must not attach across a line boundary or use the terminator as a base.
+      // Marks must not attach across a line boundary or use the terminator as a base character.
       Char::Single(&remaining[..first.len_utf8()])
     }
     else {
@@ -353,7 +355,7 @@ impl<'a> Iterator for Chars<'a> {
       if marks_end > base_end {
         Char::Combined {
           matched: &remaining[..marks_end],
-          base: &remaining[..base_end],
+          base_char: &remaining[..base_end],
           marks: &remaining[base_end..marks_end],
         }
       }
@@ -452,17 +454,21 @@ impl Transform {
   pub fn new(mode: ConversionMode, options: MapOptions) -> Result<Self, String> {
     let tables = load_unicode_tables();
     // Creator mode uses the bibtex table, then applies creator-specific grouping below.
-    let base = match mode {
+    let selected_table = match mode {
       ConversionMode::BibTeX | ConversionMode::BibTeXCreator => &tables.bibtex,
       ConversionMode::BibLaTeX => &tables.biblatex,
       ConversionMode::Minimal => &tables.minimal,
     };
     // Work on a deep copy so per-instance adjustments do not mutate shared table data.
-    let mut map: CharMap = base.base.iter().map(|(key, entry)| ((*key).clone(), (*entry).clone().into())).collect();
-    // Package maps are layered in the requested order; later maps override earlier entries.
+    let mut map: CharMap = selected_table
+      .default_map
+      .iter()
+      .map(|(key, representation)| ((*key).clone(), (*representation).clone().into()))
+      .collect();
+    // Package overrides are layered in the requested order; later ones win.
     for package in options.packages {
-      if let Ok(index) = base.packages.binary_search_by_key(&package.as_str(), |(name, _)| name.as_str()) {
-        map.extend(base.packages[index].1.iter().map(|(key, entry)| ((*key).clone(), (*entry).clone().into())));
+      if let Ok(index) = selected_table.package_overrides.binary_search_by_key(&package.as_str(), |(name, _)| name.as_str()) {
+        map.extend(selected_table.package_overrides[index].1.iter().map(|(key, representation)| ((*key).clone(), (*representation).clone().into())));
       }
     }
     for (preferred, forced) in [(Mode::Text, options.text), (Mode::Math, options.math)] {
@@ -478,11 +484,11 @@ impl Transform {
         }
       }
     }
-    // ASCII overrides restore bibtex mappings even when another map was selected.
+    // ASCII overrides restore default BibTeX mappings even when another table was selected.
     for character in options.ascii.unwrap_or_default().chars() {
       let key = character.to_string();
-      if let Ok(index) = tables.bibtex.base.binary_search_by_key(&key.as_str(), |(key, _)| key.as_str()) {
-        map.insert(key, tables.bibtex.base[index].1.clone().into());
+      if let Ok(index) = tables.bibtex.default_map.binary_search_by_key(&key.as_str(), |(key, _)| key.as_str()) {
+        map.insert(key, tables.bibtex.default_map[index].1.clone().into());
       }
     }
     if let Some(custom) = options.charmap {
@@ -549,19 +555,19 @@ impl Transform {
   }
 
   /// Apply one combining mark, preferring explicit complete-sequence mappings.
-  fn apply(&self, base: &TeXChar, marks: &str) -> Option<TeXChar> {
+  fn apply(&self, base_entry: &TeXChar, marks: &str) -> Option<TeXChar> {
     // Prefer exact mappings for the complete text/math sequence over synthesized accents.
     for mode in [Mode::Text, Mode::Math] {
-      if let Some(resolved) = base.get(mode).and_then(|text| self.map.get(&format!("{text}{marks}"))) {
+      if let Some(resolved) = base_entry.get(mode).and_then(|text| self.map.get(&format!("{text}{marks}"))) {
         return Some(resolved.clone());
       }
     }
     // Otherwise use the combining-mark entry, which specifies its TeX macro and output mode.
-    let combining = &load_unicode_tables().combining;
-    let (_, mode_str, command) = combining.get(combining.binary_search_by_key(&marks, |(key, _, _)| key.as_str()).ok()?)?;
+    let combining_marks = &load_unicode_tables().combining_marks;
+    let (_, mode_str, command) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(key, _, _)| key.as_str()).ok()?)?;
     let mode = if mode_str == "Text" { Mode::Text } else { Mode::Math };
-    // Apply the entry only if the base mapping supports its output mode.
-    let character = base.get(mode)?;
+    // Apply the entry only if the base character mapping supports its output mode.
+    let character = base_entry.get(mode)?;
     // Original regex: /[a-z]/i
     let is_macro = command.bytes().any(|byte| byte.is_ascii_alphabetic());
     // A bare TeX control word represents one character despite its string length.
@@ -717,7 +723,7 @@ impl Translation<'_> {
           Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeXChar::in_mode(Mode::Text, "ia".into())))
         }
         Char::Combined { .. } if self.transform.mode == ConversionMode::Minimal => None,
-        Char::Combined { matched, base, marks } => {
+        Char::Combined { matched, base_char, marks } => {
           if let Some(entry) = self.transform.map.get(matched) {
             // Exact full-sequence mappings take precedence over decomposing and composing marks.
             Some(entry.clone())
@@ -726,17 +732,17 @@ impl Translation<'_> {
             // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
             // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
             let marks: Vec<char> = marks.chars().collect();
-            let base = self.transform.map.get(base).cloned().unwrap_or_else(|| TeXChar {
-              text: Some(base.into()),
-              math: Some(base.into()),
+            let base_entry = self.transform.map.get(base_char).cloned().unwrap_or_else(|| TeXChar {
+              text: Some(base_char.into()),
+              math: Some(base_char.into()),
               ..TeXChar::default()
             });
             // Consume the longest prefix that can be mapped, leaving remaining marks for sequential application.
             let permutations = permutations(&marks);
             let resolved = (0..=marks.len())
               .rev()
-              .find_map(|length| permutations.iter().find_map(|order| self.transform.apply(&base, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
-            let (entry, remaining) = resolved.unwrap_or((base, marks));
+              .find_map(|length| permutations.iter().find_map(|order| self.transform.apply(&base_entry, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
+            let (entry, remaining) = resolved.unwrap_or((base_entry, marks));
             remaining.into_iter().try_fold(entry, |entry, mark| self.transform.apply(&entry, &mark.to_string()))
           }
         }
@@ -863,8 +869,8 @@ mod tests {
   /// Ensure the converter and exported JSON agree on a real configured mapping.
   #[test]
   fn generated_json_matches_converter() {
-    let table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/biblatex.json"))).unwrap();
-    let expected = table["base"]["£"]["text"].as_str().unwrap();
+    let serialized_table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/biblatex.json"))).unwrap();
+    let expected = serialized_table["base"]["£"]["text"].as_str().unwrap();
     let actual = Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
     assert_eq!(actual, expected);
   }
@@ -982,7 +988,7 @@ mod tests {
     assert!(matches!(units[3], Char::Single(_)));
   }
 
-  /// Keep marks after each line terminator in a separate chars without a base.
+  /// Keep marks after each line terminator in a separate char without a base character.
   #[test]
   fn marks_after_line_terminators() {
     for terminator in ["\n", "\r", "\u{2028}", "\u{2029}"] {
@@ -991,7 +997,7 @@ mod tests {
 
       assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), ["e", terminator, "\u{0308}\u{0301}", "x"]);
       assert!(matches!(units[1], Char::Single(text) if text == terminator));
-      assert!(matches!(units[2], Char::Combined { base: "", marks: "\u{0308}\u{0301}", .. }));
+      assert!(matches!(units[2], Char::Combined { base_char: "", marks: "\u{0308}\u{0301}", .. }));
     }
   }
 }
