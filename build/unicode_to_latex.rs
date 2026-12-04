@@ -4,19 +4,19 @@ use std::{error::Error, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// A serializable character mapping entry.
+/// A serializable Unicode-to-TeX value.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct TeXCharEntry {
+pub struct TeX {
   pub text: Option<String>,
   pub math: Option<String>,
   pub macrospacer: bool,
   pub stopgap: bool,
   pub combining: bool,
-  pub alt: Vec<String>,
+  pub alt: Option<Vec<String>>,
 }
 
 /// A serializable package map: (character, entry).
-pub type CharacterMap = Vec<(String, TeXCharEntry)>;
+pub type CharacterMap = Vec<(String, TeX)>;
 
 /// All compressed Unicode-to-LaTeX mapping tables.
 #[derive(Serialize, Deserialize)]
@@ -74,15 +74,18 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
 fn extract_character_map(map: &Value) -> Result<CharacterMap> {
   let mut entries = Vec::new();
   for (unicode, entry) in map.as_object().unwrap() {
-    let char_entry = TeXCharEntry {
+    let tex = TeX {
       text: entry["text"].as_str().map(String::from),
       math: entry["math"].as_str().map(String::from),
       macrospacer: entry["macrospacer"].as_bool().unwrap_or(false),
       stopgap: entry["stopgap"].as_bool().unwrap_or(false),
       combining: entry["combining"].as_bool().unwrap_or(false),
-      alt: entry["alt"].as_array().map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
+      alt: entry["alt"].as_array().and_then(|arr| {
+        let packages = arr.iter().filter_map(|value| value.as_str().map(String::from)).collect::<Vec<_>>();
+        (!packages.is_empty()).then_some(packages)
+      }),
     };
-    entries.push((unicode.clone(), char_entry));
+    entries.push((unicode.clone(), tex));
   }
   Ok(entries)
 }

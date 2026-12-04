@@ -68,17 +68,6 @@ impl Mininal {
   }
 }
 
-/// Text/math TeX outputs and conversion metadata used to represent one Unicode character.
-#[derive(Clone, Debug, Deserialize)]
-struct TeX {
-  text: Option<String>,
-  math: Option<String>,
-  macrospacer: bool,
-  stopgap: bool,
-  combining: bool,
-  alt: Vec<String>,
-}
-
 /// Unicode-to-TeX map stored in key order for binary search.
 type UnicodeToTeXMap = Vec<(String, TeX)>;
 
@@ -137,11 +126,11 @@ fn load_unicode_tables() -> &'static UnicodeTables {
   })
 }
 
-/// A character's text/math representations and conversion metadata.
+/// A character's text/math TeX outputs and conversion metadata.
 #[derive(Clone, Debug, Default, Deserialize)]
-pub struct TeXChar {
-  pub math: Option<String>,
+pub struct TeX {
   pub text: Option<String>,
+  pub math: Option<String>,
   #[serde(default)]
   pub macrospacer: bool,
   #[serde(default)]
@@ -152,7 +141,7 @@ pub struct TeXChar {
 }
 
 /// Character or normalized-sequence mappings.
-pub type CharMap = IndexMap<String, TeXChar>;
+pub type CharMap = IndexMap<String, TeX>;
 
 /// Package precedence, mode preferences, ASCII overrides, and custom entries.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -173,21 +162,7 @@ pub struct TranslateOptions {
   pub markup: Markup,
 }
 
-impl From<TeX> for TeXChar {
-  /// Convert serialized output data to mutable per-transform data.
-  fn from(representation: TeX) -> Self {
-    Self {
-      text: representation.text,
-      math: representation.math,
-      macrospacer: representation.macrospacer,
-      stopgap: representation.stopgap,
-      combining: representation.combining,
-      alt: (!representation.alt.is_empty()).then_some(representation.alt),
-    }
-  }
-}
-
-impl TeXChar {
+impl TeX {
   /// Treat empty strings as missing, matching JavaScript truthiness checks.
   fn get(&self, mode: Mode) -> Option<&str> {
     match mode {
@@ -463,12 +438,12 @@ impl Transform {
     let mut map: CharMap = selected_table
       .default_map
       .iter()
-      .map(|(key, representation)| ((*key).clone(), (*representation).clone().into()))
+      .map(|(key, representation)| ((*key).clone(), (*representation).clone()))
       .collect();
     // Package overrides are layered in the requested order; later ones win.
     for package in options.packages {
       if let Ok(index) = selected_table.package_overrides.binary_search_by_key(&package.as_str(), |(name, _)| name.as_str()) {
-        map.extend(selected_table.package_overrides[index].1.iter().map(|(key, representation)| ((*key).clone(), (*representation).clone().into())));
+        map.extend(selected_table.package_overrides[index].1.iter().map(|(key, representation)| ((*key).clone(), (*representation).clone())));
       }
     }
     for (preferred, forced) in [(Mode::Text, options.text), (Mode::Math, options.math)] {
@@ -480,7 +455,7 @@ impl Transform {
           Mode::Math => &entry.math,
         };
         if let Some(value) = value {
-          *entry = TeXChar::in_mode(preferred, value.clone());
+          *entry = TeX::in_mode(preferred, value.clone());
         }
       }
     }
@@ -488,7 +463,7 @@ impl Transform {
     for character in options.ascii.unwrap_or_default().chars() {
       let key = character.to_string();
       if let Ok(index) = tables.bibtex.default_map.binary_search_by_key(&key.as_str(), |(key, _)| key.as_str()) {
-        map.insert(key, tables.bibtex.default_map[index].1.clone().into());
+        map.insert(key, tables.bibtex.default_map[index].1.clone());
       }
     }
     if let Some(custom) = options.charmap {
@@ -555,7 +530,7 @@ impl Transform {
   }
 
   /// Apply one combining mark, preferring explicit complete-sequence mappings.
-  fn apply(&self, base_entry: &TeXChar, marks: &str) -> Option<TeXChar> {
+  fn apply(&self, base_entry: &TeX, marks: &str) -> Option<TeX> {
     // Prefer exact mappings for the complete text/math sequence over synthesized accents.
     for mode in [Mode::Text, Mode::Math] {
       if let Some(resolved) = base_entry.get(mode).and_then(|text| self.map.get(&format!("{text}{marks}"))) {
@@ -581,7 +556,7 @@ impl Transform {
     else {
       format!("\\{command}{character}")
     };
-    Some(TeXChar::in_mode(mode, tex))
+    Some(TeX::in_mode(mode, tex))
   }
 }
 
@@ -720,7 +695,7 @@ impl Translation<'_> {
         Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
         Char::Tie(tie) => {
           // The tie sequence has a readable fallback when no explicit tie mapping exists.
-          Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeXChar::in_mode(Mode::Text, "ia".into())))
+          Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeX::in_mode(Mode::Text, "ia".into())))
         }
         Char::Combined { .. } if self.transform.mode == ConversionMode::Minimal => None,
         Char::Combined { matched, base_char, marks } => {
@@ -732,10 +707,10 @@ impl Translation<'_> {
             // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
             // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
             let marks: Vec<char> = marks.chars().collect();
-            let base_entry = self.transform.map.get(base_char).cloned().unwrap_or_else(|| TeXChar {
+            let base_entry = self.transform.map.get(base_char).cloned().unwrap_or_else(|| TeX {
               text: Some(base_char.into()),
               math: Some(base_char.into()),
-              ..TeXChar::default()
+              ..TeX::default()
             });
             // Consume the longest prefix that can be mapped, leaving remaining marks for sequential application.
             let permutations = permutations(&marks);
@@ -749,7 +724,7 @@ impl Translation<'_> {
       };
 
       // Preserve unsupported characters verbatim rather than dropping them.
-      let mapped = mapped.unwrap_or_else(|| TeXChar::in_mode(Mode::Text, matched.into()));
+      let mapped = mapped.unwrap_or_else(|| TeX::in_mode(Mode::Text, matched.into()));
       // in and out of math mode
       let switched = mapped.get(mode).is_none();
       if switched {
@@ -881,26 +856,26 @@ mod tests {
     let charmap = [
       (
         "x".into(),
-        TeXChar {
+        TeX {
           math: Some("X".into()),
           alt: Some(vec!["package-a".into()]),
-          ..TeXChar::default()
+          ..TeX::default()
         },
       ),
       (
         "y".into(),
-        TeXChar {
+        TeX {
           text: Some("\\foo".into()),
           alt: Some(vec!["package-b".into()]),
-          ..TeXChar::default()
+          ..TeX::default()
         },
       ),
       (
         "z".into(),
-        TeXChar {
+        TeX {
           text: Some("Z".into()),
           alt: Some(vec!["package-c".into()]),
-          ..TeXChar::default()
+          ..TeX::default()
         },
       ),
     ]
