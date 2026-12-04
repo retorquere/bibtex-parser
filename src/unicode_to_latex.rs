@@ -1,7 +1,7 @@
 //! Unicode-to-LaTeX conversion using mappings compiled from the shared configuration.
 
 use indexmap::{IndexMap, IndexSet};
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde::Deserialize;
 #[cfg(target_arch = "wasm32")]
 use serde::Serialize;
@@ -36,36 +36,30 @@ pub enum Markup {
 }
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
+const MINIMAL_MARKUP_TAGS: &[&str] = &["pre", "emphasis", "span", "nc", "sc", "i", "b", "sup", "sub", "script"];
 
-pub struct Mininal;
-impl Mininal {
-  const tag: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"<(/?)([^<>]*)>").unwrap()
+/// Split a tag's raw source into its opening tag and any closing tag.
+fn raw_tag_parts(raw: &str) -> (&str, &str) {
+  let mut quote = None;
+  let opening_end = raw.bytes().enumerate().find_map(|(index, byte)| {
+    match (quote, byte) {
+      (Some(delimiter), byte) if delimiter == byte => quote = None,
+      (None, b'\'' | b'"') => quote = Some(byte),
+      (None, b'>') => return Some(index + 1),
+      _ => {}
+    }
+    None
   });
-
-  const allowed: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(pre|emphasis|span|nc|sc|i|b|sup|sub|script)($|\s)").unwrap()
-  });
-
-  /// Escape ampersands and disallowed HTML tags while retaining permitted tags.
-  pub fn sanitize(source: &str) -> String {
-    let source = source.replace('&', "&amp;");
-
-    Self::tag
-      .replace_all(&source, |caps: &Captures| -> String {
-        let full_match = &caps[0];
-        let body = &caps[2];
-
-        if Self::allowed.is_match(body) {
-          full_match.to_string()
-        }
-        else {
-          full_match.replace('<', "&lt;").replace('>', "&gt;")
-        }
-      })
-      .into_owned()
-  }
+  let Some(opening_end) = opening_end else {
+    return (raw, "");
+  };
+  let opening = &raw[..opening_end];
+  let rest = &raw[opening_end..];
+  let Some(closing_start) = rest.rfind("</") else {
+    return (opening, "");
+  };
+  let closing = &rest[closing_start..];
+  if closing.ends_with('>') { (opening, closing) } else { (opening, "") }
 }
 
 /// Unicode-to-TeX map stored in key order for binary search.
@@ -589,10 +583,49 @@ impl Translation<'_> {
 
   /// Translate a tag and its children using the selected bibliography style.
   fn tag(&mut self, tag: &HTMLTag, parser: &Parser, needs_break: bool) -> String {
-    let name = tag.name();
-    let name = name.as_utf8_str();
-    let name = name.as_ref();
-    let (prefix, suffix): (Cow<'static, str>, Cow<'static, str>) = match name {
+    let (prefix, suffix) = if self.options.markup == Markup::Minimal {
+      let name = tag.name().as_utf8_str().to_ascii_lowercase();
+      self.tag_minimal(tag, needs_break, &name)
+    }
+    else {
+      let name = tag.name().as_utf8_str();
+      self.tag_full(tag, needs_break, name.as_ref())
+    };
+
+    let mut rendered = prefix.into_owned();
+    let mut child_needs_break = if rendered.is_empty() { needs_break } else { !rendered.ends_with('\n') };
+    for child in tag.children().top().iter() {
+      let child_rendered = self.traverse(child, parser, child_needs_break);
+      if !child_rendered.is_empty() {
+        child_needs_break = !child_rendered.ends_with('\n');
+      }
+      rendered.push_str(&child_rendered);
+    }
+    rendered.push_str(&suffix);
+    rendered
+  }
+
+  /// Translate raw non-allowlisted tags as text; use normal tag mappings for the allowlist.
+  fn tag_minimal(&mut self, tag: &HTMLTag, needs_break: bool, name: &str) -> (Cow<'static, str>, Cow<'static, str>) {
+    if MINIMAL_MARKUP_TAGS.contains(&name) {
+      self.tag_full(tag, needs_break, name)
+    }
+    else {
+      let raw = tag.raw().as_utf8_str();
+      let (opening, closing) = raw_tag_parts(raw.as_ref());
+      (Cow::Owned(self.text_to_latex(opening)), Cow::Owned(self.text_to_latex(closing)))
+    }
+  }
+
+  /// Return the LaTeX prefix and suffix for a tag using the full HTML-to-LaTeX mappings.
+  fn tag_full(&mut self, tag: &HTMLTag, needs_break: bool, name: &str) -> (Cow<'static, str>, Cow<'static, str>) {
+    // Numbered headings map to section commands before matching fixed tag names.
+    if let Some(level) = name.strip_prefix('h').filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())).and_then(|rest| rest.parse::<usize>().ok()) {
+      let subs = "sub".repeat(level.saturating_sub(1));
+      return (Cow::Owned(format!("\n\n\\{subs}section{{")), Cow::Owned("}\n\n".into()));
+    }
+
+    match name {
       "i" | "em" | "italic" | "emphasis" => {
         if self.transform.mode == ConversionMode::BibLaTeX { (r"\mkbibemph{".into(), "}".into()) } else { (r"\emph{".into(), "}".into()) }
       }
@@ -632,40 +665,16 @@ impl Translation<'_> {
         (String::new().into(), String::new().into())
       }
       _ => {
-        if let Some(level) = name.strip_prefix('h').filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())).and_then(|rest| rest.parse::<usize>().ok()) {
-          let subs = "sub".repeat(level.saturating_sub(1));
-          (Cow::Owned(format!("\n\n\\{subs}section{{")), Cow::Owned("}\n\n".into()))
-        }
-        else {
-          eprintln!("unexpected tag '{name}'");
-          (String::new().into(), String::new().into())
-        }
+        eprintln!("unexpected tag '{name}'");
+        (String::new().into(), String::new().into())
       }
-    };
-
-    let mut rendered = prefix.into_owned();
-    let mut child_needs_break = if rendered.is_empty() { needs_break } else { !rendered.ends_with('\n') };
-    for child in tag.children().top().iter() {
-      let child_rendered = self.traverse(child, parser, child_needs_break);
-      if !child_rendered.is_empty() {
-        child_needs_break = !child_rendered.ends_with('\n');
-      }
-      rendered.push_str(&child_rendered);
     }
-    rendered.push_str(&suffix);
-    rendered
   }
 
   /// Convert text or markup to NFC LaTeX, accumulating package suggestions across calls.
   pub fn tolatex(&mut self, text: &str) -> String {
     match self.options.markup {
-      Markup::Full => {
-        return self.html_to_latex(text);
-      }
-      Markup::Minimal => {
-        // Only the supported tags should reach the HTML parser as markup.
-        return self.html_to_latex(&Mininal::sanitize(text));
-      }
+      Markup::Full | Markup::Minimal => self.html_to_latex(text),
       Markup::None => {
         // Plain text must bypass HTML escaping to avoid translating entity spellings.
         return self.text_to_latex(text);
@@ -839,6 +848,34 @@ mod tests {
 
     let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
     assert_eq!(full.tolatex("<strong>word</strong>"), "\\textbf{word}");
+    assert_eq!(full.tolatex("<I>word</I>"), "word");
+  }
+
+  /// Preserve disallowed source tags while translating allowlisted tags and text normally.
+  #[test]
+  fn minimal_markup_preserves_disallowed_tags() {
+    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let mut minimal = transform.with_options(TranslateOptions { markup: Markup::Minimal, ..TranslateOptions::default() });
+    let mut plain = transform.with_options(TranslateOptions::default());
+
+    let source = "<widget title=\"a > b\"><I>word</I></widget>";
+    let opening = plain.tolatex("<widget title=\"a > b\">");
+    let closing = plain.tolatex("</widget>");
+    assert_eq!(minimal.tolatex(source), format!("{opening}\\emph{{word}}{closing}"));
+    assert_eq!(minimal.tolatex("<I>word</I>"), "\\emph{word}");
+    assert_eq!(minimal.tolatex("a & b"), plain.tolatex("a & b"));
+
+    let opening = plain.tolatex("<em>");
+    let closing = plain.tolatex("</em>");
+    assert_eq!(minimal.tolatex("<em>word</em>"), format!("{opening}word{closing}"));
+  }
+
+  /// Split complete, void, and unclosed source tags without mistaking quoted `>` for a boundary.
+  #[test]
+  fn splits_raw_tag_parts() {
+    assert_eq!(raw_tag_parts("<widget title=\"a > b\">text</widget>"), ("<widget title=\"a > b\">", "</widget>"));
+    assert_eq!(raw_tag_parts("<br>"), ("<br>", ""));
+    assert_eq!(raw_tag_parts("<widget>"), ("<widget>", ""));
   }
 
   /// Ensure the converter and exported JSON agree on a real configured mapping.
