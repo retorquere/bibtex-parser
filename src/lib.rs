@@ -198,10 +198,12 @@ fn parse_jabref_metadata(comments: Vec<String>) -> (Vec<String>, JabRefMetadata)
         let path = vec![root_index];
         if levels.len() < level {
           levels.push(path);
-        } else {
+        }
+        else {
           levels[level - 1] = path;
         }
-      } else if let Some(parent_path) = levels.get(level - 2).cloned() {
+      }
+      else if let Some(parent_path) = levels.get(level - 2).cloned() {
         let Some(parent) = jabref_group_at_path_mut(&mut metadata.root, &parent_path) else {
           // Do not attach an orphan at the wrong level when an earlier path is invalid.
           continue;
@@ -223,7 +225,8 @@ fn parse_jabref_metadata(comments: Vec<String>) -> (Vec<String>, JabRefMetadata)
         path.push(child_index);
         if levels.len() < level {
           levels.push(path);
-        } else {
+        }
+        else {
           levels[level - 1] = path;
         }
       }
@@ -570,12 +573,14 @@ impl Parser {
     while let Some(ch) = self.chars.get(self.pos).copied() {
       if matches!(ch, ' ' | '\t' | '\r' | '\n') {
         self.pos += 1;
-      } else if ch == '%' {
+      }
+      else if ch == '%' {
         // A percent sign starts a comment only while parsing between tokens.
         while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
           self.pos += 1;
         }
-      } else {
+      }
+      else {
         break;
       }
     }
@@ -588,7 +593,8 @@ impl Parser {
     if self.chars.get(self.pos..self.pos + token.len()) == Some(token.as_slice()) {
       self.pos += token.len();
       true
-    } else {
+    }
+    else {
       false
     }
   }
@@ -614,7 +620,8 @@ impl Parser {
       };
       if ch.is_alphabetic() || ch.is_ascii_digit() || matches!(ch, '+' | '\'' | '&' | ';' | '_' | ':' | '\\' | '.' | '/' | '-') || allow.contains(ch) {
         self.pos += 1;
-      } else {
+      }
+      else {
         break;
       }
     }
@@ -627,10 +634,12 @@ impl Parser {
     if self.consume("{") {
       self.skip_whitespace();
       Ok('}')
-    } else if self.consume("(") {
+    }
+    else if self.consume("(") {
       self.skip_whitespace();
       Ok(')')
-    } else {
+    }
+    else {
       Err(self.error(format!("Token mismatch, expected '{{' or '(', found {:?}...", self.remaining())))
     }
   }
@@ -702,19 +711,23 @@ impl Parser {
     let mut result = if self.consume("{") {
       self.pos -= 1;
       self.braced()?
-    } else if self.consume("\"") {
+    }
+    else if self.consume("\"") {
       self.pos -= 1;
       self.quoted()?
-    } else {
+    }
+    else {
       let bare = self.key("")?;
       if !bare.is_empty() && bare.chars().all(|ch| ch.is_ascii_digit()) {
         bare
-      } else {
+      }
+      else {
         let upper = bare.to_uppercase();
         // Nonempty user declarations take precedence over built-in abbreviations.
         if let Some(value) = self.library.strings.get(&upper).filter(|value| !value.is_empty()).or_else(|| self.defaults.get(&upper)).filter(|value| !value.is_empty()) {
           value.clone()
-        } else {
+        }
+        else {
           // Preserve unresolved names in braces and record one error per distinct name.
           let message = format!("unresolved @string reference {bare:?}");
           if !self.library.errors.iter().any(|error| error.error == message) {
@@ -748,7 +761,8 @@ impl Parser {
     if self.parsing == "string" {
       let key = key.to_uppercase();
       self.library.strings.insert(key, value);
-    } else if let Some(entry) = self.library.entries.last_mut() {
+    }
+    else if let Some(entry) = self.library.entries.last_mut() {
       // Preserve duplicate fields by appending an incrementing duplicate suffix.
       let base = key.to_lowercase();
       let mut name = base.clone();
@@ -771,7 +785,8 @@ impl Parser {
     let key = if self.consume(",") { String::new() } else { self.key("[]*\"")? };
     if self.next_is("=") {
       self.field(Some(key))?;
-    } else if let Some(entry) = self.library.entries.last_mut() {
+    }
+    else if let Some(entry) = self.library.entries.last_mut() {
       entry.key = key;
     }
     self.consume(",");
@@ -798,7 +813,8 @@ impl Parser {
     if self.chars.get(self.pos) == Some(&'{') {
       let comment = self.braced()?;
       self.library.comments.push(comment);
-    } else {
+    }
+    else {
       let start = self.pos;
       while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
         self.pos += 1;
@@ -816,7 +832,8 @@ impl Parser {
         while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
           self.pos += 1;
         }
-      } else {
+      }
+      else {
         self.pos += 1;
       }
     }
@@ -1063,7 +1080,8 @@ fn split_top_level(input: &str, separator: char) -> Vec<String> {
     if ch == separator && depth == 0 {
       parts.push(part.trim().to_string());
       part.clear();
-    } else {
+    }
+    else {
       part.push(ch);
     }
   }
@@ -1088,11 +1106,14 @@ fn split_names(input: &str) -> Vec<String> {
     }
     if ch == '\\' {
       escaped = true;
-    } else if ch == '{' {
+    }
+    else if ch == '{' {
       depth += 1;
-    } else if ch == '}' {
+    }
+    else if ch == '}' {
       depth = depth.saturating_sub(1);
-    } else if depth == 0 && index + 3 <= chars.len() {
+    }
+    else if depth == 0 && index + 3 <= chars.len() {
       let token: String = chars[index..index + 3].iter().collect();
       // Do not split inside a group or on a substring such as `Anderson`.
       // Require `and` to be a complete token at the current top-level depth.
@@ -1116,7 +1137,8 @@ fn split_names(input: &str) -> Vec<String> {
 fn split_literal_list(field: &str, input: &str) -> Vec<String> {
   if matches!(field, "entryset" | "related" | "relatedoptions" | "xdata") {
     split_top_level(input, ',').into_iter().filter(|item| !item.is_empty()).collect()
-  } else {
+  }
+  else {
     split_names(input)
   }
 }
@@ -1130,20 +1152,25 @@ fn split_name_words(input: &str) -> Vec<String> {
     if escaped {
       word.push(character);
       escaped = false;
-    } else if character == '\\' {
+    }
+    else if character == '\\' {
       word.push(character);
       escaped = true;
-    } else if character == '{' {
+    }
+    else if character == '{' {
       depth += 1;
       word.push(character);
-    } else if character == '}' {
+    }
+    else if character == '}' {
       depth = depth.saturating_sub(1);
       word.push(character);
-    } else if character.is_ascii_whitespace() && depth == 0 {
+    }
+    else if character.is_ascii_whitespace() && depth == 0 {
       if !word.is_empty() {
         words.push(std::mem::take(&mut word));
       }
-    } else {
+    }
+    else {
       word.push(character);
     }
   }
@@ -1269,7 +1296,8 @@ fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer)
           last_name: Some(words[postfix..].join(" ")),
           ..Name::default()
         }
-      } else {
+      }
+      else {
         Name {
           first_name: Some(words[..words.len() - 1].join(" ")),
           last_name: words.last().cloned(),
@@ -1383,7 +1411,8 @@ fn parse_annotation(input: &str) -> Vec<Annotation> {
       if let Some(index) = NonZeroUsize::new(index) {
         output.push(Annotation::Item { index, value: parsed });
       }
-    } else {
+    }
+    else {
       output.push(Annotation::Field { value: parsed });
     }
   }
@@ -1395,7 +1424,8 @@ fn parse_annotation_content(value: &str) -> AnnotationContent {
   let values = split_annotation(value, ',');
   if values.len() == 1 && value.trim().starts_with('"') {
     AnnotationContent::Text(parse_annotation_literal(values[0]))
-  } else {
+  }
+  else {
     AnnotationContent::List(values.into_iter().map(parse_annotation_literal).collect())
   }
 }
@@ -1417,7 +1447,8 @@ fn split_annotation(input: &str, separator: char) -> Vec<&str> {
     }
     if character == '"' {
       quoted = !quoted;
-    } else if character == separator && !quoted {
+    }
+    else if character == separator && !quoted {
       parts.push(&input[start..index]);
       start = index + character.len_utf8();
     }
@@ -1444,7 +1475,8 @@ fn parse_annotation_literal(value: &str) -> String {
         }
         None => decoded.push('\\'),
       }
-    } else {
+    }
+    else {
       decoded.push(character);
     }
   }
@@ -1725,7 +1757,8 @@ where
       if !options.raw && matches!(field.as_str(), "year" | "month") {
         if let Some(integer) = parse_integer_string(&value) {
           value = integer;
-        } else if field == "month" {
+        }
+        else if field == "month" {
           value = normalize_month(&value);
         }
       }
@@ -1750,10 +1783,12 @@ where
         if current_mode == "namelist" {
           let names: Vec<_> = split_names(&value).iter().map(|name| parse_raw_name(name)).collect();
           fields.insert(field, FieldValue::Names(names));
-        } else if current_mode == "literallist" {
+        }
+        else if current_mode == "literallist" {
           let items = split_literal_list(&field, &value);
           fields.insert(field, FieldValue::List(items));
-        } else {
+        }
+        else {
           fields.insert(field, FieldValue::Text(value));
         }
         continue;
@@ -1866,9 +1901,11 @@ fn parse_integer_string(value: &str) -> Option<String> {
   let digits = digits.trim_start_matches('0');
   if digits.is_empty() {
     Some("0".to_string())
-  } else if negative {
+  }
+  else if negative {
     Some(format!("-{digits}"))
-  } else {
+  }
+  else {
     Some(digits.to_string())
   }
 }

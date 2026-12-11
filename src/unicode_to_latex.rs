@@ -560,29 +560,26 @@ impl Translation<'_> {
     let dom = parse(html, ParserOptions::default()).unwrap();
     let parser = dom.parser();
     let mut latex = String::new();
-    let mut needs_break = false;
     for handle in dom.children() {
-      let rendered = self.traverse(handle, parser, needs_break);
-      if !rendered.is_empty() {
-        needs_break = !rendered.ends_with('\n');
-      }
-      latex.push_str(&rendered);
+      self.traverse(handle, parser, &mut latex);
     }
     latex
   }
 
-  /// Translate a DOM node, preserving whether preceding output needs a line break.
-  fn traverse(&mut self, handle: &NodeHandle, parser: &Parser, needs_break: bool) -> String {
-    let Some(node) = handle.get(parser) else { return String::new() };
+  /// Append a DOM node's translation to the shared output.
+  fn traverse(&mut self, handle: &NodeHandle, parser: &Parser, latex: &mut String) {
+    let Some(node) = handle.get(parser) else { return };
     match node {
-      Node::Tag(tag) => self.tag(tag, parser, needs_break),
-      Node::Raw(bytes) => self.text_to_latex(bytes.as_utf8_str().as_ref()),
-      Node::Comment(_) => String::new(),
+      Node::Tag(tag) => self.tag(tag, parser, latex),
+      Node::Raw(bytes) => latex.push_str(&self.text_to_latex(bytes.as_utf8_str().as_ref())),
+      Node::Comment(_) => {}
     }
   }
 
-  /// Translate a tag and its children using the selected bibliography style.
-  fn tag(&mut self, tag: &HTMLTag, parser: &Parser, needs_break: bool) -> String {
+  /// Append a tag and its children using the selected bibliography style.
+  fn tag(&mut self, tag: &HTMLTag, parser: &Parser, latex: &mut String) {
+    // Empty tags and comments do not change the preceding line-break state.
+    let needs_break = !latex.is_empty() && !latex.ends_with('\n');
     let (prefix, suffix) = if self.options.markup == Markup::Minimal {
       let name = tag.name().as_utf8_str().to_ascii_lowercase();
       self.tag_minimal(tag, needs_break, &name)
@@ -592,17 +589,11 @@ impl Translation<'_> {
       self.tag_full(tag, needs_break, name.as_ref())
     };
 
-    let mut rendered = prefix.into_owned();
-    let mut child_needs_break = if rendered.is_empty() { needs_break } else { !rendered.ends_with('\n') };
+    latex.push_str(&prefix);
     for child in tag.children().top().iter() {
-      let child_rendered = self.traverse(child, parser, child_needs_break);
-      if !child_rendered.is_empty() {
-        child_needs_break = !child_rendered.ends_with('\n');
-      }
-      rendered.push_str(&child_rendered);
+      self.traverse(child, parser, latex);
     }
-    rendered.push_str(&suffix);
-    rendered
+    latex.push_str(&suffix);
   }
 
   /// Translate raw non-allowlisted tags as text; use normal tag mappings for the allowlist.
@@ -849,6 +840,18 @@ mod tests {
     let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
     assert_eq!(full.tolatex("<strong>word</strong>"), "\\textbf{word}");
     assert_eq!(full.tolatex("<I>word</I>"), "word");
+  }
+
+  /// Preserve line-break decisions across nested and empty HTML nodes.
+  #[test]
+  fn html_line_breaks_across_nodes() {
+    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
+
+    assert_eq!(full.tolatex("<span><br>start</span>"), "\nstart");
+    assert_eq!(full.tolatex("a<span><!-- comment --><span></span><br>b</span><br>c"), "a\\\\\nb\\\\\nc");
+    assert_eq!(full.tolatex("a\n<span><br>b</span>"), "a\n\nb");
+    assert_eq!(full.tolatex("a<i><br>b</i><br>c"), "a\\emph{\\\\\nb}\\\\\nc");
   }
 
   /// Preserve disallowed source tags while translating allowlisted tags and text normally.

@@ -174,7 +174,8 @@ pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, 
       // Punctuation inside a token or before another character is not a sentence boundary.
       if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?') && (end == characters.len() || is_case_whitespace(characters[end])) {
         sentence_start = true;
-      } else if preserve_sub_sentence && characters[start] == ':' && end < characters.len() && is_case_whitespace(characters[end]) {
+      }
+      else if preserve_sub_sentence && characters[start] == ':' && end < characters.len() && is_case_whitespace(characters[end]) {
         sub_sentence_start = true;
       }
     }
@@ -200,29 +201,37 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
 
   if recognize_markup && let Some(text) = markup(source) {
     (text, Kind::Markup, Subtype::Word)
-  } else if let Some(text) = prefix_while(source, is_case_whitespace) {
+  }
+  else if let Some(text) = prefix_while(source, is_case_whitespace) {
     (text, Kind::Whitespace, Subtype::Word)
-  } else if let Some(text) = website(source) {
+  }
+  else if let Some(text) = website(source) {
     (text, Kind::Website, Subtype::Word)
-  } else if let Some(text) = email(source) {
+  }
+  else if let Some(text) = email(source) {
     (text, Kind::Email, Subtype::Word)
-  } else if let Some(text) = handle(source) {
+  }
+  else if let Some(text) = handle(source) {
     (text, Kind::Handle, Subtype::Word)
-  } else if !inside_markup(characters, position)
-    && let Some(text) = preposition(source)
-  {
+  }
+  else if !inside_markup(characters, position) && let Some(text) = preposition(source) {
     // Inside markup, leave text to ordinary word recognition; elsewhere, identify prepositions
     // before domains and contractions can absorb the same prefix.
     (text, Kind::Word, Subtype::Preposition)
-  } else if let Some(text) = acronym(source) {
+  }
+  else if let Some(text) = acronym(source) {
     (text, Kind::Word, Subtype::Acronym)
-  } else if let Some(text) = ordinal(source) {
+  }
+  else if let Some(text) = ordinal(source) {
     (text, Kind::Word, Subtype::Ordinal)
-  } else if let Some(text) = number(source) {
+  }
+  else if let Some(text) = number(source) {
     (text, Kind::Number, Subtype::Word)
-  } else if let Some(token) = word(source) {
+  }
+  else if let Some(token) = word(source) {
     token
-  } else {
+  }
+  else {
     let end = if source.starts_with("...") { 3 } else { characters[position].len_utf8() };
     (&source[..end], Kind::Other, Subtype::Word)
   }
@@ -271,7 +280,8 @@ fn inside_markup(characters: &[char], start: usize) -> bool {
       let end = position + relative_end;
       if characters.get(position + 1) == Some(&'/') {
         depth = depth.saturating_sub(1);
-      } else if characters.get(position + 1) != Some(&'!') {
+      }
+      else if characters.get(position + 1) != Some(&'!') {
         depth += 1;
       }
       position = end + 1;
@@ -310,13 +320,17 @@ fn token_shape(characters: &[char]) -> String {
     let category = category_flags(*character);
     shape.push(if is_unicode_number(*character) {
       'd'
-    } else if character.to_lowercase().eq(character.to_uppercase()) {
+    }
+    else if character.to_lowercase().eq(character.to_uppercase()) {
       *character
-    } else if category & CATEGORY_UPPER_OR_TITLE != 0 {
+    }
+    else if category & CATEGORY_UPPER_OR_TITLE != 0 {
       'X'
-    } else if category & CATEGORY_LOWER_MODIFIER_OR_OTHER != 0 {
+    }
+    else if category & CATEGORY_LOWER_MODIFIER_OR_OTHER != 0 {
       'x'
-    } else {
+    }
+    else {
       *character
     });
   }
@@ -352,7 +366,8 @@ fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option
         return None;
       }
       remaining = rest;
-    } else {
+    }
+    else {
       let actual = remaining.chars().next()?;
       if !actual.eq_ignore_ascii_case(&expected) {
         return None;

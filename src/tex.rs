@@ -1425,7 +1425,12 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
   while index < tokens.len() {
     if let Some(end) = hyphenated_end(&tokens, &view.characters, index) {
       // Use the combined shape for casing; protected text is restored after all edits.
-      let grouped_shape = tokens[index..=end].iter().map(|token| if token.kind == SentenceTokenKind::Other { token_text(token, &view.characters) } else { token.shape.clone() }).collect::<String>();
+      let grouped_shape = tokens[index..=end].iter().map(|token| if token.kind == SentenceTokenKind::Other {
+        token_text(token, &view.characters)
+      }
+      else {
+        token.shape.clone()
+      }).collect::<String>();
       // Lowercase-leading compounds already look sentence-cased, so preserve the complete run.
       if !grouped_shape.starts_with('x') {
         let mut rendered = String::new();
