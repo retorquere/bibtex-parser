@@ -80,10 +80,10 @@ let library = parse(source, options);
 The parser exposes the same Unicode-to-LaTeX converter:
 
 ```rust
-use bibtex_parser::{MapOptions, Transform, TranslateOptions};
+use bibtex_parser::{ConversionMode, MapOptions, Transform, TranslateOptions};
 
 fn main() -> Result<(), String> {
-    let transform = Transform::new("biblatex", MapOptions::default())?;
+    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions::default())?;
     let mut converter = transform.with_options(TranslateOptions::default());
     let latex = converter.tolatex("Overall Normalization → Reactions");
     println!("{}", latex);  // Output with LaTeX commands
@@ -96,9 +96,25 @@ fn main() -> Result<(), String> {
 independent, fixed translation options. Package suggestions accumulate in the context
 across calls; cloning a context copies its current suggestions.
 
-Supported styles:
-- `"biblatex"` – Modern BibLaTeX style
-- `"bibtex"` – Classic BibTeX style
+For HTML or restricted pseudo-HTML input, `HtmlConverter` provides formatting,
+case protection, title casing, configured quotation delimiters, and per-call
+package suggestions:
+
+```rust
+use bibtex_parser::{HtmlConverter, HtmlConverterOptions, HtmlConverterPreferences};
+
+let converter = HtmlConverter::new(HtmlConverterPreferences::default())?;
+let result = converter.tolatex("<i>word</i>", HtmlConverterOptions::default())?;
+assert_eq!(result.latex, r"\mkbibemph{word}");
+# Ok::<(), String>(())
+```
+
+Set `html` on `HtmlConverterOptions` for full HTML; its default accepts the
+restricted pseudo-HTML subset. The existing `tl` parser is used; HTML5
+misnested-tag recovery is not provided. Preferences select BibTeX, BibLaTeX, or minimal
+Unicode mappings, character overrides, quote pairs, and inferred brace
+protection. Per-call options select creator handling, case protection, title
+casing, and whether to retain command-spacing markers for later joining.
 
 ## Building from Source
 

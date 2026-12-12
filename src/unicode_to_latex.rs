@@ -39,7 +39,7 @@ use std::borrow::Cow;
 const MINIMAL_MARKUP_TAGS: &[&str] = &["pre", "emphasis", "span", "nc", "sc", "i", "b", "sup", "sub", "script"];
 
 /// Split a tag's raw source into its opening tag and any closing tag.
-fn raw_tag_parts(raw: &str) -> (&str, &str) {
+pub(crate) fn raw_tag_parts(raw: &str) -> (&str, &str) {
   let mut quote = None;
   let opening_end = raw.bytes().enumerate().find_map(|(index, byte)| {
     match (quote, byte) {
@@ -118,6 +118,26 @@ fn load_unicode_tables() -> &'static UnicodeTables {
 
     UnicodeTables { minimal, bibtex, biblatex, combining_marks: tables.combining_marks }
   })
+}
+
+/// Expand plain ASCII compatibility mappings from the minimal table before title casing.
+pub(crate) fn expand_compatibility_ligatures(text: &str) -> String {
+  let map = &load_unicode_tables().minimal.default_map;
+  let mut output = String::with_capacity(text.len());
+  for character in text.chars() {
+    // ASCII characters are already expanded and need no table lookup.
+    if character.is_ascii() {
+      output.push(character);
+      continue;
+    }
+    let key = character.to_string();
+    let replacement = map.binary_search_by_key(&key.as_str(), |(key, _)| key.as_str()).ok()
+      .and_then(|index| map[index].1.text.as_deref())
+      .filter(|value| value.len() > 1 && value.bytes().all(|byte| byte.is_ascii_alphabetic()));
+    // The minimal table limits these plain alphabetic expansions to compatibility ligatures.
+    if let Some(replacement) = replacement { output.push_str(replacement); } else { output.push(character); }
+  }
+  output
 }
 
 /// A character's text/math TeX outputs and conversion metadata.
@@ -215,7 +235,12 @@ fn creator_group(text: &str) -> bool {
     || ends_control_word(text)
 }
 
-/// Replace internal macro-boundary markers with TeX-safe spacing or grouping.
+/// Resolve internal NUL macro-boundary markers after LaTeX fragments are joined.
+///
+/// A control word can absorb following text as part of its name. Whitespace
+/// needs an empty group, some characters need a separating space, and delimiters
+/// need no separator. An empty group cannot itself be the marker because it may
+/// be a genuine argument to a multi-argument macro.
 #[wasm_bindgen]
 pub fn replace_macro_spacers(latex: &str) -> String {
   // Original replacements, in order:
@@ -412,7 +437,7 @@ pub struct Transform {
 /// A translation context borrowing a map, with fixed settings and accumulated package hints.
 #[derive(Clone)]
 pub struct Translation<'a> {
-  transform: &'a Transform,
+  pub(crate) transform: &'a Transform,
   options: TranslateOptions,
   /// Package hints accumulated across calls to `tolatex`.
   pub packages: IndexSet<String>,
@@ -888,6 +913,17 @@ mod tests {
     let expected = serialized_table["base"]["£"]["text"].as_str().unwrap();
     let actual = Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
     assert_eq!(actual, expected);
+  }
+
+  /// Expand compatibility ligatures for every mode while preserving the reverse IJ macro.
+  #[test]
+  fn ligatures_are_unidirectional() {
+    for mode in [ConversionMode::Minimal, ConversionMode::BibTeX, ConversionMode::BibLaTeX] {
+      let transform = Transform::new(mode, MapOptions::default()).unwrap();
+      assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ"), "dz ff fi fl ffi ffl st ij lj nj");
+    }
+    let reverse: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/latex2unicode.json"))).unwrap();
+    assert_eq!(reverse["\\ij"], "ĳ");
   }
 
   /// Keep settings and package hints independent across contexts borrowing the same transform.

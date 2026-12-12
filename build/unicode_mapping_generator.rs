@@ -201,11 +201,11 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
         if !characters.next().is_some_and(|character| {
           matches!(
             character,
-            '\u{00a0}' | '\u{180e}' | '\u{2000}'..='\u{200b}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}' | '#' | '<' | '>' | '\\' | '$' | '%' | '&' | '^' | '_' | '{' | '}' | '~' | ']'
+            '\u{00a0}' | '\u{0133}' | '\u{01c9}' | '\u{01cc}' | '\u{01f3}' | '\u{180e}' | '\u{2000}'..='\u{200b}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{fb00}'..='\u{fb04}' | '\u{fb06}' | '\u{feff}' | '#' | '<' | '>' | '\\' | '$' | '%' | '&' | '^' | '_' | '{' | '}' | '~' | ']'
           )
         }) || characters.next().is_some()
         {
-          // Keep only the explicitly supported characters in minimal mode.
+          // Minimal mode preserves Unicode except TeX-special characters and compatibility ligatures.
           continue;
         }
         if !package.is_empty() {

@@ -33,6 +33,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+htmlize = { version = "1.1", features = ["unescape"] }
 indexmap = { version = "2", features = ["serde"] }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
