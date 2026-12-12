@@ -1,0 +1,741 @@
+//! Convert HTML or pseudo-HTML to LaTeX in phases:
+//! 1. Replace configured quote pairs, escape unsupported pseudo-HTML and entities, then parse.
+//! 2. Build fragments and whole-title text, recording offsets and title-casing eligibility;
+//!    hoist case protection around formatting commands.
+//! 3. Title-case eligible text and render fragments through the selected transform.
+//! 4. Resolve command spacers when needed and normalize paragraph and line-break commands.
+//!
+//! Raw script and math-pre content bypass text conversion; text transforms collect packages.
+
+use crate::unicode_to_latex::{ConversionMode, MapOptions, Transform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_macro_spacers};
+use indexmap::IndexSet;
+use regex::{Captures, Regex};
+use std::sync::LazyLock;
+use tl::{HTMLTag, Node, NodeHandle, Parser, ParserOptions};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::*;
+
+/// Persistent preferences for the HTML converter.
+#[derive(Clone)]
+pub struct HtmlConverterPreferences {
+  /// Unicode mapping mode. Creator conversion uses BibTeX creator mode for BibTeX.
+  pub mode: ConversionMode,
+  /// Select BibTeX rather than BibLaTeX formatting commands, including in minimal mode.
+  pub bibtex: bool,
+  /// Infer case protection for capitalized words.
+  pub brace_protection: bool,
+  /// Consecutive opening and closing characters interpreted as quotation delimiters.
+  pub quotes: String,
+  /// Character maps, package preferences and overrides.
+  pub mappings: MapOptions,
+}
+
+impl Default for HtmlConverterPreferences {
+  /// Use BibLaTeX formatting with default mappings and no inferred case protection.
+  fn default() -> Self {
+    Self {
+      mode: ConversionMode::BibLaTeX,
+      bibtex: false,
+      brace_protection: false,
+      quotes: String::new(),
+      mappings: MapOptions::default(),
+    }
+  }
+}
+
+/// Options for one HTML or pseudo-HTML conversion.
+#[derive(Clone, Debug)]
+pub struct HtmlConverterOptions {
+  /// Interpret the input as HTML rather than the restricted pseudo-HTML subset.
+  pub html: bool,
+  /// Apply case-protection inference and formatting-command protection.
+  pub case_protection: bool,
+  /// Title-case eligible text when case protection is enabled.
+  pub title_case: bool,
+  /// Use creator-specific BibTeX character grouping.
+  pub creator: bool,
+  /// Retain NUL command-boundary markers for resolution after concatenation.
+  pub command_spacers: bool,
+}
+
+impl Default for HtmlConverterOptions {
+  /// Disable optional transformations while allowing title casing when protection is enabled.
+  fn default() -> Self {
+    Self {
+      html: false,
+      case_protection: false,
+      title_case: true,
+      creator: false,
+      command_spacers: false,
+    }
+  }
+}
+
+/// Converted LaTeX and ordered package suggestions for one conversion.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize))]
+pub struct LatexOutput {
+  /// Converted LaTeX.
+  pub latex: String,
+  /// Whether the result is raw; HTML conversion always returns false.
+  pub raw: bool,
+  /// Packages required by the selected character mappings.
+  pub packages: Vec<String>,
+}
+
+/// HTML converter with independently configurable Unicode maps and export preferences.
+pub struct HtmlConverter {
+  text: Transform,
+  creator: Transform,
+  preferences: HtmlConverterPreferences,
+}
+
+/// JavaScript boundary for the complete HTML-to-LaTeX converter.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub struct JsHtmlConverter(HtmlConverter);
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+impl JsHtmlConverter {
+  /// Construct a converter from JavaScript preferences and mapping overrides.
+  #[wasm_bindgen(constructor)]
+  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, mappings: JsValue) -> Result<JsHtmlConverter, JsError> {
+    let mode = match mode {
+      "minimal" => ConversionMode::Minimal,
+      "bibtex" => ConversionMode::BibTeX,
+      "biblatex" => ConversionMode::BibLaTeX,
+      _ => return Err(JsError::new(&format!("unknown HTML converter mode: {mode}"))),
+    };
+    let mappings = serde_wasm_bindgen::from_value(mappings).map_err(|error| JsError::new(&error.to_string()))?;
+    let preferences = HtmlConverterPreferences { mode, bibtex, brace_protection, quotes: quotes.to_owned(), mappings };
+    Ok(Self(HtmlConverter::new(preferences).map_err(|error| JsError::new(&error))?))
+  }
+
+  /// Convert one fragment and return its LaTeX, raw flag, and package hints.
+  pub fn translate(&self, source: &str, html: bool, case_protection: bool, title_case: bool, creator: bool, command_spacers: bool) -> Result<JsValue, JsValue> {
+    let options = HtmlConverterOptions { html, case_protection, title_case, creator, command_spacers };
+    let output = self.0.tolatex(source, options).map_err(|error| JsValue::from_str(&error))?;
+    serde_wasm_bindgen::to_value(&output).map_err(|error| JsValue::from_str(&error.to_string()))
+  }
+}
+
+/// A formatting wrapper and its children in the intermediate fragment tree.
+#[derive(Clone, Default)]
+struct Element {
+  prefix: String,
+  suffix: String,
+  protect: bool,
+  discard: bool,
+  line_break: bool,
+  smallcaps: bool,
+  relax: bool,
+  enquote: bool,
+  children: Vec<Fragment>,
+}
+
+/// Keep structured LaTeX output pieces separate until title casing and protection hoisting are complete.
+///
+/// Text offsets are Unicode scalar indices in the collected title.
+#[derive(Clone)]
+enum Fragment {
+  Element(Element),
+  Text { value: String, offset: usize, title_case: bool },
+  Raw(String),
+}
+
+/// Mutable state belonging to one conversion, not shared between calls.
+struct Builder<'a> {
+  preferences: &'a HtmlConverterPreferences,
+  options: &'a HtmlConverterOptions,
+  // Title-case the text as a whole; each fragment's offset locates its cased text.
+  title: String,
+  sentence_start: bool,
+}
+
+/// State required while rendering the intermediate tree.
+struct Renderer<'a, 'b> {
+  builder: &'a Builder<'a>,
+  translation: Translation<'b>,
+  title: Vec<char>,
+  latex: String,
+  embraced: bool,
+}
+
+static LEADING_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"^(\p{Lu}[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*)[ \t\n\r\u{00a0}.\-\u{2000}-\u{206f}\u{2e00}-\u{2e7f}\\'!"#$%&()*+,/:;<=>?@\[\]^_`{|}~]"##).unwrap());
+static PROTECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*(?:[- \t\n\r\u{00a0}][\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*|-\d+)*").unwrap());
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}+").unwrap());
+static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:https?|mailto)://[^\s]+").unwrap());
+static PARAGRAPHS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\par[\s~]+)+").unwrap());
+static LINE_BREAKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\\\)+\n\n").unwrap());
+static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
+static TRAILING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n*\\par\n*$").unwrap());
+static LEADING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\n*\\par\n*").unwrap());
+static PSEUDO_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?)([^<>]*)>").unwrap());
+
+impl HtmlConverter {
+  /// Build maps once. Invalid mapping preferences are returned to the caller.
+  pub fn new(preferences: HtmlConverterPreferences) -> Result<Self, String> {
+    let text = Transform::new(preferences.mode, preferences.mappings.clone())?;
+    // BibTeX creator names have a separate transform; other modes use the same mappings.
+    let creator_mode = if preferences.mode == ConversionMode::BibTeX { ConversionMode::BibTeXCreator } else { preferences.mode };
+    let creator = Transform::new(creator_mode, preferences.mappings.clone())?;
+    Ok(Self { text, creator, preferences })
+  }
+
+  /// Convert an HTML fragment and return its LaTeX and package hints.
+  pub fn tolatex(&self, source: &str, options: HtmlConverterOptions) -> Result<LatexOutput, String> {
+    let source = replace_quotes(source, &self.preferences.quotes)?;
+    let source = if options.html { source } else { escape_pseudo_html(&source) };
+    let dom = tl::parse(&source, ParserOptions::default()).map_err(|error| format!("HTML parsing failed: {error:?}"))?;
+    let mut builder = Builder {
+      preferences: &self.preferences,
+      options: &options,
+      title: String::new(),
+      sentence_start: true,
+    };
+    // Collect the complete title and hoist nocase during the tree walk; render only
+    // after title casing and wrapper order are known.
+    // Hoisting case protection can leave multiple fragments at the root.
+    let mut root = Element { discard: true, ..Element::default() };
+    for handle in dom.children() {
+      root.children.extend(builder.fragment(handle, dom.parser(), false, true));
+    }
+    let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
+    let transform = if options.creator { &self.creator } else { &self.text };
+    let translation = transform.with_options(TranslateOptions {
+      bracemath: true,
+      preservemacrospacers: true,
+      ..TranslateOptions::default()
+    });
+    let mut renderer = Renderer {
+      builder: &builder,
+      translation,
+      title: title.chars().collect(),
+      latex: String::new(),
+      embraced: false,
+    };
+    renderer.walk(&Fragment::Element(root), false);
+    // Callers joining multiple results can defer spacer resolution until after joining.
+    let latex = if options.command_spacers { renderer.latex } else { replace_macro_spacers(&renderer.latex) };
+    // Normalize paragraph and line-break commands after all fragments have been joined.
+    // Line-break commands immediately before a paragraph break are redundant.
+    let latex = LINE_BREAKS.replace_all(&latex, "\n\n");
+    // Three or more consecutive newlines are equivalent to a paragraph break.
+    let latex = NEWLINES.replace_all(&latex, "\n\n");
+    let latex = PARAGRAPHS.replace_all(&latex, "\\par\n");
+    let latex = TRAILING_PAR.replace_all(&latex, "");
+    let latex = LEADING_PAR.replace_all(&latex, "").into_owned();
+    Ok(LatexOutput {
+      latex,
+      raw: false,
+      packages: renderer.translation.packages.into_iter().collect(),
+    })
+  }
+}
+
+/// Escape entities and tags outside the pseudo-HTML allowlist before parsing.
+fn escape_pseudo_html(source: &str) -> String {
+  // Preserve unsupported tags and entities as text instead of interpreting them as HTML.
+  let source = source.replace('&', "&amp;");
+  PSEUDO_TAG
+    .replace_all(&source, |captures: &Captures<'_>| {
+      let body = &captures[2];
+      let end = body.find(|character: char| character.is_whitespace()).unwrap_or(body.len());
+      let name = &body[..end];
+      if ["pre", "emphasis", "span", "nc", "sc", "i", "b", "sup", "sub", "script"].iter().any(|allowed| name.eq_ignore_ascii_case(allowed)) {
+        captures[0].to_string()
+      } else {
+        captures[0].replace('<', "&lt;").replace('>', "&gt;")
+      }
+    })
+    .into_owned()
+}
+
+/// Replace configured literal quote pairs before parsing, preserving pair order.
+fn replace_quotes(source: &str, quotes: &str) -> Result<String, String> {
+  // Quote pairs are literal delimiters, not regular expressions.
+  let pairs: Vec<_> = quotes.chars().collect::<Vec<_>>().chunks_exact(2).map(|pair| (pair[0], pair[1])).collect();
+  if pairs.is_empty() {
+    return Ok(source.to_string());
+  }
+  let patterns: Vec<_> = pairs.iter().map(|(open, close)| format!(r"{}\s*([^\x{{{:x}}}]*?)\s*{}", regex::escape(&open.to_string()), *close as u32, regex::escape(&close.to_string()))).collect();
+  let pattern = Regex::new(&patterns.join("|")).map_err(|error| format!("invalid quote pattern: {error}"))?;
+  Ok(
+    pattern
+      .replace_all(source, |captures: &Captures<'_>| {
+        let content = (1..captures.len()).find_map(|index| captures.get(index)).map_or("", |capture| capture.as_str());
+        format!("<span class=\"enquote\">{content}</span>")
+      })
+      .into_owned(),
+  )
+}
+
+/// Decode HTML references, including legacy names without semicolons and attribute ambiguity.
+fn decode_entities(text: &str, attribute: bool) -> String {
+  if attribute { htmlize::unescape_attribute(text).into_owned() } else { htmlize::unescape(text).into_owned() }
+}
+
+impl Builder<'_> {
+  /// Serialize a raw preformatted element's children as HTML, preserving nested tags.
+  fn raw_children(&self, tag: &HTMLTag, parser: &Parser) -> String {
+    let mut output = String::new();
+    for handle in tag.children().top().iter() {
+      let node = handle.get(parser).expect("child handle belongs to the parsed HTML");
+      match node {
+        Node::Raw(bytes) => {
+          let text = bytes.as_utf8_str();
+          let text = decode_entities(&text, false);
+          output.push_str(&htmlize::escape_text(&text).replace('\u{a0}', "&nbsp;"));
+        }
+        Node::Comment(bytes) => {
+          output.push_str("<!--");
+          output.push_str(&bytes.as_utf8_str());
+          output.push_str("-->");
+        }
+        Node::Tag(child) => {
+          let raw = child.raw().as_utf8_str();
+          let (opening, closing) = super::unicode_to_latex::raw_tag_parts(&raw);
+          output.push_str(opening);
+          output.push_str(&self.raw_children(child, parser));
+          output.push_str(closing);
+        }
+      }
+    }
+    output
+  }
+
+  /// Create fragments for a parsed node, tracking protection and title-case context.
+  fn fragment(&mut self, handle: &NodeHandle, parser: &Parser, protected: bool, title_case: bool) -> Vec<Fragment> {
+    let node = handle.get(parser).expect("child handle belongs to the parsed HTML");
+    match node {
+      Node::Comment(_) => Vec::new(),
+      Node::Raw(bytes) => {
+        let mut children = Vec::new();
+        let text = bytes.as_utf8_str();
+        let text = decode_entities(&text, false);
+        self.text(&mut children, &text, protected, title_case);
+        children
+      }
+      Node::Tag(tag) => self.element(tag, parser, protected, title_case),
+    }
+  }
+
+  /// Return a tag attribute's value, treating an absent or valueless attribute as empty.
+  fn attribute(&self, tag: &HTMLTag, name: &str) -> String {
+    let value = tag.attributes().iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).and_then(|(_, value)| value).map(|value| value.into_owned()).unwrap_or_default();
+    decode_entities(&value, true)
+  }
+
+  /// Construct a formatting element and split it where protection must surround its command.
+  fn element(&mut self, tag: &HTMLTag, parser: &Parser, protected: bool, title_case: bool) -> Vec<Fragment> {
+    let name = tag.name().as_utf8_str().to_ascii_lowercase();
+    let class = self.attribute(tag, "class");
+    let classes: IndexSet<_> = class.split_whitespace().collect();
+    // Raw LaTeX bypasses text conversion and title casing.
+    // Pseudo-HTML pre and math pre are raw; other HTML pre is monospaced.
+    if name == "script" || (name == "pre" && (!self.options.html || classes.contains("math"))) {
+      let value = if name == "script" {
+        let raw = tag.raw().as_utf8_str();
+        let (opening, closing) = super::unicode_to_latex::raw_tag_parts(&raw);
+        raw.strip_prefix(opening).unwrap_or(&raw).strip_suffix(closing).unwrap_or(&raw).to_string()
+      } else {
+        self.raw_children(tag, parser)
+      };
+      // Use lowercase placeholder text so TeX syntax does not affect title-case word detection.
+      // Its length keeps later text offsets aligned; the raw fragment is still emitted unchanged.
+      self.title.push_str(&"latex".chars().cycle().take(value.chars().count()).collect::<String>());
+      return vec![Fragment::Raw(value)];
+    }
+    let mut element = Element::default();
+    let mut children_title = title_case;
+    let (prefix, suffix) = match name.as_str() {
+      // BibLaTeX uses its bibliography-aware emphasis command.
+      "i" | "em" | "italic" | "emphasis" => (if self.preferences.bibtex { "\\emph{" } else { "\\mkbibemph{" }, "}"),
+      "b" | "strong" => ("\\textbf{", "}"),
+      "tt" | "code" | "pre" => ("\\texttt{", "}"),
+      "sup" => {
+        children_title = false;
+        ("\\textsuperscript{", "}")
+      }
+      "sub" => {
+        children_title = false;
+        ("\\textsubscript{", "}")
+      }
+      "br" => {
+        element.line_break = true;
+        ("\n", "")
+      }
+      "p" | "table" | "tr" => ("\n\\par\n", "\n\\par\n"),
+      "div" => {
+        element.discard = tag.attributes().is_empty();
+        ("\n\\par\n", "\n\\par\n")
+      }
+      "ol" => ("\n\n\\begin{enumerate}\n", "\n\n\\end{enumerate}\n"),
+      "ul" => ("\n\n\\begin{itemize}\n", "\n\n\\end{itemize}\n"),
+      "li" => ("\n\\item ", ""),
+      "td" | "th" => (" ", " "),
+      "blockquote" => ("\n\n\\begin{quotation}\n", "\n\n\\end{quotation}\n"),
+      "span" => {
+        element.discard = tag.attributes().is_empty();
+        ("", "")
+      }
+      "a" | "img" | "nc" | "sc" | "address" | "header" | "section" | "tbody" | "html" | "head" | "body" => ("", ""),
+      _ if name.starts_with('h') && name[1..].bytes().all(|byte| byte.is_ascii_digit()) => ("", ""),
+      _ => {
+        eprintln!("unexpected tag '{name}'");
+        ("", "")
+      }
+    };
+    element.prefix = prefix.to_string();
+    element.suffix = suffix.to_string();
+    if name == "a" {
+      /* zotero://open-pdf/0_5P2KA4XM/7 is actually a reference. */
+      let href = self.attribute(tag, "href").replace(['{', '}'], "").replace('\\', "\\\\").replace('%', "\\%").replace('#', "\\#");
+      if !href.is_empty() {
+        element.prefix = format!("\\href{{{href}}}{{");
+        element.suffix = "}".into();
+      }
+    }
+    if name == "img" {
+      // latex does not support remote images
+      // if (attr.src) latex = `\\includegraphics{${attr.src}}`
+      element.suffix = self.attribute(tag, "title");
+    }
+    if let Some(level) = name
+      .strip_prefix('h')
+      .filter(|digits| !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit()))
+      .and_then(|digits| digits.chars().next())
+      .and_then(|digit| digit.to_digit(10))
+      .filter(|level| *level > 0)
+    {
+      element.prefix = format!("\n\n\\{}section{{", "sub".repeat((level - 1) as usize));
+      element.suffix = "}\n\n".into();
+    }
+    // Explicit attributes, classes and CSS can carry formatting flags.
+    element.protect = !protected && (name == "nc" || classes.contains("nocase") || !self.attribute(tag, "nocase").is_empty());
+    element.smallcaps = name == "sc" || classes.contains("smallcaps") || !self.attribute(tag, "smallcaps").is_empty() || self.attribute(tag, "style").to_ascii_lowercase().contains("small-caps");
+    element.relax = classes.contains("relax") || !self.attribute(tag, "relax").is_empty();
+    element.enquote = classes.contains("enquote") || !self.attribute(tag, "enquote").is_empty();
+    // Superscripts, subscripts and protected text contribute to title-case
+    // context but must not themselves be title-cased.
+    if element.protect {
+      children_title = false;
+    }
+    for child in tag.children().top().iter() {
+      element.children.extend(self.fragment(child, parser, protected || element.protect, children_title));
+    }
+    // Move protected children outside this wrapper, splitting the wrapper
+    // around its siblings so case protection surrounds formatting commands.
+    if self.options.case_protection && !element.protect && element.children.iter().any(|child| matches!(child, Fragment::Element(child) if child.protect)) {
+      return element
+        .children
+        .clone()
+        .into_iter()
+        .map(|child| {
+          let mut wrapper = element.clone();
+          match child {
+            Fragment::Element(mut protected) if protected.protect => {
+              wrapper.children = protected.children;
+              protected.children = vec![Fragment::Element(wrapper)];
+              Fragment::Element(protected)
+            }
+            other => {
+              wrapper.children = vec![other];
+              Fragment::Element(wrapper)
+            }
+          }
+        })
+        .collect();
+    }
+    vec![Fragment::Element(element)]
+  }
+
+  /// Append text, inferring protected words and accumulating whole-title context.
+  fn text(&mut self, children: &mut Vec<Fragment>, mut text: &str, protected: bool, title_case: bool) {
+    // Do not infer more case-protected words when protection is disabled or
+    // an ancestor already protects this text.
+    if !self.options.case_protection || protected {
+      self.plain(children, text, title_case);
+      return;
+    }
+    while !text.is_empty() {
+      let first = text.chars().next().unwrap();
+      // Leading whitespace, colons and question marks do not consume sentence-start state.
+      if matches!(first, ' ' | '\t' | '\n' | '\r' | '\u{a0}' | ':' | '?') {
+        self.plain(children, &text[..first.len_utf8()], title_case);
+        text = &text[first.len_utf8()..];
+        continue;
+      }
+      // The initial capital of an ordinary sentence is not evidence that the
+      // first word needs case protection.
+      if self.sentence_start {
+        let padded = format!("{text} ");
+        if let Some(found) = LEADING_WORD.captures(&padded).and_then(|captures| captures.get(1)).map(|capture| capture.as_str().to_string()) {
+          self.sentence_start = false;
+          self.plain(children, &found, title_case);
+          text = &text[found.len()..];
+          continue;
+        }
+      }
+      self.sentence_start = false;
+      // Protect mixed-case words when enabled, and URLs regardless of that preference.
+      let matched = if self.preferences.brace_protection { PROTECTED.find(text) } else { None }.or_else(|| URL.find(text));
+      if let Some(found) = matched {
+        let value = found.as_str().to_string();
+        let offset = self.title.chars().count();
+        self.title.push_str(&value);
+        children.push(Fragment::Element(Element {
+          protect: true,
+          children: vec![Fragment::Text { value, offset, title_case: false }],
+          ..Element::default()
+        }));
+        text = &text[found.end()..];
+      } else {
+        // Consume unprotected words together, or a single remaining character.
+        let len = WORD.find(text).map_or(first.len_utf8(), |found| found.end());
+        self.plain(children, &text[..len], title_case);
+        text = &text[len..];
+      }
+    }
+  }
+
+  /// Expand ligatures and append text, recording its scalar offset in the title.
+  fn plain(&mut self, children: &mut Vec<Fragment>, text: &str, title_case: bool) {
+    let text = expand_compatibility_ligatures(text);
+    let offset = self.title.chars().count();
+    self.title.push_str(&text);
+    if let Some(Fragment::Text { value, .. }) = children.last_mut() {
+      value.push_str(&text);
+    } else {
+      children.push(Fragment::Text { value: text, offset, title_case });
+    }
+  }
+}
+
+impl Renderer<'_, '_> {
+  /// Render fragments with case protection, command spacing, and package collection.
+  fn walk(&mut self, fragment: &Fragment, protected: bool) {
+    match fragment {
+      Fragment::Raw(value) => self.latex.push_str(value),
+      Fragment::Text { value, offset, title_case } => {
+        let selected = if *title_case && !self.title.is_empty() { self.title.iter().skip(*offset).take(value.chars().count()).collect::<String>() } else { value.clone() };
+        // The extra full-HTML entity decode in the TypeScript renderer is disabled;
+        // text has already been decoded when building these fragments.
+        // Math braces are redundant inside a case-protected fragment.
+        let mut translation = self.translation.transform.with_options(TranslateOptions {
+          bracemath: !protected,
+          preservemacrospacers: true,
+          ..TranslateOptions::default()
+        });
+        self.latex.push_str(&translation.tolatex(&selected));
+        self.translation.packages.extend(translation.packages);
+      }
+      Fragment::Element(element) => {
+        // Suppress redundant protection inside an already protected ancestor.
+        let protect = element.protect && !(self.builder.options.case_protection && protected);
+        // Discard redundant structural wrappers rather than emitting extra LaTeX
+        // around their only child. Derived flags are not checked here.
+        let discard = element.discard && !protect && element.children.len() == 1;
+        let (mut prefix, mut suffix) = if discard { (String::new(), String::new()) } else { (element.prefix.clone(), element.suffix.clone()) };
+        if !discard {
+          // Line breaks on an empty line make LaTeX unhappy.
+          if element.line_break && !self.latex.is_empty() && !self.latex.ends_with('\n') {
+            prefix.insert_str(0, "\\\\");
+          }
+          let command = prefix.strip_prefix('\\').and_then(|p| p.strip_suffix('{')).is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_lowercase())) && suffix == "}";
+          if !prefix.is_empty() || !suffix.is_empty() {
+            self.embrace(&mut prefix, &mut suffix, command);
+          }
+          if element.smallcaps {
+            prefix = format!("\\textsc{{{prefix}");
+            suffix.push('}');
+            self.embrace(&mut prefix, &mut suffix, true);
+          }
+          if protect {
+            prefix = format!("{{{{{prefix}");
+            suffix.push_str("}}");
+          }
+          if element.relax {
+            prefix = format!("{{\\relax {prefix}");
+            suffix.push('}');
+          }
+          if element.enquote {
+            // BibLaTeX provides its own bibliography-aware quotation command.
+            prefix = format!("\\{}{{{prefix}", if self.builder.preferences.bibtex { "enquote" } else { "mkbibquote" });
+            suffix.push('}');
+          }
+          self.latex.push_str(&prefix);
+        }
+        for child in &element.children {
+          self.walk(child, protected || protect);
+        }
+        self.latex.push_str(&suffix);
+      }
+    }
+  }
+
+  /// Wrap eligible commands after export-mode brace protection has begun.
+  fn embrace(&mut self, prefix: &mut String, suffix: &mut String, condition: bool) {
+    /* holy mother of %^$#^%$@ the bib(la)tex case conversion rules are insane */
+    /* https://github.com/retorquere/zotero-better-bibtex/issues/541 */
+    /* https://github.com/plk/biblatex/issues/459 ... oy! */
+    // With case protection enabled, BibTeX starts embracing immediately;
+    // BibLaTeX does so when output does not begin with a command. Only
+    // templates selected by the caller are wrapped.
+    if !self.embraced {
+      let first = if self.latex.is_empty() { prefix.chars().next() } else { self.latex.chars().next() };
+      self.embraced = self.builder.options.case_protection && (first != Some('\\') || self.builder.preferences.bibtex);
+    }
+    if self.embraced && condition {
+      prefix.insert(0, '{');
+      suffix.push('}');
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Convert text using BibTeX commands and default per-call options.
+  fn bibtex(source: &str, options: HtmlConverterOptions) -> LatexOutput {
+    HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::BibTeX,
+      bibtex: true,
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap()
+    .tolatex(source, options)
+    .unwrap()
+  }
+
+  /// Expand ligatures only in the higher-level converter, including with Unicode output.
+  #[test]
+  fn expands_ligatures_before_mapping() {
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::Minimal,
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    assert_eq!(converter.tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ", HtmlConverterOptions::default()).unwrap().latex, "dz ff fi fl ffi ffl st ij lj nj");
+  }
+
+  /// Cover pseudo-HTML markup, literal unsupported tags, and escaped HTML entities.
+  #[test]
+  fn pseudo_html_and_html() {
+    let converter = HtmlConverter::new(HtmlConverterPreferences::default()).unwrap();
+    let pseudo = converter.tolatex("<i>word</i> &amp; <strong>text</strong>", HtmlConverterOptions::default()).unwrap();
+    assert_eq!(pseudo.latex, "\\mkbibemph{word} \\&amp; {$<$}strong{$>$}text{$<$}/strong{$>$}");
+    let html = converter.tolatex("<I>word</I> &amp; <strong>text</strong>", HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() }).unwrap();
+    assert_eq!(html.latex, "\\mkbibemph{word} \\& \\textbf{text}");
+  }
+
+  /// Preserve raw script and pseudo-HTML pre while supporting HTML pre and attributes.
+  #[test]
+  fn formatting_and_raw_content() {
+    assert_eq!(bibtex("<script>\\alpha</script> <pre>$x$</pre> <sc>word</sc>", HtmlConverterOptions::default()).latex, "\\alpha $x$ \\textsc{word}");
+    assert_eq!(bibtex("<pre>a & b</pre>", HtmlConverterOptions::default()).latex, "a &amp; b");
+    assert_eq!(bibtex("<script>a & b</script>", HtmlConverterOptions::default()).latex, "a &amp; b");
+    let options = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    assert_eq!(bibtex("<pre>x</pre><span class=\"relax enquote smallcaps\">test</span>", options.clone()).latex, "\\texttt{x}\\enquote{{\\relax \\textsc{test}}}");
+    assert_eq!(bibtex("<SPAN CLASS=\"smallcaps\">word</SPAN>", options).latex, "\\textsc{word}");
+  }
+
+  /// Apply explicit and inferred protection outside formatting wrappers.
+  #[test]
+  fn case_protection_and_title_case() {
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::BibTeX,
+      bibtex: true,
+      brace_protection: true,
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    let options = HtmlConverterOptions {
+      case_protection: true,
+      title_case: false,
+      ..HtmlConverterOptions::default()
+    };
+    assert_eq!(converter.tolatex("a <i>NASA</i> word", options.clone()).unwrap().latex, "a {{{\\emph{NASA}}}} word");
+    assert_eq!(converter.tolatex("a <nc>nASA</nc> word", options).unwrap().latex, "a {{nASA}} word");
+    let options = HtmlConverterOptions {
+      case_protection: true,
+      ..HtmlConverterOptions::default()
+    };
+    assert_eq!(converter.tolatex("the lord of the rings", options).unwrap().latex, "the Lord of the Rings");
+  }
+
+  /// Select creator grouping and avoid extra math braces inside protected text.
+  #[test]
+  fn creator_and_protected_math() {
+    let map = [("x".into(), crate::TeX { math: Some("X".into()), ..crate::TeX::default() })].into_iter().collect();
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::BibTeX,
+      bibtex: true,
+      mappings: MapOptions { charmap: Some(map), ..MapOptions::default() },
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    assert_eq!(converter.tolatex("x <nc>x</nc>", HtmlConverterOptions::default()).unwrap().latex, "{$X$} {{$X$}}");
+    let creator = HtmlConverterOptions { creator: true, ..HtmlConverterOptions::default() };
+    assert_eq!(converter.tolatex("Nguyễn", creator).unwrap().latex, "Nguy{\\~{\\^e}}n");
+  }
+
+  /// Honor configured quotes and defer command-spacer replacement when requested.
+  #[test]
+  fn quotation_and_spacers() {
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::BibTeX,
+      bibtex: true,
+      quotes: "“”".into(),
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    assert_eq!(converter.tolatex("“ test ”", HtmlConverterOptions::default()).unwrap().latex, "\\enquote{test}");
+    let options = HtmlConverterOptions {
+      command_spacers: true,
+      ..HtmlConverterOptions::default()
+    };
+    assert!(converter.tolatex("£a", options).unwrap().latex.contains('\0'));
+  }
+
+  /// Decode HTML character references without changing literal pseudo-HTML entities.
+  #[test]
+  fn html_character_references() {
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::Minimal,
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    let options = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    assert_eq!(converter.tolatex("&copy; &notin; &#x1f600; &amp", options.clone()).unwrap().latex, "© ∉ 😀 \\&");
+    assert_eq!(converter.tolatex("&#0; &#128; &notit; &ampx;", options).unwrap().latex, "� € ¬it; \\&x;");
+    assert_eq!(decode_entities("&NotEqualTilde; &ampx &amp=", true), "≂\u{338} &ampx &amp=");
+  }
+
+  /// Apply caller-provided mappings to expanded ligature characters and report packages.
+  #[test]
+  fn custom_mapping_and_packages() {
+    let map = [(
+      "f".into(),
+      crate::TeX {
+        text: Some("\\foo".into()),
+        alt: Some(vec!["package-a".into()]),
+        ..crate::TeX::default()
+      },
+    )]
+    .into_iter()
+    .collect();
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::BibTeX,
+      bibtex: true,
+      mappings: MapOptions { charmap: Some(map), ..MapOptions::default() },
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    let output = converter.tolatex("ﬁ", HtmlConverterOptions::default()).unwrap();
+    assert_eq!(output.latex, "\\foo i");
+    assert_eq!(output.packages, ["package-a"]);
+  }
+}

@@ -1,0 +1,108 @@
+- title: åı and íTitle string a string b string c
+  minimal: '{\r a}{\i} and {\''i}Title string a string b string c'
+  bibtex: '{\r a}{\i} and {\''i}Title string a string b string c'
+  biblatex: '{\r a}{\i} and {\''i}Title string a string b string c'
+- title: ı
+  minimal: '{\i}'
+  bibtex: '{\i}'
+  biblatex: '{\i}'
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: null
+  minimal: null
+  bibtex: null
+  biblatex: null
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: foo
+  minimal: foo
+  bibtex: foo
+  biblatex: foo
+- title: Stability Analysis and <i>optimization</i>
+  minimal: Stability {Analysis} and {\emph{Optimization}}
+  bibtex: Stability {Analysis} and {\emph{Optimization}}
+  biblatex: Stability {Analysis} and {\emph{Optimization}}
+- title: null
+  minimal: null
+  bibtex: null
+  biblatex: null
+- title: null
+  minimal: null
+  bibtex: null
+  biblatex: null
+- title: null
+  minimal: null
+  bibtex: null
+  biblatex: null
+- title: ½ and ⁿ⁄₂
+  minimal: $\frac 1 2$ and $\frac{n}{2}$
+  bibtex: $\frac 1 2$ and $\frac{n}{2}$
+  biblatex: $\frac 1 2$ and $\frac{n}{2}$
+- title: A <i>a a A</i> A <i>A</i>
+  minimal: A {\em A} \begin{em}A\end{em} \begin{em}{A}\end{em} {A \em A}
+  bibtex: A {\em A} \begin{em}A\end{em} \begin{em}{A}\end{em} {A \em A}
+  biblatex: A {\em A} \begin{em}A\end{em} \begin{em}{A}\end{em} {A \em A}

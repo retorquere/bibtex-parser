@@ -1,0 +1,8 @@
+- title: "non-braking space: \_; accented characters: ñ and ñ; tilde in URL: <a href=\"http://example.com/~user\">http://example.com/~user</a>"
+  minimal: 'non-braking space: ~; accented characters: {\~n} and \~{n}; tilde in URL: \url{http://example.com/~user}'
+  bibtex: 'non-braking space: ~; accented characters: {\~n} and \~{n}; tilde in URL: \url{http://example.com/~user}'
+  biblatex: 'non-braking space: ~; accented characters: {\~n} and \~{n}; tilde in URL: \url{http://example.com/~user}'
+- title: "non-braking space: \_; accented characters: ñ and ñ; tilde in URL: <a href=\"http://example.com/~user\">Home</a>"
+  minimal: 'non-braking space: ~; accented characters: {\~n} and \~{n}; tilde in URL: \href{http://example.com/~user}{Home}'
+  bibtex: 'non-braking space: ~; accented characters: {\~n} and \~{n}; tilde in URL: \href{http://example.com/~user}{Home}'
+  biblatex: 'non-braking space: ~; accented characters: {\~n} and \~{n}; tilde in URL: \href{http://example.com/~user}{Home}'
