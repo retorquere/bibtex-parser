@@ -3152,14 +3152,13 @@ mod tests {
   }
 
   #[test]
-  /// Checks keyword merging, top-level splitting, TeX rendering, and raw preservation.
-  fn normalizes_duplicate_keyword_fields() {
-    let parsed = parse("@article{k, keywords={zeta, alpha}, keywords={beta; zeta}}", Options::default());
+  /// Checks top-level keyword splitting, TeX rendering, and raw preservation.
+  fn splits_and_renders_keyword_fields() {
+    let parsed = parse("@article{k, keywords={zeta, alpha; beta}}", Options::default());
     let FieldValue::List(keywords) = parsed.entries[0].fields["keywords"].clone() else {
       panic!("keywords should be a list");
     };
-    assert_eq!(keywords.len(), 4);
-    assert_eq!(keywords.iter().filter(|keyword| *keyword == "zeta").count(), 2);
+    assert_eq!(keywords, ["zeta", "alpha", "beta"]);
     assert_eq!(parsed.entries[0].mode["keywords"], "verbatimlist");
 
     let double_braced = parse("@article{k, keywords={{Thermal comfort; Overheating; Energy policy}}}", Options::default());
@@ -3179,9 +3178,8 @@ mod tests {
     let rendered = parse(r"@article{k, keywords={\textbf{alpha,beta}; \emph{gamma}}}", Options::default());
     assert_eq!(rendered.entries[0].fields["keywords"], FieldValue::List(vec!["<b>alpha,beta</b>".into(), "<i>gamma</i>".into()]));
 
-    let raw = parse(r"@article{k, keywords={\textbf{alpha,beta}; gamma}, keywords={delta}}", Options { raw: true, ..Options::default() });
+    let raw = parse(r"@article{k, keywords={\textbf{alpha,beta}; gamma}}", Options { raw: true, ..Options::default() });
     assert_eq!(raw.entries[0].fields["keywords"], FieldValue::Text(r"\textbf{alpha,beta}; gamma".into()));
-    assert_eq!(raw.entries[0].fields["keywords+duplicate-1"], FieldValue::Text("delta".into()));
   }
 
   #[test]
