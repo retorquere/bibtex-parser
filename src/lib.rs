@@ -1941,6 +1941,17 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
   reparse_with_options(parse_verbatim(input, options.clone()), &options)
 }
 
+/// Apply English title casing to text while preserving inline markup and no-case spans.
+///
+/// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
+/// lowercase except at the beginning or end of the title. Input is assumed to be sentence-cased:
+/// each sentence's first word retains its exact source spelling, including a deliberately
+/// lowercase first word. Recognized dotted acronyms and mixed-case words also retain their source
+/// spelling.
+pub fn to_title_case(input: &str) -> String {
+  tex::title_case(input)
+}
+
 /// Parse and render LaTeX text as if it were a literal field value, converting TeX to Unicode.
 ///
 /// This function processes a string containing LaTeX markup (such as `{\\'e}`, `\textsuperscript{th}`,
@@ -2070,6 +2081,12 @@ mod wasm_bindings {
       options.get("subSentenceCapitalization").copied().unwrap_or(true),
       options.get("preserveQuoted").copied().unwrap_or(true),
     ))
+  }
+
+  /// Apply English title casing while preserving inline markup and no-case spans.
+  #[wasm_bindgen(js_name = toTitleCase)]
+  pub fn to_title_case_js(input: &str) -> String {
+    super::to_title_case(input)
   }
 }
 
@@ -2659,6 +2676,25 @@ mod tests {
   fn sentence_case_restores_protected_subranges_after_casing() {
     assert_eq!(super::tex::sentence_case_with_options("A Mm<case-protection>²</case-protection> Size", false, false, false,), "A mm<case-protection>²</case-protection> size");
     assert_eq!(super::tex::sentence_case_with_options("A MM<case-protection>X</case-protection> SIZE", false, false, false,), "A mm<case-protection>X</case-protection> size");
+  }
+
+  #[test]
+  /// Checks title-case small-word exceptions, acronym retention, markup, and protected spans.
+  fn title_case_uses_sentence_caser_infrastructure() {
+    for (source, expected) in [
+      ("the lord of the rings", "the Lord of the Rings"),
+      ("The lord of the rings", "The Lord of the Rings"),
+      ("a TALE OF TWO CITIES", "a Tale of Two Cities"),
+      ("war and peace", "war and Peace"),
+      ("a study of DNA in cells", "a Study of DNA in Cells"),
+      ("according to the rules", "according to the Rules"),
+      ("birds according to", "birds according To"),
+      ("NASA", "NASA"),
+      ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <nocase>nASA</nocase>"),
+      ("The start. the second sentence.", "The Start. the Second Sentence."),
+    ] {
+      assert_eq!(super::to_title_case(source), expected, "{source}");
+    }
   }
 
   #[test]

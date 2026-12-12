@@ -1482,6 +1482,49 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
   restore_markup(&visible_restored, &view.markup, &edits)
 }
 
+/// Apply English title casing to visible text while preserving markup and protected spans.
+///
+/// Input is assumed to be sentence-cased, so each sentence's first word retains its exact source
+/// spelling. A lowercase sentence-initial word may be intentional and is not promoted to uppercase.
+/// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
+/// beginning or end of the title. Other words are capitalized, with recognized dotted acronyms and
+/// existing mixed-case words preserved. Tags are restored through the same token edit maps as
+/// sentence casing.
+pub(crate) fn title_case(text: &str) -> String {
+  let view = strip_markup(text);
+  let tokens = sentence_tokens(&view.characters, true, false);
+  let cased_words: Vec<_> = tokens.iter().filter(|token| token.kind == SentenceTokenKind::Word && token.subtype != SentenceTokenSubtype::Preposition).collect();
+  let all_caps = !cased_words.is_empty() && cased_words.iter().all(|token| !token.shape.contains('x'));
+  let word_token_indices: Vec<_> = tokens.iter().enumerate().filter(|(_, token)| matches!(token.kind, SentenceTokenKind::Word | SentenceTokenKind::Domain)).map(|(index, _)| index).collect();
+  let first_word_index = word_token_indices.first().copied();
+  let last_word_index = word_token_indices.last().copied();
+  let source: Vec<char> = text.chars().collect();
+  let preserved: Vec<_> = nocase_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
+  let mut edits = Vec::new();
+
+  for (index, token) in tokens.iter().enumerate() {
+    if token.kind != SentenceTokenKind::Word {
+      continue;
+    }
+    let start = first_word_index == Some(index);
+    let end = last_word_index == Some(index);
+    let original = token.text(&view.characters);
+    let rendered = title_case_word(token, &original, start, end, token.sentence_start, all_caps);
+    if rendered != original {
+      edits.push(CasingEdit {
+        start: token.start,
+        end: token.end,
+        boundaries: replacement_boundaries(&view.characters[token.start..token.end], &rendered),
+        replacement: rendered,
+      });
+    }
+  }
+
+  let visible_cased = apply_casing_edits(&view.characters, &edits);
+  let visible_restored = restore_preserved_ranges(&view.characters, &visible_cased, &preserved, &edits);
+  restore_markup(&visible_restored, &view.markup, &edits)
+}
+
 /// Apply whole-title casing, then resolve root-group markers against each group's transformed span.
 ///
 /// The renderer marks eligible AST root groups before casing. Strict mode restores every marked
@@ -1599,7 +1642,7 @@ fn sentence_word(token: &SentenceToken, characters: &[char], all_caps: bool, in_
   }
   // Preserve the conventional capitalization of contractions such as `I'll` and `I'm`.
   if text.starts_with("I'") {
-    return title_case(&text);
+    return lowercase_after_first(&text);
   }
   // A single `a` at the start of a sub-sentence is lowercased even at a colon boundary.
   if token.sub_sentence_start && text.eq_ignore_ascii_case("a") {
@@ -1607,7 +1650,7 @@ fn sentence_word(token: &SentenceToken, characters: &[char], all_caps: bool, in_
   }
   // Sentence starts retain their first word; in all-caps titles, normalize it to title case.
   if token.sentence_start || token.sub_sentence_start {
-    return if all_caps { title_case(&text) } else { lower_connected_inner_words(&text) };
+    return if all_caps { lowercase_after_first(&text) } else { lower_connected_inner_words(&text) };
   }
   // Prepositions are normally already lowercase, but normalize them defensively.
   if token.subtype == SentenceTokenSubtype::Preposition {
@@ -1640,8 +1683,92 @@ fn sentence_word(token: &SentenceToken, characters: &[char], all_caps: bool, in_
   text.chars().flat_map(char::to_lowercase).collect()
 }
 
+/// Case one title token, preserving sentence-initial source casing and applying small-word exceptions.
+fn title_case_word(token: &SentenceToken, text: &str, start: bool, end: bool, sentence_start: bool, all_caps: bool) -> String {
+  if token.subtype == SentenceTokenSubtype::Acronym {
+    return text.to_string();
+  }
+  if token.subtype == SentenceTokenSubtype::Preposition {
+    return title_case_preposition(text, start, end, sentence_start);
+  }
+  if sentence_start {
+    // Sentence-cased input may intentionally begin a sentence with a lowercase word; keep its
+    // exact spelling instead of forcing the usual title-case initial.
+    return text.to_string();
+  }
+
+  let shape = token.shape.chars().filter(|character| matches!(character, 'X' | 'x' | 'd')).collect::<String>();
+  let has_upper = shape.contains('X');
+  let has_lower = shape.contains('x');
+  let mixed_case = token
+    .shape
+    .chars()
+    .scan(false, |lower_seen, character| {
+      let mixed = character == 'X' && *lower_seen;
+      *lower_seen |= character == 'x';
+      Some(mixed)
+    })
+    .any(|mixed| mixed);
+  if mixed_case || (!all_caps && has_upper && !has_lower) {
+    return text.to_string();
+  }
+  capitalize_word(text)
+}
+
+/// Case a tokenizer-classified preposition token, which may contain one word or a multiword phrase
+/// such as `according to`; each component still follows sentence-start and title-boundary rules.
+fn title_case_preposition(text: &str, start: bool, end: bool, sentence_start: bool) -> String {
+  let mut output = String::new();
+  let mut word_start = 0;
+  let mut word_index = 0;
+  let words: Vec<_> = text.match_indices(|character: char| is_case_whitespace(character)).collect();
+  let component_count = words.len() + 1;
+  for (separator_start, separator) in words {
+    let component = &text[word_start..separator_start];
+    output.push_str(&if sentence_start && word_index == 0 {
+      component.to_string()
+    }
+    else if (start && word_index == 0) || (end && word_index + 1 == component_count) {
+      capitalize_word(component)
+    }
+    else {
+      component.chars().flat_map(char::to_lowercase).collect()
+    });
+    output.push_str(separator);
+    word_start = separator_start + separator.len();
+    word_index += 1;
+  }
+  let component = &text[word_start..];
+  output.push_str(&if sentence_start && word_index == 0 {
+    component.to_string()
+  }
+  else if (start && word_index == 0) || (end && word_index + 1 == component_count) {
+    capitalize_word(component)
+  }
+  else {
+    component.chars().flat_map(char::to_lowercase).collect()
+  });
+  output
+}
+
+/// Uppercase the first cased character and lowercase subsequent cased characters.
+fn capitalize_word(text: &str) -> String {
+  let mut capitalized = false;
+  let mut output = String::new();
+  for character in text.chars() {
+    if !capitalized && (character.is_lowercase() || character.is_uppercase()) {
+      output.extend(character.to_uppercase());
+      capitalized = true;
+    }
+    else {
+      output.extend(character.to_lowercase());
+    }
+  }
+  output
+}
+
 /// Retain the first character and lowercase the rest of a word.
-fn title_case(text: &str) -> String {
+fn lowercase_after_first(text: &str) -> String {
   let mut characters = text.chars();
   let Some(first) = characters.next() else {
     return String::new();

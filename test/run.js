@@ -12,7 +12,7 @@ import * as yaml from 'js-yaml'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
 const saved = path.resolve(here, 'run.yaml')
-import init, { english, parse as parseSync, parseAsync, tokenize, toSentenceCase } from '@retorquere/bibtex-parser'
+import init, { english, parse as parseSync, parseAsync, tokenize, toSentenceCase, toTitleCase } from '@retorquere/bibtex-parser'
 
 function load(filename) {
   const data = fs.readFileSync(filename, 'utf-8')
@@ -202,6 +202,15 @@ test('snapshot mismatch reports the first field path and values', () => {
       ),
     /example\.yaml at \$\.entries\[0\]\.fields\.title\n  expected: "Expected title"\n  actual:   "Actual title"/,
   )
+})
+
+test('title case preserves small words, acronyms, and markup', () => {
+  assert.equal(toTitleCase('the lord of the rings'), 'the Lord of the Rings')
+  assert.equal(toTitleCase('The lord of the rings'), 'The Lord of the Rings')
+  assert.equal(toTitleCase('a TALE OF TWO CITIES'), 'a Tale of Two Cities')
+  assert.equal(toTitleCase('a study of DNA in cells'), 'a Study of DNA in Cells')
+  assert.equal(toTitleCase('The <i>lord</i> of <nocase>nASA</nocase>'), 'The <i>Lord</i> of <nocase>nASA</nocase>')
+  assert.equal(toTitleCase('The start. the second sentence.'), 'The Start. the Second Sentence.')
 })
 
 let tested = 0

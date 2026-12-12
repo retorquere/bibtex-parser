@@ -1,5 +1,5 @@
 /** @module @retorquere/bibtex-parser */
-import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsTransform, replace_macro_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm } from './bibtex_parser.js'
+import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsTransform, replace_macro_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
 import englishDefaults from './data/english.json' with { type: 'json' }
 import biblatexTable from './data/unicode2latex/biblatex.json' with { type: 'json' }
 import bibtexTable from './data/unicode2latex/bibtex.json' with { type: 'json' }
@@ -361,6 +361,14 @@ export async function parseAsync(input: string, options: Options = {}): Promise<
 /** Converts a title to sentence case using heuristic token classification. */
 export function toSentenceCase(input: string, options: { preserveQuoted?: boolean; subSentenceCapitalization?: boolean; guess?: boolean } = {}): string {
   return toSentenceCaseWasm(input, options)
+}
+
+/**
+ * Converts sentence-cased text to English title case while preserving no-case spans.
+ * The first word of each sentence retains its exact casing, including a deliberate lowercase initial.
+ */
+export function toTitleCase(input: string): string {
+  return toTitleCaseWasm(input)
 }
 
 /** Splits text into recognized tokens. */
