@@ -292,12 +292,17 @@ fn inside_markup(characters: &[char], start: usize) -> bool {
   depth > 0
 }
 
-/// Find a multiword hyphenated run whose final word is followed by a boundary.
+/// Find the token range for a complete hyphenated run.
 ///
-/// `start` and the result are token indices, with the result identifying the final word. A following
-/// punctuation or whitespace token forms a boundary; another word or hyphen does not. Requiring a
-/// complete run lets downstream casing and guessing treat it as one phrase.
-pub(crate) fn hyphenated_end(tokens: &[SentenceToken], characters: &[char], start: usize) -> Option<usize> {
+/// The returned range is half-open, so it can select the run from `tokens` directly; its length is
+/// also the number of tokens a caller can consume to skip the run. Only `-` and en dash join words,
+/// and the complete run must be followed by a boundary.
+///
+/// # Arguments
+/// * `tokens` — Ordered sentence tokens.
+/// * `characters` — Source characters used to recover separator text.
+/// * `start` — Index of the first token to check.
+pub(crate) fn hyphenated_run(tokens: &[SentenceToken], characters: &[char], start: usize) -> Option<std::ops::Range<usize>> {
   if tokens.get(start)?.kind != SentenceTokenKind::Word {
     return None;
   }
@@ -306,7 +311,7 @@ pub(crate) fn hyphenated_end(tokens: &[SentenceToken], characters: &[char], star
     end += 2;
   }
   let boundary = end + 1 == tokens.len() || (tokens[end + 1].kind != SentenceTokenKind::Word && !(tokens[end + 1].kind == SentenceTokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}")));
-  (end > start && boundary).then_some(end)
+  (end > start && boundary).then_some(start..end + 1)
 }
 
 /// Replace letters and numbers with markers that describe a token's casing pattern.
@@ -580,6 +585,19 @@ mod tests {
       let token = &tokens[0];
       assert_eq!((token.text(&characters), token.kind, token.subtype), (text.to_owned(), kind, subtype), "{source:?}",);
     }
+  }
+
+  #[test]
+  /// Verify hyphenated runs return a half-open range that can be sliced or consumed.
+  fn hyphenated_runs_return_token_ranges() {
+    let characters: Vec<char> = "r-Plane title".chars().collect();
+    let tokens = sentence_tokens(&characters, true, false);
+
+    let run = hyphenated_run(&tokens, &characters, 0).unwrap();
+    assert_eq!(run, 0..3);
+    assert_eq!(run.len(), 3);
+    assert_eq!(tokens[run].iter().map(|token| token.kind).collect::<Vec<_>>(), vec![SentenceTokenKind::Word, SentenceTokenKind::Other, SentenceTokenKind::Word]);
+    assert!(hyphenated_run(&tokens, &characters, 3).is_none());
   }
 
   #[test]

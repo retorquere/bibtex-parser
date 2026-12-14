@@ -3,7 +3,7 @@
 //! owns Unicode conversion, supported markup, and unsupported-control sequence policy. Title casing runs
 //! afterward, using temporary root-group markers to restore author-supplied case protection.
 
-use crate::tokenizer::{SentenceToken, SentenceTokenKind, SentenceTokenSubtype, hyphenated_end, is_case_whitespace, sentence_tokens, token_text};
+use crate::tokenizer::{SentenceToken, SentenceTokenKind, SentenceTokenSubtype, hyphenated_run, is_case_whitespace, sentence_tokens, token_text};
 use std::{
   collections::{HashMap, HashSet},
   sync::LazyLock,
@@ -1221,12 +1221,12 @@ fn needs_case_protection(text: &str) -> bool {
   let tokens = sentence_tokens(&characters, true, false);
   let mut index = 0;
   while index < tokens.len() {
-    let end = hyphenated_end(&tokens, &characters, index).unwrap_or(index);
-    let shape = tokens[index..=end].iter().map(|token| if token.kind == SentenceTokenKind::Other { token_text(token, &characters) } else { token.shape.clone() }).collect::<String>();
+    let run = hyphenated_run(&tokens, &characters, index).unwrap_or(index..index + 1);
+    let shape = tokens[run.clone()].iter().map(|token| if token.kind == SentenceTokenKind::Other { token_text(token, &characters) } else { token.shape.clone() }).collect::<String>();
     if shape.contains('x') && !shape.contains('X') {
       return true;
     }
-    index = end + 1;
+    index = run.end;
   }
   false
 }
@@ -1425,9 +1425,10 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
   let mut edits = Vec::new();
   let mut index = 0;
   while index < tokens.len() {
-    if let Some(end) = hyphenated_end(&tokens, &view.characters, index) {
+    if let Some(run) = hyphenated_run(&tokens, &view.characters, index) {
+      let run_tokens = &tokens[run.clone()];
       // Use the combined shape for casing; protected text is restored after all edits.
-      let grouped_shape = tokens[index..=end].iter().map(|token| if token.kind == SentenceTokenKind::Other {
+      let grouped_shape = run_tokens.iter().map(|token| if token.kind == SentenceTokenKind::Other {
         token_text(token, &view.characters)
       }
       else {
@@ -1436,7 +1437,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
       // Lowercase-leading compounds already look sentence-cased, so preserve the complete run.
       if !grouped_shape.starts_with('x') {
         let mut rendered = String::new();
-        for token in &tokens[index..=end] {
+        for token in run_tokens {
           if token.kind == SentenceTokenKind::Word {
             rendered.push_str(&sentence_word(token, &view.characters, all_caps, true));
           }
@@ -1445,7 +1446,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
           }
         }
         let start = tokens[index].start;
-        let finish = tokens[end].end;
+        let finish = tokens[run.end - 1].end;
         let original: String = view.characters[start..finish].iter().collect();
         if rendered != original {
           // Save an internal boundary map because a tag may sit inside this token run.
@@ -1457,7 +1458,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
           });
         }
       }
-      index = end + 1;
+      index = run.end;
       continue;
     }
 
@@ -1503,10 +1504,26 @@ pub(crate) fn title_case(text: &str) -> String {
   let source: Vec<char> = text.chars().collect();
   let preserved: Vec<_> = nocase_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
   let mut edits = Vec::new();
+  let mut skip_through = 0;
 
   for (index, token) in tokens.iter().enumerate() {
+    if index < skip_through {
+      continue;
+    }
     if token.kind != SentenceTokenKind::Word {
       continue;
+    }
+    // Apply the mixed-case rule to the entire hyphenated run, not each component separately.
+    if let Some(run) = hyphenated_run(&tokens, &view.characters, index) {
+      let shape: String = tokens[run.clone()]
+        .iter()
+        .filter(|token| token.kind == SentenceTokenKind::Word)
+        .flat_map(|token| token.shape.chars())
+        .collect();
+      if has_inner_capital(&shape) {
+        skip_through = run.end;
+        continue;
+      }
     }
     let start = first_word_index == Some(index);
     let end = last_word_index == Some(index);
@@ -1525,6 +1542,19 @@ pub(crate) fn title_case(text: &str) -> String {
   let visible_cased = apply_casing_edits(&view.characters, &edits);
   let visible_restored = restore_preserved_ranges(&view.characters, &visible_cased, &preserved, &edits);
   restore_markup(&visible_restored, &view.markup, &edits)
+}
+
+/// Check whether a casing shape contains an uppercase character after a lowercase character.
+///
+/// # Arguments
+/// * `shape` — Token casing markers, where `x` is lowercase and `X` is uppercase.
+fn has_inner_capital(shape: &str) -> bool {
+  let mut lowercase_seen = false;
+  shape.chars().any(|character| {
+    let inner_capital = character == 'X' && lowercase_seen;
+    lowercase_seen |= character == 'x';
+    inner_capital
+  })
 }
 
 /// Apply whole-title casing, then resolve root-group markers against each group's transformed span.
@@ -1604,13 +1634,13 @@ fn looks_sentence_cased(text: &str) -> bool {
   let tokens = sentence_tokens(&characters, true, false);
   let (mut index, mut sentence_case, mut other_case) = (0, 0, 0);
   while index < tokens.len() {
-    let end = hyphenated_end(&tokens, &characters, index).unwrap_or(index);
+    let run = hyphenated_run(&tokens, &characters, index).unwrap_or(index..index + 1);
     let token = &tokens[index];
-    let shape = tokens[index..=end].iter().map(|part| if part.kind == SentenceTokenKind::Other { token_text(part, &characters) } else { part.shape.clone() }).collect::<String>();
-    let text_length = if end == index { token.text_len(&characters) } else { characters[token.start..tokens[end].end].iter().map(|character| character.len_utf16()).sum() };
+    let shape = tokens[run.clone()].iter().map(|part| if part.kind == SentenceTokenKind::Other { token_text(part, &characters) } else { part.shape.clone() }).collect::<String>();
+    let text_length = if run.len() == 1 { token.text_len(&characters) } else { characters[token.start..tokens[run.end - 1].end].iter().map(|character| character.len_utf16()).sum() };
     if token.kind != SentenceTokenKind::Word || text_length <= 1 || matches!(token.subtype, SentenceTokenSubtype::Preposition | SentenceTokenSubtype::Acronym | SentenceTokenSubtype::Ordinal) || (index != 0 && tokens[index - 1].kind != SentenceTokenKind::Whitespace) {
       // Guessing counts only leading words longer than one character, excluding special token classes.
-      index = end + 1;
+      index = run.end;
       continue;
     }
     if !shape.contains('X') && shape.contains('x') {
@@ -1620,7 +1650,7 @@ fn looks_sentence_cased(text: &str) -> bool {
     else {
       other_case += 1;
     }
-    index = end + 1;
+    index = run.end;
   }
   sentence_case > 0 && sentence_case >= other_case
 }
@@ -1702,15 +1732,7 @@ fn title_case_word(token: &SentenceToken, text: &str, start: bool, end: bool, se
   let shape = token.shape.chars().filter(|character| matches!(character, 'X' | 'x' | 'd')).collect::<String>();
   let has_upper = shape.contains('X');
   let has_lower = shape.contains('x');
-  let mixed_case = token
-    .shape
-    .chars()
-    .scan(false, |lower_seen, character| {
-      let mixed = character == 'X' && *lower_seen;
-      *lower_seen |= character == 'x';
-      Some(mixed)
-    })
-    .any(|mixed| mixed);
+  let mixed_case = has_inner_capital(&token.shape);
   if mixed_case || (!all_caps && has_upper && !has_lower) {
     return text.to_string();
   }

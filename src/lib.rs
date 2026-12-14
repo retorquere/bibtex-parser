@@ -2691,6 +2691,8 @@ mod tests {
       ("a study of DNA in cells", "a Study of DNA in Cells"),
       ("according to the rules", "according to the Rules"),
       ("birds according to", "birds according To"),
+      ("Growth on r-Plane sapphire", "Growth on r-Plane Sapphire"),
+      ("The rise of e-Commerce", "The Rise of e-Commerce"),
       ("NASA", "NASA"),
       ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <nocase>nASA</nocase>"),
       ("The start. the second sentence.", "The Start. the Second Sentence."),
