@@ -1,5 +1,5 @@
 /** @module @retorquere/bibtex-parser */
-import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsHtmlConverter, JsTransform, replace_macro_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
+import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsHtmlConverter, JsTransform, replace_control_sequence_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
 import englishDefaults from './data/english.json' with { type: 'json' }
 import biblatexTable from './data/unicode2latex/biblatex.json' with { type: 'json' }
 import bibtexTable from './data/unicode2latex/bibtex.json' with { type: 'json' }
@@ -239,9 +239,9 @@ export interface Options extends ParserOptions {
   caseProtection?: 'off' | 'as-needed' | 'strict'
   /** Merge adjacent equal markup spans separated only by whitespace (default true). */
   collapseMarkup?: boolean
-  /** Render URL commands as HTML links (default true), or as case-protected destinations. */
+  /** Render URL control sequences as HTML links (default true), or as case-protected destinations. */
   richURL?: boolean
-  /** Policy for unsupported TeX commands and environments. */
+  /** Policy for unsupported TeX control sequences and environments. */
   unsupported?: 'tex' | 'text' | 'ignore' | 'throw'
   /** Field-name glob patterns parsed as verbatim text rather than TeX (`*`, `?`, and `\\`). */
   verbatimFields?: string[]
@@ -307,7 +307,7 @@ function prepare(input: string, options: Options | ParserOptions = {}): { input:
 }
 
 function throwOnUnsupported(result: Library): Library {
-  const unsupported = result.errors.find(error => error.error.startsWith('unhandled macro ') || error.error.startsWith('unhandled environment '))
+  const unsupported = result.errors.find(error => error.error.startsWith('unhandled control sequence ') || error.error.startsWith('unhandled environment '))
   if (unsupported) throw new Error(unsupported.error)
   return result
 }
@@ -335,7 +335,7 @@ export async function parseVerbatimAsync(input: string, options: ParserOptions =
 
 /**
  * Parses BibTeX or BibLaTeX source into normalized entries and field values.
- * Recoverable problems are reported in `Library.errors`; set `unsupported: 'throw'` to throw on unsupported TeX commands or environments.
+ * Recoverable problems are reported in `Library.errors`; set `unsupported: 'throw'` to throw on unsupported TeX control sequences or environments.
  *
  * @example
  * ```ts
@@ -366,6 +366,7 @@ export function toSentenceCase(input: string, options: { preserveQuoted?: boolea
 /**
  * Converts sentence-cased text to English title case while preserving no-case spans.
  * The first word of each sentence retains its exact casing, including a deliberate lowercase initial.
+ * Greek letters retain their original case.
  */
 export function toTitleCase(input: string): string {
   return toTitleCaseWasm(input)
@@ -379,7 +380,8 @@ export function tokenize(input: string): Token[] {
 export interface TeXChar {
   math?: string
   text?: string
-  macrospacer?: boolean
+  /** Append a NUL separator marker for resolution after fragments are joined. */
+  controlsequencespacer?: boolean
   stopgap?: boolean
   combining?: boolean
   alt?: string[]
@@ -405,7 +407,8 @@ export interface MapOptions {
 
 export interface TranslateOptions {
   bracemath?: boolean
-  preservemacrospacers?: boolean
+  /** Retain NUL control-sequence separators instead of resolving them immediately. */
+  preservecontrolsequencespacers?: boolean
   packages?: Set<string>
   html?: boolean
 }
@@ -414,14 +417,14 @@ export const biblatex = biblatexTable as TeXMap
 export const bibtex = bibtexTable as TeXMap
 export const minimal = minimalTable as TeXMap
 export const combining = combiningTable as {
-  macros: string[]
-  tolatex: Record<string, { mode: OutputMode; macro: string }>
+  control_words: string[]
+  tolatex: Record<string, { mode: OutputMode; control_sequence: string }>
   tounicode: Record<string, string>
   regex: string
 }
 export const latex2unicode = latex2unicodeTable as Record<string, string | { text?: string; math?: string }>
 
-export { replace_macro_spacers }
+export { replace_control_sequence_spacers }
 
 /** Convert Unicode text to LaTeX with the initialized Rust transformer. */
 export class Transform {
@@ -434,7 +437,7 @@ export class Transform {
 
   /** Translate text and add suggested package names to the caller's set. */
   tolatex(text: string, options: TranslateOptions = {}): string {
-    const result = this.#transform.translate(text, !!options.bracemath, !!options.preservemacrospacers)
+    const result = this.#transform.translate(text, !!options.bracemath, !!options.preservecontrolsequencespacers)
     if (options.packages) {
       for (const name of result.packages) options.packages.add(name)
     }
@@ -446,7 +449,7 @@ export class Transform {
 /** Persistent settings for HTML-to-LaTeX conversion. */
 export interface HTMLConverterPreferences {
   mode?: 'minimal' | 'bibtex' | 'biblatex'
-  /** Select BibTeX rather than BibLaTeX markup commands; defaults to true only in bibtex mode. */
+  /** Select BibTeX rather than BibLaTeX markup control sequences; defaults to true only in bibtex mode. */
   bibtex?: boolean
   braceProtection?: boolean
   quotes?: string
@@ -459,7 +462,8 @@ export interface HTMLConverterOptions {
   applyCaseProtection?: boolean
   applyTitleCase?: boolean
   creator?: boolean
-  commandspacers?: boolean
+  /** Retain NUL control-sequence separators for resolution after joining results. */
+  controlsequencespacers?: boolean
 }
 
 /** Converted LaTeX and its required package hints. */
@@ -481,6 +485,6 @@ export class HTMLConverter {
 
   /** Convert one fragment, returning the LaTeX and package hints for that call. */
   tolatex(source: string, options: HTMLConverterOptions = {}): HTMLConverterResult {
-    return this.#converter.translate(source, options.html ?? false, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.commandspacers ?? false) as HTMLConverterResult
+    return this.#converter.translate(source, options.html ?? false, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.controlsequencespacers ?? false) as HTMLConverterResult
   }
 }

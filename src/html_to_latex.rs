@@ -1,13 +1,13 @@
 //! Convert HTML or pseudo-HTML to LaTeX in phases:
 //! 1. Replace configured quote pairs, escape unsupported pseudo-HTML and entities, then parse.
 //! 2. Build fragments and whole-title text, recording offsets and title-casing eligibility;
-//!    hoist case protection around formatting commands.
+//!    hoist case protection around formatting control sequences.
 //! 3. Title-case eligible text and render fragments through the selected transform.
-//! 4. Resolve command spacers when needed and normalize paragraph and line-break commands.
+//! 4. Resolve control sequence spacers when needed and normalize paragraph and line-break control sequences.
 //!
 //! Raw script and math-pre content bypass text conversion; text transforms collect packages.
 
-use crate::unicode_to_latex::{ConversionMode, MapOptions, Transform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_macro_spacers};
+use crate::unicode_to_latex::{ConversionMode, MapOptions, Transform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_control_sequence_spacers};
 use indexmap::IndexSet;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
@@ -20,7 +20,7 @@ use wasm_bindgen::prelude::*;
 pub struct HtmlConverterPreferences {
   /// Unicode mapping mode. Creator conversion uses BibTeX creator mode for BibTeX.
   pub mode: ConversionMode,
-  /// Select BibTeX rather than BibLaTeX formatting commands, including in minimal mode.
+  /// Select BibTeX rather than BibLaTeX formatting control sequences, including in minimal mode.
   pub bibtex: bool,
   /// Infer case protection for capitalized words.
   pub brace_protection: bool,
@@ -48,14 +48,14 @@ impl Default for HtmlConverterPreferences {
 pub struct HtmlConverterOptions {
   /// Interpret the input as HTML rather than the restricted pseudo-HTML subset.
   pub html: bool,
-  /// Apply case-protection inference and formatting-command protection.
+  /// Apply case-protection inference and formatting-control sequence protection.
   pub case_protection: bool,
   /// Title-case eligible text when case protection is enabled.
   pub title_case: bool,
   /// Use creator-specific BibTeX character grouping.
   pub creator: bool,
-  /// Retain NUL command-boundary markers for resolution after concatenation.
-  pub command_spacers: bool,
+  /// Retain NUL control sequence-boundary markers for resolution after concatenation.
+  pub control_sequence_spacers: bool,
 }
 
 impl Default for HtmlConverterOptions {
@@ -66,7 +66,7 @@ impl Default for HtmlConverterOptions {
       case_protection: false,
       title_case: true,
       creator: false,
-      command_spacers: false,
+      control_sequence_spacers: false,
     }
   }
 }
@@ -113,8 +113,8 @@ impl JsHtmlConverter {
   }
 
   /// Convert one fragment and return its LaTeX, raw flag, and package hints.
-  pub fn translate(&self, source: &str, html: bool, case_protection: bool, title_case: bool, creator: bool, command_spacers: bool) -> Result<JsValue, JsValue> {
-    let options = HtmlConverterOptions { html, case_protection, title_case, creator, command_spacers };
+  pub fn translate(&self, source: &str, html: bool, case_protection: bool, title_case: bool, creator: bool, control_sequence_spacers: bool) -> Result<JsValue, JsValue> {
+    let options = HtmlConverterOptions { html, case_protection, title_case, creator, control_sequence_spacers };
     let output = self.0.tolatex(source, options).map_err(|error| JsValue::from_str(&error))?;
     serde_wasm_bindgen::to_value(&output).map_err(|error| JsValue::from_str(&error.to_string()))
   }
@@ -207,7 +207,7 @@ impl HtmlConverter {
     let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
     let translation = transform.with_options(TranslateOptions {
       bracemath: true,
-      preservemacrospacers: true,
+      preservecontrolsequencespacers: true,
       ..TranslateOptions::default()
     });
     let mut renderer = Renderer {
@@ -219,9 +219,9 @@ impl HtmlConverter {
     };
     renderer.walk(&Fragment::Element(root), false);
     // Callers joining multiple results can defer spacer resolution until after joining.
-    let latex = if options.command_spacers { renderer.latex } else { replace_macro_spacers(&renderer.latex) };
-    // Normalize paragraph and line-break commands after all fragments have been joined.
-    // Line-break commands immediately before a paragraph break are redundant.
+    let latex = if options.control_sequence_spacers { renderer.latex } else { replace_control_sequence_spacers(&renderer.latex) };
+    // Normalize paragraph and line-break control sequences after all fragments have been joined.
+    // Line-break control sequences immediately before a paragraph break are redundant.
     let latex = LINE_BREAKS.replace_all(&latex, "\n\n");
     // Three or more consecutive newlines are equivalent to a paragraph break.
     let latex = NEWLINES.replace_all(&latex, "\n\n");
@@ -330,7 +330,7 @@ impl Builder<'_> {
     decode_entities(&value, true)
   }
 
-  /// Construct a formatting element and split it where protection must surround its command.
+  /// Construct a formatting element and split it where protection must surround its control sequence.
   fn element(&mut self, tag: &HTMLTag, parser: &Parser, protected: bool, title_case: bool) -> Vec<Fragment> {
     let name = tag.name().as_utf8_str().to_ascii_lowercase();
     let class = self.attribute(tag, "class");
@@ -351,18 +351,18 @@ impl Builder<'_> {
       return vec![Fragment::Raw(value)];
     }
     let mut element = Element::default();
-    let mut children_title = title_case;
+    let mut apply_title_case_to_children = title_case;
     let (prefix, suffix) = match name.as_str() {
-      // BibLaTeX uses its bibliography-aware emphasis command.
+      // BibLaTeX uses its bibliography-aware emphasis control sequence.
       "i" | "em" | "italic" | "emphasis" => (if self.preferences.bibtex { "\\emph{" } else { "\\mkbibemph{" }, "}"),
       "b" | "strong" => ("\\textbf{", "}"),
       "tt" | "code" | "pre" => ("\\texttt{", "}"),
       "sup" => {
-        children_title = false;
+        apply_title_case_to_children = false;
         ("\\textsuperscript{", "}")
       }
       "sub" => {
-        children_title = false;
+        apply_title_case_to_children = false;
         ("\\textsubscript{", "}")
       }
       "br" => {
@@ -423,13 +423,13 @@ impl Builder<'_> {
     // Superscripts, subscripts and protected text contribute to title-case
     // context but must not themselves be title-cased.
     if element.protect {
-      children_title = false;
+      apply_title_case_to_children = false;
     }
     for child in tag.children().top().iter() {
-      element.children.extend(self.fragment(child, parser, protected || element.protect, children_title));
+      element.children.extend(self.fragment(child, parser, protected || element.protect, apply_title_case_to_children));
     }
     // Move protected children outside this wrapper, splitting the wrapper
-    // around its siblings so case protection surrounds formatting commands.
+    // around its siblings so case protection surrounds formatting control sequences.
     if self.options.case_protection && !element.protect && element.children.iter().any(|child| matches!(child, Fragment::Element(child) if child.protect)) {
       return element
         .children
@@ -554,7 +554,7 @@ impl Builder<'_> {
 }
 
 impl Renderer<'_, '_> {
-  /// Render fragments with case protection, command spacing, and package collection.
+  /// Render fragments with case protection, control sequence spacing, and package collection.
   fn walk(&mut self, fragment: &Fragment, protected: bool) {
     match fragment {
       Fragment::Raw(value) => self.latex.push_str(value),
@@ -565,7 +565,7 @@ impl Renderer<'_, '_> {
         // Math braces are redundant inside a case-protected fragment.
         let mut translation = self.translation.transform.with_options(TranslateOptions {
           bracemath: !protected,
-          preservemacrospacers: true,
+          preservecontrolsequencespacers: true,
           ..TranslateOptions::default()
         });
         self.latex.push_str(&translation.tolatex(&selected));
@@ -583,9 +583,9 @@ impl Renderer<'_, '_> {
           if element.line_break && !self.latex.is_empty() && !self.latex.ends_with('\n') {
             prefix.insert_str(0, "\\\\");
           }
-          let command = prefix.strip_prefix('\\').and_then(|p| p.strip_suffix('{')).is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_lowercase())) && suffix == "}";
+          let control_word = prefix.strip_prefix('\\').and_then(|p| p.strip_suffix('{')).is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_lowercase())) && suffix == "}";
           if !prefix.is_empty() || !suffix.is_empty() {
-            self.embrace(&mut prefix, &mut suffix, command);
+            self.embrace(&mut prefix, &mut suffix, control_word);
           }
           if element.smallcaps {
             prefix = format!("\\textsc{{{prefix}");
@@ -601,7 +601,7 @@ impl Renderer<'_, '_> {
             suffix.push('}');
           }
           if element.enquote {
-            // BibLaTeX provides its own bibliography-aware quotation command.
+            // BibLaTeX provides its own bibliography-aware quotation control sequence.
             prefix = format!("\\{}{{{prefix}", if self.builder.preferences.bibtex { "enquote" } else { "mkbibquote" });
             suffix.push('}');
           }
@@ -615,13 +615,13 @@ impl Renderer<'_, '_> {
     }
   }
 
-  /// Wrap eligible commands after export-mode brace protection has begun.
+  /// Wrap eligible control sequences after export-mode brace protection has begun.
   fn embrace(&mut self, prefix: &mut String, suffix: &mut String, condition: bool) {
     /* holy mother of %^$#^%$@ the bib(la)tex case conversion rules are insane */
     /* https://github.com/retorquere/zotero-better-bibtex/issues/541 */
     /* https://github.com/plk/biblatex/issues/459 ... oy! */
     // With case protection enabled, BibTeX starts embracing immediately;
-    // BibLaTeX does so when output does not begin with a command. Only
+    // BibLaTeX does so when output does not begin with a control sequence. Only
     // templates selected by the caller are wrapped.
     if !self.embraced {
       let first = if self.latex.is_empty() { prefix.chars().next() } else { self.latex.chars().next() };
@@ -638,7 +638,7 @@ impl Renderer<'_, '_> {
 mod tests {
   use super::*;
 
-  /// Convert text using BibTeX commands and default per-call options.
+  /// Convert text using BibTeX control sequences and default per-call options.
   fn bibtex(source: &str, options: HtmlConverterOptions) -> LatexOutput {
     HtmlConverter::new(HtmlConverterPreferences {
       mode: ConversionMode::BibTeX,
@@ -706,6 +706,21 @@ mod tests {
     assert_eq!(converter.tolatex("the lord of the rings", options).unwrap().latex, "the Lord of the Rings");
   }
 
+  /// Preserve Greek symbols during title casing before applying each output mode's mappings.
+  #[test]
+  fn title_case_preserves_greek_symbols() {
+    let title = "Implementation of the kier & hall χ descriptors";
+    let options = HtmlConverterOptions { case_protection: true, ..HtmlConverterOptions::default() };
+    for (mode, expected) in [
+      (ConversionMode::Minimal, "Implementation of the Kier \\& Hall χ Descriptors"),
+      (ConversionMode::BibTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
+      (ConversionMode::BibLaTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
+    ] {
+      let converter = HtmlConverter::new(HtmlConverterPreferences { mode, ..HtmlConverterPreferences::default() }).unwrap();
+      assert_eq!(converter.tolatex(title, options.clone()).unwrap().latex, expected);
+    }
+  }
+
   /// Preserve literal less-than signs before protected markup, including at the end of input.
   #[test]
   fn literal_less_than_before_protected_markup() {
@@ -752,7 +767,7 @@ mod tests {
     assert_eq!(converter.tolatex("Nguyễn", creator).unwrap().latex, "Nguy{\\~{\\^e}}n");
   }
 
-  /// Honor configured quotes and defer command-spacer replacement when requested.
+  /// Honor configured quotes and defer control sequence-spacer replacement when requested.
   #[test]
   fn quotation_and_spacers() {
     let converter = HtmlConverter::new(HtmlConverterPreferences {
@@ -764,7 +779,7 @@ mod tests {
     .unwrap();
     assert_eq!(converter.tolatex("“ test ”", HtmlConverterOptions::default()).unwrap().latex, "\\enquote{test}");
     let options = HtmlConverterOptions {
-      command_spacers: true,
+      control_sequence_spacers: true,
       ..HtmlConverterOptions::default()
     };
     assert!(converter.tolatex("£a", options).unwrap().latex.contains('\0'));

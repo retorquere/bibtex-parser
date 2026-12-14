@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { before, test } from 'node:test'
 
-import init, { Transform, biblatex, bibtex, combining, latex2unicode, minimal, replace_macro_spacers } from '@retorquere/bibtex-parser'
+import init, { Transform, biblatex, bibtex, combining, latex2unicode, minimal, replace_control_sequence_spacers } from '@retorquere/bibtex-parser'
 
 before(async () => {
   const wasm = readFileSync(new URL(import.meta.resolve('@retorquere/bibtex-parser/bibtex_parser_bg.wasm')))
@@ -14,7 +14,9 @@ test('exported mapping tables are available', () => {
     assert.ok(Object.keys(table).length > 0)
   }
   assert.ok(biblatex.base['£'])
-  assert.ok(combining.tolatex['\u0301'])
+  assert.ok(combining.control_words.includes('acute'))
+  assert.deepEqual(combining.tolatex['\u0301'], { mode: 'text', control_sequence: "'" })
+  assert.deepEqual(combining.tolatex['\u0305'], { mode: 'math', control_sequence: 'overline' })
 })
 
 test('all translation modes use the Rust transformer', () => {
@@ -50,7 +52,17 @@ test('package hints accumulate in the supplied set across calls', () => {
   assert.deepEqual([...separate], ['package-b'])
 })
 
-test('macro spacer helper follows ordered TeX-safe replacements', () => {
-  assert.equal(replace_macro_spacers('\\S\0 next\0, x\0y\0'), '\\S{} next, x y')
-  assert.equal(replace_macro_spacers('\0\0 '), '{} ')
+test('control sequence spacer helper follows ordered TeX-safe replacements', () => {
+  assert.equal(replace_control_sequence_spacers('\\S\0 next\0, x\0y\0'), '\\S{} next, x y')
+  assert.equal(replace_control_sequence_spacers('\0\0 '), '{} ')
+})
+
+test('custom control sequence spacers can be retained across the WASM boundary', () => {
+  const transform = new Transform('minimal', {
+    charmap: { '☃': { text: '\\snow{}', controlsequencespacer: true } },
+  })
+  assert.equal(transform.tolatex('☃a'), '\\snow{} a')
+  const pending = transform.tolatex('☃a', { preservecontrolsequencespacers: true })
+  assert.equal(pending, '\\snow{}\0a')
+  assert.equal(replace_control_sequence_spacers(pending), '\\snow{} a')
 })

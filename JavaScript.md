@@ -1,6 +1,6 @@
 # BibTeX Parser for JavaScript
 
-BibTeX parser for JavaScript and TypeScript with LaTeX command support. The Rust parser compiled to WebAssembly for use in Zotero Better BibTeX. Originally developed for Zotero Better BibTeX in JavaScript, now implemented in Rust.
+BibTeX parser for JavaScript and TypeScript with LaTeX control sequence support. The Rust parser compiled to WebAssembly for use in Zotero Better BibTeX. Originally developed for Zotero Better BibTeX in JavaScript, now implemented in Rust.
 
 ## Installation
 
@@ -64,7 +64,7 @@ const library = parse(source, options)
 
 ### Unicode-to-LaTeX Conversion
 
-Convert Unicode text to LaTeX commands:
+Convert Unicode text to LaTeX control sequences:
 
 ```js
 import init, { Transform, biblatex } from '@retorquere/bibtex-parser'
@@ -73,11 +73,21 @@ await init()
 
 const transform = new Transform('biblatex')
 const latex = transform.tolatex('Overall Normalization of the Astrophysical → Reactions')
-console.log(latex)  // Output with LaTeX commands
+console.log(latex)  // Output with LaTeX control sequences
 
 // Access mapping data directly
 console.log(biblatex.base['→'])  // Output: \rightarrow
 ```
+
+Custom mapping entries can set `controlsequencespacer: true` to append an internal
+NUL separator after their output. Set `preservecontrolsequencespacers: true` in
+`Transform.tolatex` options to retain these markers until fragments have been joined,
+then resolve them with the exported `replace_control_sequence_spacers` helper.
+`HTMLConverter.tolatex` uses `controlsequencespacers: true` for the same purpose.
+
+The exported combining table lists letter-only names in `combining.control_words`.
+Its `combining.tolatex` recipes contain `mode` and `control_sequence`; the latter is
+the control word or control symbol name without its leading backslash.
 
 Supported style options:
 - `'biblatex'` – Modern BibLaTeX style
@@ -97,12 +107,14 @@ console.log(result.latex, result.packages)
 Set `html: true` to accept full HTML; by default only the restricted pseudo-HTML
 subset is interpreted. Malformed HTML5 nesting recovery is not supported.
 
+Title casing preserves Greek letters, which may represent case-sensitive symbols.
+
 Text inside `<sub>` and `<sup>` is never title-cased. In BibTeX and BibLaTeX
 modes, consecutive Unicode subscript or superscript characters are grouped into
 one argument; for example, `O₇₋ₓ` becomes `O{\textsubscript{7-x}}` with case
 protection enabled.
 
-In minimal mode, set `bibtex: true` to use BibTeX markup commands while retaining
+In minimal mode, set `bibtex: true` to use BibTeX markup control sequences while retaining
 minimal Unicode mappings. The default is `bibtex: false` (BibLaTeX markup).
 
 ```js
@@ -127,8 +139,8 @@ The package exports the following functions and types:
 ## Features
 
 - **Accurate**: Handles real-world BibTeX files with proper escaping and field resolution
-- **LaTeX support**: Comprehensive LaTeX command handling and Unicode conversion
-- **Bidirectional**: Convert between Unicode and LaTeX commands
+- **LaTeX support**: Comprehensive LaTeX control sequence handling and Unicode conversion
+- **Bidirectional**: Convert between Unicode and LaTeX control sequences
 - **Field types**: Interprets standard field types (author, date, pages, etc.)
 - **Cross-references**: Resolves strings and cross-references
 - **Zero runtime dependencies**: Pure WebAssembly, no external libraries required

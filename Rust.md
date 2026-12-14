@@ -1,6 +1,6 @@
 # BibTeX Parser for Rust
 
-A library for parsing BibTeX entries with LaTeX command support. This is a Rust port of the Zotero Better BibTeX JavaScript parser and is the parser used in Zotero Better BibTeX via WebAssembly. Also available as a standalone Rust crate.
+A library for parsing BibTeX entries with LaTeX control sequence support. This is a Rust port of the Zotero Better BibTeX JavaScript parser and is the parser used in Zotero Better BibTeX via WebAssembly. Also available as a standalone Rust crate.
 
 ## Installation
 
@@ -86,7 +86,7 @@ fn main() -> Result<(), String> {
     let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions::default())?;
     let mut converter = transform.with_options(TranslateOptions::default());
     let latex = converter.tolatex("Overall Normalization → Reactions");
-    println!("{}", latex);  // Output with LaTeX commands
+    println!("{}", latex);  // Output with LaTeX control sequences
     // converter.packages contains package suggestions accumulated across calls.
     Ok(())
 }
@@ -114,7 +114,13 @@ restricted pseudo-HTML subset. The existing `tl` parser is used; HTML5
 misnested-tag recovery is not provided. Preferences select BibTeX, BibLaTeX, or minimal
 Unicode mappings, character overrides, quote pairs, and inferred brace
 protection. Per-call options select creator handling, case protection, title
-casing, and whether to retain command-spacing markers for later joining.
+casing, and whether to retain control sequence-spacing markers for later joining.
+Title casing preserves Greek letters, which may represent case-sensitive symbols.
+
+`TeX::controlsequencespacer` marks output that needs a separator after concatenation.
+`TranslateOptions::preservecontrolsequencespacers` and
+`HtmlConverterOptions::control_sequence_spacers` retain the internal NUL markers;
+resolve them after joining fragments with `replace_control_sequence_spacers`.
 
 ## Building from Source
 
@@ -183,10 +189,10 @@ The decoder rejects trailing bytes and invalid key order; a `OnceLock` caches th
 ## Features
 
 - **Accurate**: Handles real-world BibTeX files with proper escaping and field resolution
-- **LaTeX support**: Comprehensive LaTeX command handling
+- **LaTeX support**: Comprehensive LaTeX control sequence handling
 - **Field types**: Interprets standard field types (author, date, pages, etc.)
 - **Cross-references**: Resolves strings and cross-references
-- **Unicode**: Bidirectional conversion between Unicode and LaTeX commands
+- **Unicode**: Bidirectional conversion between Unicode and LaTeX control sequences
 - **No runtime dependencies**: Pure Rust, builds to a single binary or library
 
 ## Related

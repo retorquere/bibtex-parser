@@ -9,7 +9,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub struct TeX {
   pub text: Option<String>,
   pub math: Option<String>,
-  pub macrospacer: bool,
+  pub controlsequencespacer: bool,
   pub stopgap: bool,
   pub combining: bool,
   pub alt: Option<Vec<String>>,
@@ -24,7 +24,7 @@ pub struct UnicodeTables {
   pub minimal: (CharacterMap, Vec<(String, CharacterMap)>),
   pub bibtex: (CharacterMap, Vec<(String, CharacterMap)>),
   pub biblatex: (CharacterMap, Vec<(String, CharacterMap)>),
-  pub combining: Vec<(String, String, String)>, // (unicode, mode, macro)
+  pub combining: Vec<(String, String, String)>, // (unicode, mode, control sequence)
 }
 
 /// Serialize Unicode-to-LaTeX mappings into compressed binary format.
@@ -53,8 +53,8 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
       "combining" => {
         for (unicode, recipe) in table["tolatex"].as_object().unwrap() {
           let mode = if recipe["mode"] == "text" { "Text" } else { "Math" };
-          let macro_name = recipe["macro"].as_str().unwrap().to_string();
-          unicode_tables.combining.push((unicode.clone(), mode.to_string(), macro_name));
+          let control_sequence_name = recipe["control_sequence"].as_str().unwrap().to_string();
+          unicode_tables.combining.push((unicode.clone(), mode.to_string(), control_sequence_name));
         }
       }
       _ => {}
@@ -77,7 +77,7 @@ fn extract_character_map(map: &Value) -> Result<CharacterMap> {
     let tex = TeX {
       text: entry["text"].as_str().map(String::from),
       math: entry["math"].as_str().map(String::from),
-      macrospacer: entry["macrospacer"].as_bool().unwrap_or(false),
+      controlsequencespacer: entry["controlsequencespacer"].as_bool().unwrap_or(false),
       stopgap: entry["stopgap"].as_bool().unwrap_or(false),
       combining: entry["combining"].as_bool().unwrap_or(false),
       alt: entry["alt"].as_array().and_then(|arr| {

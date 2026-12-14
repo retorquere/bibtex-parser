@@ -233,7 +233,7 @@ function parse(bibfile, name, snapshot, options) {
         await assert.rejects(parseAsync(source, {
           ...options,
           unsupported: 'throw',
-        }), /unhandled macro \\/)
+        }), /unhandled control sequence \\/)
         return
       }
       else {
@@ -281,7 +281,7 @@ for (const [name, parse] of [['parse', parseSync], ['parseAsync', parseAsync]]) 
     const result = await parse(source, { unsupported: 'ignore' })
     assert.equal(result.entries[0].fields.note, 'before after')
     assert.deepEqual(result.errors, [{
-      error: String.raw`unhandled macro \unknownmacro`,
+      error: String.raw`unhandled control sequence \unknownmacro`,
       input: String.raw`\unknownmacro`,
     }])
   })
@@ -289,7 +289,7 @@ for (const [name, parse] of [['parse', parseSync], ['parseAsync', parseAsync]]) 
   test(`unsupported tex (${name})`, async () => {
     const result = await parse(source, { unsupported: 'tex' })
     assert.equal(result.entries[0].fields.note, 'before <script>\\unknownmacro</script>after')
-    assert.equal(result.errors[0].error, String.raw`unhandled macro \unknownmacro`)
+    assert.equal(result.errors[0].error, String.raw`unhandled control sequence \unknownmacro`)
     const defaultResult = await parse(source)
     assert.equal(defaultResult.entries[0].fields.note, String.raw`before \unknownmacroafter`)
     assert.deepEqual(defaultResult.errors, result.errors)
@@ -298,7 +298,7 @@ for (const [name, parse] of [['parse', parseSync], ['parseAsync', parseAsync]]) 
   test(`unsupported text (${name})`, async () => {
     const result = await parse(source, { unsupported: 'text' })
     assert.equal(result.entries[0].fields.note, 'before unknownmacroafter')
-    assert.equal(result.errors[0].error, String.raw`unhandled macro \unknownmacro`)
+    assert.equal(result.errors[0].error, String.raw`unhandled control sequence \unknownmacro`)
   })
 
   test(`legacy \\a aliases require direct adjacency (${name})`, async () => {
@@ -317,7 +317,7 @@ for (const [name, parse] of [['parse', parseSync], ['parseAsync', parseAsync]]) 
 
   for (const input of [source, String.raw`@preamble{\unknownmacro}`, String.raw`@string{unknown = {\unknownmacro}}`]) {
     test(`unsupported throw ${input} (${name})`, async () => {
-      await assert.rejects(async () => parse(input, { unsupported: 'throw' }), /unhandled macro \\unknownmacro/)
+      await assert.rejects(async () => parse(input, { unsupported: 'throw' }), /unhandled control sequence \\unknownmacro/)
     })
   }
 

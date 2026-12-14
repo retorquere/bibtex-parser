@@ -16,7 +16,7 @@ mod html_to_latex;
 /// Unicode-to-LaTeX conversion and mapping configuration.
 pub mod unicode_to_latex;
 
-pub use unicode_to_latex::{CharMap, ConversionMode, MapOptions, TeX, Transform, TranslateOptions, Translation, replace_macro_spacers};
+pub use unicode_to_latex::{CharMap, ConversionMode, MapOptions, TeX, Transform, TranslateOptions, Translation, replace_control_sequence_spacers};
 pub use html_to_latex::{HtmlConverter, HtmlConverterOptions, HtmlConverterPreferences, LatexOutput};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,7 +299,7 @@ pub struct Options {
   pub apply_crossref: bool,
   /// Case-insensitive field-name patterns that select verbatim mode.
   ///
-  /// Fields such as `url` are normally parsed in verbatim mode, where TeX commands are treated
+  /// Fields such as `url` are normally parsed in verbatim mode, where TeX control sequences are treated
   /// as regular text. Patterns use `*` for any number of characters and `?` for one character;
   /// each pattern must match the complete field name. A backslash escapes wildcard characters.
   pub verbatim_fields: Vec<String>,
@@ -338,7 +338,7 @@ pub struct Options {
   pub collapse_markup: bool,
   #[serde(rename = "richURL")]
   pub rich_url: bool,
-  /// Policy for rendering unknown TeX commands and environments.
+  /// Policy for rendering unknown TeX control sequences and environments.
   pub unsupported: Option<UnsupportedHandler>,
 }
 
@@ -653,7 +653,7 @@ impl Parser {
     let mut depth = 0usize;
     let mut math = false;
     while self.pos < self.chars.len() {
-      // Literal commands must bypass both brace balancing and math-delimiter tracking.
+      // Literal control sequences must bypass both brace balancing and math-delimiter tracking.
       if let Some(range) = tex::verbatim_range(&self.chars, self.pos) {
         self.pos = range.end + 1;
         continue;
@@ -683,7 +683,7 @@ impl Parser {
     let start = self.pos;
     let mut depth = 0isize;
     while self.pos < self.chars.len() {
-      // A quote inside a literal command is content, even outside a braced group.
+      // A quote inside a literal control sequence is content, even outside a braced group.
       if let Some(range) = tex::verbatim_range(&self.chars, self.pos) {
         self.pos = range.end + 1;
         continue;
@@ -1550,9 +1550,9 @@ fn remove_outer_braces_fields(options: &Options) -> Vec<String> {
   fields
 }
 
-/// Render an `@string` value unless raw mode is active, sharing new macros with subsequent fields.
+/// Render an `@string` value unless raw mode is active, sharing new control sequences with subsequent fields.
 fn render_string_value(value: &str, options: &Options, renderer: &mut tex::LibraryRenderer) -> String {
-  // Render string values as TeX and share macro definitions with later entries; raw mode keeps
+  // Render string values as TeX and share control sequence definitions with later entries; raw mode keeps
   // the parsed source without invoking the renderer.
   if options.raw {
     return value.to_string();
@@ -1680,7 +1680,7 @@ where
   let mut renderer = tex::LibraryRenderer::new(options.unsupported, !options.rich_url, case_protection);
   let preambles = verbatim.preambles.clone();
   if !options.raw {
-    // Process preambles first so their macro definitions are available to later strings.
+    // Process preambles first so their control sequence definitions are available to later strings.
     for preamble in &preambles {
       let _ = renderer.render(preamble, tex::RenderContext::field(tex::RenderMode::Text, false, false));
     }
@@ -1776,7 +1776,7 @@ where
           fields.insert(field, FieldValue::Options(options));
           continue;
         }
-        // Normalize parsed whitespace while preserving TeX commands and literal content.
+        // Normalize parsed whitespace while preserving TeX control sequences and literal content.
         fields.insert(field, FieldValue::Text(tex::print_raw(&value)));
         continue;
       }
@@ -1948,8 +1948,8 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 /// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
 /// lowercase except at the beginning or end of the title. Input is assumed to be sentence-cased:
 /// each sentence's first word retains its exact source spelling, including a deliberately
-/// lowercase first word. Recognized dotted acronyms and mixed-case words also retain their source
-/// spelling.
+/// lowercase first word. Greek letters, recognized dotted acronyms, and mixed-case words also retain
+/// their source spelling.
 pub fn to_title_case(input: &str) -> String {
   tex::title_case(input)
 }
@@ -2151,8 +2151,8 @@ mod tests {
   }
 
   #[test]
-  /// Keep literal command delimiters and contents from affecting surrounding field parsing.
-  fn verbatim_commands_preserve_literal_field_contents() {
+  /// Keep literal control sequence delimiters and contents from affecting surrounding field parsing.
+  fn verbatim_control_words_preserve_literal_field_contents() {
     for (value, expected) in [
       (r#"{before \verb|} $ % \textbf{raw| after}"#, r#"before } $ % \textbf{raw after"#),
       (r#""before \verb!{ " raw! after""#, "before { \" raw after"),
@@ -2213,7 +2213,7 @@ mod tests {
   }
 
   #[test]
-  /// Verify raw-print whitespace normalization without interpreting verbatim field commands.
+  /// Verify raw-print whitespace normalization without interpreting verbatim field control sequences.
   fn verbatim_fields_normalize_printed_whitespace() {
     let parsed = parse("@book{x,url={https://example.org/a   b/\\~wilkins},doi={first\n    second}}", Options::default());
     assert_eq!(parsed.entries[0].fields["url"], FieldValue::Text("https://example.org/a b/\\~wilkins".into()));
@@ -2221,12 +2221,12 @@ mod tests {
   }
 
   #[test]
-  /// Confirms a TeX macro and both braced arguments remain distinct AST nodes.
-  fn tex_parser_preserves_macro_nodes_and_arguments() {
+  /// Confirms a TeX control sequence and both braced arguments remain distinct AST nodes.
+  fn tex_parser_preserves_control_sequence_nodes_and_arguments() {
     let source = r"\href{https://example.org}{label}";
     let ast = super::tex::parse(source);
-    let Some(super::tex::Node::Macro { name, arguments, span }) = ast.content.first() else {
-      panic!("expected a TeX macro node");
+    let Some(super::tex::Node::ControlSequence { name, arguments, span }) = ast.content.first() else {
+      panic!("expected a TeX control sequence node");
     };
     assert_eq!(name, "href");
     assert_eq!(span.start.offset, 0);
@@ -2358,7 +2358,7 @@ mod tests {
   }
 
   #[test]
-  /// Checks matched nested environments and unmatched begin/end commands remain structurally distinct.
+  /// Checks matched nested environments and unmatched begin/end control sequences remain structurally distinct.
   fn tex_parser_matches_environment_recovery_contract() {
     let nested = super::tex::parse(r"\begin{a}x\begin{b}y\end{b}z\end{a}");
     assert!(matches!(
@@ -2378,9 +2378,9 @@ mod tests {
     assert!(matches!(
         unmatched.content.as_slice(),
         [
-            super::tex::Node::Macro { name: begin, span, .. },
+            super::tex::Node::ControlSequence { name: begin, span, .. },
             super::tex::Node::String(x, _),
-            super::tex::Node::Macro { name: end, .. },
+            super::tex::Node::ControlSequence { name: end, .. },
             super::tex::Node::String(tail, _),
         ] if begin == "begin" && span.end.offset == 6 && x == "x" && end == "end" && tail == "tail"
     ));
@@ -2393,7 +2393,7 @@ mod tests {
                 && span.end.offset == 27
                 && matches!(content.as_slice(), [
                     super::tex::Node::String(x, _),
-                    super::tex::Node::Macro { name: begin, .. },
+                    super::tex::Node::ControlSequence { name: begin, .. },
                     super::tex::Node::String(y, _),
                 ] if x == "x" && begin == "begin" && y == "y")
     ));
@@ -2411,8 +2411,8 @@ mod tests {
   }
 
   #[test]
-  /// Checks custom macro bodies expand and nested ifdefined blocks are skipped.
-  fn tex_parser_expands_macros_and_skips_conditionals() {
+  /// Checks custom control sequence bodies expand and nested ifdefined blocks are skipped.
+  fn tex_parser_expands_control_sequences_and_skips_conditionals() {
     assert_eq!(super::tex::render(r"\newcommand{\hello}{Hello} \newcommand{\greeting}{\hello{} world} \greeting", "title"), "Hello world");
 
     let conditional = super::tex::render(r"before \ifdefined\first hidden \ifdefined\second nested\fi fallback\else other\fi after", "title");
@@ -2425,15 +2425,15 @@ mod tests {
   }
 
   #[test]
-  /// Checks that custom-command arity and default parameters do not enter replacement text.
-  fn tex_parser_matches_parameterized_custom_command_behavior() {
+  /// Checks that custom-control sequence arity and default parameters do not enter replacement text.
+  fn tex_parser_matches_parameterized_custom_control_sequence_behavior() {
     assert_eq!(super::tex::render(r"\newcommand{\hello}[1]{Hello #1} \hello{world}", "literal"), "Hello #1world");
     assert_eq!(super::tex::render(r"\newcommand{\greet}[2][Hi]{#1 #2} \greet[Howdy]{friend}", "literal"), "#1 #2[Howdy]friend");
   }
 
   #[test]
   /// Verify preamble definitions remain available while rendering subsequent entry fields.
-  fn preamble_newcommands_expand_in_entry_fields() {
+  fn preamble_definitions_expand_in_entry_fields() {
     assert_eq!(
       super::tex::render(r"\newcommand{\mnras}{Monthly Notices of the Royal Astronomical Society} {\mnras}", "title"),
       "<span class=\"nocase\">Monthly Notices of the Royal Astronomical Society</span>"
@@ -2694,6 +2694,10 @@ mod tests {
       ("NASA", "NASA"),
       ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <nocase>nASA</nocase>"),
       ("The start. the second sentence.", "The Start. the Second Sentence."),
+      ("the χ and Σ descriptors in café", "the χ and Σ Descriptors in Café"),
+      ("the άλφα and ῷ symbols", "the άλφα and ῷ Symbols"),
+      ("A ΡΑΔΙΟ SYSTEM", "A ΡΑΔΙΟ System"),
+      ("a <i>χ</i> descriptor", "a <i>χ</i> Descriptor"),
     ] {
       assert_eq!(super::to_title_case(source), expected, "{source}");
     }
@@ -2707,8 +2711,8 @@ mod tests {
   }
 
   #[test]
-  /// Checks style macros consume one unbraced character, a group, or a nested command.
-  fn tex_style_macros_consume_single_unbraced_argument() {
+  /// Checks style control sequences consume one unbraced character, a group, or a nested control sequence.
+  fn tex_style_control_sequences_consume_single_unbraced_argument() {
     for (source, expected) in [
       (r"Stability analysis and \emph optimization", "Stability analysis and <i>o</i>ptimization"),
       (r"\emph{optimization}", "<i>optimization</i>"),
@@ -2728,7 +2732,7 @@ mod tests {
   }
 
   #[test]
-  /// Checks rendered output for common text markup macros.
+  /// Checks rendered output for common text markup control sequences.
   fn parses_text_markup_fixture_like_default_case() {
     let parsed = fixture(include_str!("../test/better-bibtex/export/Better BibLaTeX.007.biblatex"));
     let FieldValue::Text(title) = &parsed.entries[0].fields["title"] else {
@@ -2752,18 +2756,18 @@ mod tests {
   }
 
   #[test]
-  /// Checks unknown macros and environments are retained and reported once by kind.
+  /// Checks unknown control sequences and environments are retained and reported once by kind.
   fn tex_visitor_reports_unsupported_constructs() {
     let parsed = parse(r"@article{k,title={\unknown one \unknown two},note={\begin{custom}\inside body\end{custom}}}", Options::default());
     assert_eq!(parsed.errors.len(), 2);
-    assert!(parsed.errors.iter().any(|error| { error.error == "unhandled macro \\unknown" && error.input == r"\unknown" }));
+    assert!(parsed.errors.iter().any(|error| { error.error == "unhandled control sequence \\unknown" && error.input == r"\unknown" }));
     assert!(
       parsed
         .errors
         .iter()
         .any(|error| { error.error.starts_with("unhandled environment custom (\\begin{custom}") && error.input.starts_with(r"\begin{custom}") && error.input.ends_with(r"\end{custom}") })
     );
-    assert!(parsed.errors.iter().all(|error| !error.error.contains("macro \\inside")));
+    assert!(parsed.errors.iter().all(|error| !error.error.contains("control sequence \\inside")));
 
     let ignored = parse(
       r"@article{k,note={before \unknown after}}",
@@ -2798,7 +2802,7 @@ mod tests {
 
   #[test]
   /// Checks unbraced fraction arguments and script fallback in an existing math-title fixture.
-  fn parses_fraction_macros_in_math_mode_from_existing_fixture() {
+  fn parses_fraction_control_sequences_in_math_mode_from_existing_fixture() {
     let parsed = fixture(include_str!("../test/better-bibtex/export/Math parts in title #113.biblatex"));
     assert!(matches!(
         &parsed.entries[0].fields["title"],
@@ -2837,7 +2841,7 @@ mod tests {
   }
 
   #[test]
-  /// Matches the existing default snapshot for text macros and escaped braces.
+  /// Matches the existing default snapshot for text control sequences and escaped braces.
   fn parses_bibtex_escape_fixture_like_default_case() {
     let parsed = fixture(include_str!("../test/better-bibtex/import/Better BibTeX.014.bib"));
     let entry = &parsed.entries[0];
@@ -2959,8 +2963,8 @@ mod tests {
     assert_eq!(authors[3].first_name.as_deref(), Some("Jér \u{0302}me"));
     assert_eq!(authors[4].last_name.as_deref(), Some("Dı́az"));
 
-    let empty_macro_argument = parse(r"@book{x,author={de'{\mbox} Medici, Lorenzo}}", Options::default());
-    let FieldValue::Names(names) = &empty_macro_argument.entries[0].fields["author"] else {
+    let empty_control_sequence_argument = parse(r"@book{x,author={de'{\mbox} Medici, Lorenzo}}", Options::default());
+    let FieldValue::Names(names) = &empty_control_sequence_argument.entries[0].fields["author"] else {
       panic!("expected names");
     };
     assert_eq!(names[0].prefix.as_deref(), Some("de'"));

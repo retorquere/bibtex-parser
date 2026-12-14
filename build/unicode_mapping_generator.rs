@@ -113,7 +113,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
       errors.push(format!("record {line}: null mapping for {unicode}"));
     }
     if stopgap && conversion != "t2u" && tex.contains("\\\\") {
-      // Stopgap mappings must not claim a TeX command as their fallback text.
+      // Stopgap mappings must not claim a TeX control sequence as their fallback text.
       errors.push(format!("record {line}: faulty stopgap {tex}"));
     }
     db.execute("INSERT INTO texmap VALUES (?, ?, ?, ?, ?, ?, ?, ?)", params![line, unicode, conversion, tex, mode, package, combining, stopgap])?;
@@ -128,7 +128,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
   // ---------------- Combining ----------------
   // Build lookup data for characters that combine with neighboring characters.
   // BTreeSet keeps names unique and sorted without a separate sort pass.
-  let mut macros = BTreeSet::new();
+  let mut control_words = BTreeSet::new();
   let mut tolatex = Map::new();
   let mut tounicode = Map::new();
   let mut single = String::new();
@@ -147,20 +147,20 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
       // Reject combining mappings whose input exceeds the supported length.
       _ => return Err(format!("unsupported combining sequence: {unicode:?}").into()),
     }
-    if let Some(command) = tex.strip_prefix('\\') {
-      // Record bare TeX macros used by combining mappings.
-      if !command.is_empty() && command.bytes().all(|byte| byte.is_ascii_lowercase()) {
-        macros.insert(command.to_owned());
+    if let Some(control_sequence) = tex.strip_prefix('\\') {
+      // Record bare TeX control words used by combining mappings.
+      if !control_sequence.is_empty() && control_sequence.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        control_words.insert(control_sequence.to_owned());
       }
-      // Add macro conversions only when the source direction supports them.
-      let command = command.replacen("{}", "", 1);
+      // Add control sequence conversions only when the source direction supports them.
+      let control_sequence = control_sequence.replacen("{}", "", 1);
       if matches!(conversion.as_str(), "t2u" | "=") {
-        // Register the macro-to-Unicode conversion.
-        tounicode.insert(command.clone(), json!(unicode));
+        // Register the control sequence-to-Unicode conversion.
+        tounicode.insert(control_sequence.clone(), json!(unicode));
       }
       if matches!(conversion.as_str(), "u2t" | "=") {
-        // Register the Unicode-to-macro conversion.
-        tolatex.insert(unicode, json!({ "mode": mode, "macro": command }));
+        // Register the Unicode-to-control sequence conversion.
+        tolatex.insert(unicode, json!({ "mode": mode, "control_sequence": control_sequence }));
       }
     }
   }
@@ -171,7 +171,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
   tables.push((
     "combining",
     json!({
-        "macros": macros, "tolatex": tolatex, "tounicode": tounicode, "regex": multi.join("|")
+        "control_words": control_words, "tolatex": tolatex, "tounicode": tounicode, "regex": multi.join("|")
     }),
   ));
 
@@ -221,9 +221,9 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
           // Use BibTeX-safe names for braces in text mode.
           // http://tex.stackexchange.com/questions/230750/open-brace-in-bibtex-fields/230754#comment545453_230754
           match unicode.as_str() {
-            // Replace an opening brace with its text macro.
+            // Replace an opening brace with its text control sequence.
             "{" => tex = "\\textbraceleft".into(),
-            // Replace a closing brace with its text macro.
+            // Replace a closing brace with its text control sequence.
             "}" => tex = "\\textbraceright".into(),
             _ => {}
           }
@@ -254,7 +254,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
     .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?
   {
     let (unicode, tex, mode) = row?;
-    // Create a TeX record when this command is first encountered.
+    // Create a TeX record when this control sequence is first encountered.
     let character = mapping.entry(tex.clone()).or_insert_with(|| json!({}));
     if mode.is_empty() {
       // An unqualified mapping applies identically in both modes.
@@ -268,7 +268,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
       }
       let other = if mode == "text" { "math" } else { "text" };
       if character.get(other).and_then(Value::as_str).is_none_or(str::is_empty) && !tex.starts_with(['_', '^']) && !tex.contains('\\') {
-        // Reuse plain-text commands in the opposite mode when no explicit mapping exists.
+        // Reuse plain-text control sequences in the opposite mode when no explicit mapping exists.
         character[other] = json!(tex);
       }
     }

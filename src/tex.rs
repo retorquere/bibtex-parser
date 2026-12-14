@@ -1,6 +1,6 @@
 //! Parse field fragments into a source-spanned TeX AST, then render them according to field mode.
-//! Parsing owns groups, environments, macro arguments, and literal command boundaries. Rendering
-//! owns Unicode conversion, supported markup, and unsupported-command policy. Title casing runs
+//! Parsing owns groups, environments, control sequence arguments, and literal control sequence boundaries. Rendering
+//! owns Unicode conversion, supported markup, and unsupported-control sequence policy. Title casing runs
 //! afterward, using temporary root-group markers to restore author-supplied case protection.
 
 use crate::tokenizer::{SentenceToken, SentenceTokenKind, SentenceTokenSubtype, hyphenated_end, is_case_whitespace, sentence_tokens, token_text};
@@ -16,7 +16,7 @@ use std::{
 /// character from affecting that nesting. For other delimiters, the first closing delimiter wins;
 /// backslashes do not escape delimiters, and `*` is a delimiter.
 /// The returned character-index range excludes both delimiters; `range.end + 1` is the
-/// first character after the command. Missing delimiters return `None` without consuming input.
+/// first character after the control sequence. Missing delimiters return `None` without consuming input.
 ///
 /// Locate the literal contents of `\verb` or `\path` starting at a backslash.
 ///
@@ -25,7 +25,7 @@ use std::{
 /// character from affecting that nesting. For other delimiters, the first closing delimiter wins;
 /// backslashes do not escape delimiters, and `*` is a delimiter.
 /// The returned character-index range excludes both delimiters; `range.end + 1` is the
-/// first character after the command. Missing delimiters return `None` without consuming input.
+/// first character after the control sequence. Missing delimiters return `None` without consuming input.
 ///
 /// Both BibTeX value scanning and TeX AST construction use this rule so literal braces,
 /// quotes, dollars, and comments cannot be interpreted before the TeX parser sees them.
@@ -119,16 +119,18 @@ pub(crate) enum Node {
   },
   /// A braced group whose delimiters are retained until rendering.
   Group(Vec<Node>, SourceSpan),
-  /// A custom macro replacement visited as an argument subtree, not as field-root nodes.
+  /// A custom control sequence replacement visited as an argument subtree, not as field-root nodes.
   Expansion(Vec<Node>, SourceSpan),
-  /// A math fragment whose macros use math-mode mappings and arity rules.
+  /// A math fragment whose control sequences use math-mode mappings and arity rules.
   InlineMath(Vec<Node>, SourceSpan),
   /// A matched environment's name and recursively parsed body.
   Environment { name: String, content: Vec<Node>, span: SourceSpan },
-  /// Literal contents delimited by the TeX `\verb` or `\path` macro.
+  /// Literal contents delimited by the TeX `\verb` or `\path` control sequence.
   Verb(String, SourceSpan),
-  /// A macro node with its name, parsed arguments, and command span.
-  Macro { name: String, arguments: Vec<Vec<Node>>, span: SourceSpan },
+  /// A control word or control symbol with its name, arguments, and source span.
+  ///
+  /// Math script prefixes also use this node, under synthetic names `math_` and `math^`.
+  ControlSequence { name: String, arguments: Vec<Vec<Node>>, span: SourceSpan },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,18 +151,18 @@ struct Parser {
   position: usize,
   /// Active environment names; inner parsers return parent terminators without consuming them.
   environment_ends: Vec<String>,
-  macro_definitions: HashMap<String, Vec<Node>>,
+  control_sequence_definitions: HashMap<String, Vec<Node>>,
 }
 
 impl Parser {
   /// Create a character-indexed parser over a field value.
   fn new(source: &str) -> Self {
-    Self::new_with_macro_definitions(source, HashMap::new())
+    Self::new_with_control_sequence_definitions(source, HashMap::new())
   }
 
-  /// Initialize a scalar-indexed parser with reusable macros and UTF-16 source-boundary metadata.
+  /// Initialize a scalar-indexed parser with reusable control sequences and UTF-16 source-boundary metadata.
   /// Offsets start at zero; lines and columns start at one, and columns count UTF-16 code units.
-  fn new_with_macro_definitions(source: &str, macro_definitions: HashMap<String, Vec<Node>>) -> Self {
+  fn new_with_control_sequence_definitions(source: &str, control_sequence_definitions: HashMap<String, Vec<Node>>) -> Self {
     let chars: Vec<char> = source.chars().collect();
     let mut positions = Vec::with_capacity(chars.len() + 1);
     let (mut offset, mut line, mut column) = (0, 1, 1);
@@ -182,7 +184,7 @@ impl Parser {
       positions,
       position: 0,
       environment_ends: Vec::new(),
-      macro_definitions,
+      control_sequence_definitions,
     }
   }
 
@@ -201,7 +203,7 @@ impl Parser {
   fn node_span(&self, node: &Node) -> SourceSpan {
     match node {
       Node::String(_, span) | Node::Whitespace(_, span) | Node::Parbreak(span) | Node::Group(_, span) | Node::Expansion(_, span) | Node::InlineMath(_, span) | Node::Verb(_, span) => *span,
-      Node::Comment { span, .. } | Node::Environment { span, .. } | Node::Macro { span, .. } => *span,
+      Node::Comment { span, .. } | Node::Environment { span, .. } | Node::ControlSequence { span, .. } => *span,
     }
   }
 
@@ -268,7 +270,7 @@ impl Parser {
           self.position += 1;
           self.skip_argument_space();
           let arguments = if self.position < self.chars.len() { vec![self.argument(math, environment_end)] } else { Vec::new() };
-          nodes.push(Node::Macro {
+          nodes.push(Node::ControlSequence {
             name: name.to_string(),
             arguments,
             span: self.span(start, self.position.min(start + 1)),
@@ -290,15 +292,15 @@ impl Parser {
           }
         }
         '\\' => {
-          // A backslash introduces a macro name, then parsing attaches its arguments.
+          // A backslash introduces a control sequence name, then parsing attaches its arguments.
           self.flush_text(&mut nodes, &mut text, &mut text_start);
           let start = self.position;
-          match self.parse_macro(math, environment_end) {
+          match self.parse_control_sequence(math, environment_end) {
             Node::Expansion(children, _) if children.is_empty() => {}
-            Node::Macro { name, arguments, span } if name == "begin" => {
+            Node::ControlSequence { name, arguments, span } if name == "begin" => {
               let environment = arguments.first().map(|argument| serialize_argument(argument)).unwrap_or_default().trim().to_string();
               if environment.is_empty() {
-                nodes.push(Node::Macro { name, arguments, span });
+                nodes.push(Node::ControlSequence { name, arguments, span });
               }
               else {
                 // A nested parser may return a parent's end token for its owner to consume.
@@ -313,18 +315,18 @@ impl Parser {
                   });
                 }
                 else {
-                  // An unclosed environment falls back to its opening macro and body,
+                  // An unclosed environment falls back to its opening control sequence and body,
                   // rather than inventing a closing delimiter or losing source content.
-                  nodes.push(Node::Macro { name, arguments, span });
+                  nodes.push(Node::ControlSequence { name, arguments, span });
                   nodes.extend(content);
                 }
               }
             }
-            Node::Macro { name, arguments, span: _ } if name == "end" && environment_end.is_some_and(|expected| arguments.first().is_some_and(|argument| serialize_argument(argument).trim() == expected)) => {
-              // This end macro was consumed by parse_macro; only its owning sequence closes.
+            Node::ControlSequence { name, arguments, span: _ } if name == "end" && environment_end.is_some_and(|expected| arguments.first().is_some_and(|argument| serialize_argument(argument).trim() == expected)) => {
+              // This end control sequence was consumed by parse_control_sequence; only its owning sequence closes.
               return (nodes, true);
             }
-            Node::Macro { name, arguments, .. }
+            Node::ControlSequence { name, arguments, .. }
               if name == "end"
                 && arguments.first().is_some_and(|argument| {
                   let end_name = serialize_argument(argument).trim().to_string();
@@ -335,21 +337,21 @@ impl Parser {
               self.position = start;
               return (nodes, false);
             }
-            Node::Macro { name, .. } if name == "ifdefined" => {
+            Node::ControlSequence { name, .. } if name == "ifdefined" => {
               // Conditional execution is unsupported; skip both branches as one nested block.
               self.skip_ifdefined();
             }
-            Node::Macro { name, .. } if name == "else" || name == "fi" => {}
-            Node::Macro { name, arguments, span } if name == "newcommand" || name == "ProvideTextCommandDefault" => {
-              if !self.register_macro(&arguments) {
+            Node::ControlSequence { name, .. } if name == "else" || name == "fi" => {}
+            Node::ControlSequence { name, arguments, span } if name == "newcommand" || name == "ProvideTextCommandDefault" => {
+              if !self.register_control_sequence(&arguments) {
                 // Keep malformed definitions visible to the renderer's unsupported policy.
-                nodes.push(Node::Macro { name, arguments, span });
+                nodes.push(Node::ControlSequence { name, arguments, span });
               }
             }
-            Node::Macro { name, arguments, span } if self.macro_definitions.contains_key(&name) => {
-              nodes.push(Node::Expansion(self.expand_macro(&name, 0, &arguments, span), span));
+            Node::ControlSequence { name, arguments, span } if self.control_sequence_definitions.contains_key(&name) => {
+              nodes.push(Node::Expansion(self.expand_control_sequence(&name, 0, &arguments, span), span));
             }
-            macro_node => nodes.push(macro_node),
+            control_sequence_node => nodes.push(control_sequence_node),
           }
         }
         '%' => {
@@ -495,25 +497,25 @@ impl Parser {
     }
   }
 
-  /// Parse a macro name and consume its arguments, handling aliases and custom definitions.
+  /// Parse a control sequence name and consume its arguments, handling aliases and custom definitions.
   ///
-  /// Unlisted custom macros do not consume following groups. Alphabetic zero-argument macros
+  /// Unlisted custom control sequences do not consume following groups. Zero-argument control words
   /// discard one trailing delimiter whitespace node, while math-mode `_` and `^` take one
-  /// argument. `\a` is a `tabbing` command which requires an immediately adjacent accent character; a bare
+  /// argument. `\a` is a `tabbing` control word which requires an immediately adjacent accent character; a bare
   /// `\a` is probably an accidental use of \a outside `tabbing` so we just discard it. `url` and `href` replace
   /// their first parsed argument with its raw printed text.
-  fn parse_macro(&mut self, math: Option<MathDelimiter>, environment_end: Option<&str>) -> Node {
-    let macro_start = self.position;
+  fn parse_control_sequence(&mut self, math: Option<MathDelimiter>, environment_end: Option<&str>) -> Node {
+    let control_sequence_start = self.position;
     self.position += 1;
     if self.position == self.chars.len() {
       // Preserve a final unmatched backslash rather than dropping source text.
-      return Node::String("\\".to_string(), self.span(macro_start, self.position));
+      return Node::String("\\".to_string(), self.span(control_sequence_start, self.position));
     }
 
     let start = self.position;
-    // Alphabetic macro names consume a run of letters; other names use one character.
-    let alphabetic_name = self.chars[self.position].is_alphabetic();
-    if alphabetic_name {
+    // Control words consume a run of letters; control symbols consume one nonletter.
+    let control_word = self.chars[self.position].is_alphabetic();
+    if control_word {
       while self.position < self.chars.len() && self.chars[self.position].is_alphabetic() {
         self.position += 1;
       }
@@ -529,13 +531,13 @@ impl Parser {
           self.position += 1;
           name = accent.to_string();
         }
-        _ => return Node::Expansion(Vec::new(), self.span(macro_start, self.position)),
+        _ => return Node::Expansion(Vec::new(), self.span(control_sequence_start, self.position)),
       }
     }
-    let macro_span = self.span(macro_start, self.position);
-    // Literal commands bypass arity lookup and recursive argument parsing entirely.
+    let control_sequence_span = self.span(control_sequence_start, self.position);
+    // Literal control sequences bypass arity lookup and recursive argument parsing entirely.
     if matches!(name.as_str(), "verb" | "path") {
-      return self.verbatim(macro_start);
+      return self.verbatim(control_sequence_start);
     }
 
     let mut arguments = Vec::new();
@@ -552,12 +554,12 @@ impl Parser {
       if self.position < self.chars.len() && self.chars[self.position] != '}' {
         arguments.push(self.argument(math, environment_end));
       }
-      return Node::Macro { name, arguments, span: macro_span };
+      return Node::ControlSequence { name, arguments, span: control_sequence_span };
     }
 
     let arity = narguments(&name, math.is_some());
     for _ in 0..arity {
-      // Whitespace separates the macro name from either a group or one unbraced token.
+      // Whitespace separates the control sequence name from either a group or one unbraced token.
       self.skip_argument_space();
       if self.position == self.chars.len() || self.chars[self.position] == '}' {
         break;
@@ -567,24 +569,24 @@ impl Parser {
     if matches!(name.as_str(), "url" | "href")
       && let Some(argument) = arguments.first()
     {
-      // Serialize the destination as source text so embedded commands remain literal.
+      // Serialize the destination as source text so embedded control sequences remain literal.
       let nodes = match argument.as_slice() {
         [Node::Group(children, _)] => children.as_slice(),
         _ => argument.as_slice(),
       };
-      let span = nodes.first().map(|node| self.node_span(node)).unwrap_or(macro_span);
+      let span = nodes.first().map(|node| self.node_span(node)).unwrap_or(control_sequence_span);
       arguments[0] = vec![Node::String(serialize_print_raw_nodes(nodes), span)];
     }
-    if alphabetic_name && arity == 0 && self.position < self.chars.len() && self.chars[self.position].is_ascii_whitespace() {
-      // The delimiter after a zero-argument alphabetic macro is syntax, not rendered text.
+    if control_word && arity == 0 && self.position < self.chars.len() && self.chars[self.position].is_ascii_whitespace() {
+      // The delimiter after a zero-argument control word is syntax, not rendered text.
       self.skip_argument_space();
     }
-    Node::Macro { name, arguments, span: macro_span }
+    Node::ControlSequence { name, arguments, span: control_sequence_span }
   }
 
   /// Consume one optional square-bracket argument, respecting braces and escaped delimiters.
   ///
-  /// Newcommand arity and default arguments are syntax around the replacement body. Skip those
+  /// `\newcommand` arity and default arguments are syntax around the replacement body. Skip those
   /// bracketed sections so they are not included in rendered field text.
   fn skip_optional_bracket_argument(&mut self) -> bool {
     if self.chars.get(self.position) != Some(&'[') {
@@ -610,7 +612,7 @@ impl Parser {
     false
   }
 
-  /// Skip horizontal space or one line ending and its indentation before a macro argument.
+  /// Skip horizontal space or one line ending and its indentation before a control sequence argument.
   /// A second consecutive line ending is left in place as paragraph structure.
   fn skip_argument_space(&mut self) {
     if self.position >= self.chars.len() {
@@ -645,11 +647,11 @@ impl Parser {
     }
   }
 
-  /// Parse a braced macro argument, nested macro, or single-token argument.
+  /// Parse a braced control sequence argument, nested control sequence, or single-token argument.
   ///
   /// Braced arguments remain `Group` nodes so rendering can preserve their structure and use
   /// root groups for title case protection. Malformed groups retain a literal opening brace
-  /// followed by the content parsed so far; ignored empty macros contribute no argument node.
+  /// followed by the content parsed so far; ignored empty control sequences contribute no argument node.
   fn argument(&mut self, math: Option<MathDelimiter>, environment_end: Option<&str>) -> Vec<Node> {
     // Keep balanced braces as a Group; the source delimiters are structural, not field text.
     if self.chars[self.position] == '{' {
@@ -663,10 +665,10 @@ impl Parser {
       else {
         vec![Node::Group(content, self.span(start, self.position))]
       }
-    // An unbraced argument may itself be a macro; otherwise it consumes one character.
+    // An unbraced argument may itself be a control sequence; otherwise it consumes one character.
     }
     else if self.chars[self.position] == '\\' {
-      let node = self.parse_macro(math, environment_end);
+      let node = self.parse_control_sequence(math, environment_end);
       if matches!(&node, Node::Expansion(children, _) if children.is_empty()) { Vec::new() } else { vec![node] }
     }
     else {
@@ -678,7 +680,7 @@ impl Parser {
   }
 
   /// Parse a delimited literal token and retain its source range including delimiters.
-  /// Matched commands share the BibTeX scanner's delimiter rules. If that lookup fails,
+  /// Matched control sequences share the BibTeX scanner's delimiter rules. If that lookup fails,
   /// retain the permissive TeX-only fallback: consume through the delimiter or EOF.
   fn verbatim(&mut self, start: usize) -> Node {
     if let Some(range) = verbatim_range(&self.chars, start) {
@@ -701,18 +703,18 @@ impl Parser {
     Node::Verb(contents, self.span(start, self.position))
   }
 
-  /// Store the replacement body parsed after custom-command declaration syntax.
+  /// Store the replacement body parsed after custom-control sequence declaration syntax.
   ///
-  /// The first argument must name a macro, and the second argument supplies its replacement
+  /// The first argument must name a control sequence, and the second argument supplies its replacement
   /// body. Arity and default-value brackets have already been removed by argument parsing.
-  fn register_macro(&mut self, arguments: &[Vec<Node>]) -> bool {
-    // Accept a single macro node, optionally enclosed in one group, as the definition name.
+  fn register_control_sequence(&mut self, arguments: &[Vec<Node>]) -> bool {
+    // Accept a single control sequence node, optionally enclosed in one group, as the definition name.
     let name_node = arguments.first().and_then(|argument| match argument.as_slice() {
       [Node::Group(children, _)] => children.first(),
       [node] => Some(node),
       _ => None,
     });
-    let Some(Node::Macro { name, .. }) = name_node else {
+    let Some(Node::ControlSequence { name, .. }) = name_node else {
       return false;
     };
 
@@ -721,34 +723,34 @@ impl Parser {
     };
 
     let name = name.clone();
-    self.macro_definitions.insert(name, replacement);
+    self.control_sequence_definitions.insert(name, replacement);
     true
   }
 
-  /// Expand nested custom macros with a recursion limit for self-referential definitions.
+  /// Expand nested custom control sequences with a recursion limit for self-referential definitions.
   ///
   /// Invocation arguments and `#1`-style placeholders are not substituted; the stored body is
   /// expanded recursively as written.
-  fn expand_macro(&self, name: &str, depth: usize, arguments: &[Vec<Node>], span: SourceSpan) -> Vec<Node> {
+  fn expand_control_sequence(&self, name: &str, depth: usize, arguments: &[Vec<Node>], span: SourceSpan) -> Vec<Node> {
     if depth >= 32 {
       // Preserve the recursive call instead of overflowing on a self-referential definition.
-      return vec![Node::Macro {
+      return vec![Node::ControlSequence {
         name: name.to_string(),
         arguments: arguments.to_vec(),
         span,
       }];
     }
     let _ = arguments;
-    self.macro_definitions.get(name).map(|body| self.expand_nodes(body, depth + 1)).unwrap_or_default()
+    self.control_sequence_definitions.get(name).map(|body| self.expand_nodes(body, depth + 1)).unwrap_or_default()
   }
 
-  /// Recursively expand custom macros in a stored replacement body.
+  /// Recursively expand custom control sequences in a stored replacement body.
   fn expand_nodes(&self, nodes: &[Node], depth: usize) -> Vec<Node> {
     nodes
       .iter()
       .flat_map(|node| match node {
         // Expand only names that were registered; built-ins remain for the renderer.
-        Node::Macro { name, arguments, span } if self.macro_definitions.contains_key(name) => self.expand_macro(name, depth, arguments, *span),
+        Node::ControlSequence { name, arguments, span } if self.control_sequence_definitions.contains_key(name) => self.expand_control_sequence(name, depth, arguments, *span),
         Node::Group(children, span) => {
           vec![Node::Group(self.expand_nodes(children, depth), *span)]
         }
@@ -777,7 +779,7 @@ impl Parser {
         continue;
       }
       if self.chars[self.position] != '\\' {
-        // Ignore ordinary body characters until another macro name begins.
+        // Ignore ordinary body characters until another control sequence name begins.
         self.position += 1;
         continue;
       }
@@ -787,8 +789,8 @@ impl Parser {
       while self.position < self.chars.len() && self.chars[self.position].is_alphabetic() {
         self.position += 1;
       }
-      let macro_name: String = self.chars[start..self.position].iter().collect();
-      match macro_name.as_str() {
+      let control_sequence_name: String = self.chars[start..self.position].iter().collect();
+      match control_sequence_name.as_str() {
         "ifdefined" => depth += 1,
         "fi" => {
           depth -= 1;
@@ -806,7 +808,7 @@ impl Parser {
   }
 }
 
-/// Return the argument arity for markup macros and combining macros.
+/// Return the argument arity for markup control sequences and combining control sequences.
 fn narguments(name: &str, in_math: bool) -> usize {
   // Accent arity comes from the generated combining table rather than a second accent list.
   if unicode_mapping(&format!("\\{name}")).is_some_and(|mapping| mapping.combining.is_some()) {
@@ -820,7 +822,7 @@ fn narguments(name: &str, in_math: bool) -> usize {
     | "ocirc" | "overline" | "rlap" | "sb" | "section" | "sp" | "subsection" | "subsubsection" | "subsubsubsection" | "symbol" | "t" | "textbf" | "mathbf" | "textcite" | "textit" | "mathit" | "textrm" | "mathrm" | "textsc" | "mathsc" | "textsf" | "mathsf" | "textsl" | "mathsl" | "texttt"
     | "mathtt" | "textup" | "url" | "vphantom" | "vspace" | "wd" | "textsubscript" | "textsuperscript" => 1,
     "_" | "^" if in_math => 1,
-    // Unlisted macros stay intact and do not consume following groups as arguments.
+    // Unlisted control sequences stay intact and do not consume following groups as arguments.
     _ => 0,
   }
 }
@@ -840,23 +842,23 @@ pub(crate) fn print_raw(source: &str) -> String {
 
 /// Shared renderer configuration and accumulated results for one library normalization.
 ///
-/// The renderer carries URL and unsupported-command policies, shares macro definitions across
+/// The renderer carries URL and unsupported-control sequence policies, shares control sequence definitions across
 /// values, deduplicates diagnostics across fields, and applies its configured case policy wherever
 /// the field context enables title protection.
 #[derive(Default)]
 pub(crate) struct LibraryRenderer {
   /// First error for each unsupported construct, in the order it was encountered.
   pub(crate) errors: Vec<super::ParseError>,
-  /// Stable kind/name identifiers used to suppress duplicate macro and environment errors.
+  /// Stable kind/name identifiers used to suppress duplicate control sequence and environment errors.
   unhandled: HashSet<String>,
   /// Output policy for unsupported nodes.
   pub(crate) unsupported: Option<super::UnsupportedHandler>,
-  /// Whether URL commands return case-protected destinations instead of links.
+  /// Whether URL control sequences return case-protected destinations instead of links.
   pub(crate) plain_urls: bool,
   /// Configured policy for title content; recursive visits never modify it.
   case_protection: CaseProtection,
-  /// Macro definitions shared across preambles, strings, and fields in one library parse.
-  macro_definitions: HashMap<String, Vec<Node>>,
+  /// Control sequence definitions shared across preambles, strings, and fields in one library parse.
+  control_sequence_definitions: HashMap<String, Vec<Node>>,
 }
 
 impl LibraryRenderer {
@@ -872,21 +874,21 @@ impl LibraryRenderer {
 
   /// Parse and render one field using the renderer's configured case-protection policy.
   pub(crate) fn render(&mut self, source: &str, context: RenderContext) -> String {
-    let mut parser = Parser::new_with_macro_definitions(source, std::mem::take(&mut self.macro_definitions));
+    let mut parser = Parser::new_with_control_sequence_definitions(source, std::mem::take(&mut self.control_sequence_definitions));
     let (content, _) = parser.sequence(false, None, None);
-    self.macro_definitions = parser.macro_definitions;
+    self.control_sequence_definitions = parser.control_sequence_definitions;
     self.render_nodes(&content, context)
   }
 
   /// Choose fallback output independently of diagnostic collection in `report`.
   /// No policy preserves reconstructed source; explicit policies emit a script wrapper,
-  /// a bare command name, or nothing. `Throw` uses the same rendering branch as `TeX` here.
-  fn render_unsupported(&self, command: &str, source: &str) -> String {
+  /// a bare control sequence name, or nothing. `Throw` uses the same rendering branch as `TeX` here.
+  fn render_unsupported(&self, control_sequence: &str, source: &str) -> String {
     match self.unsupported {
       Some(super::UnsupportedHandler::TeX | super::UnsupportedHandler::Throw) => {
-        format!("<script>{command}</script>")
+        format!("<script>{control_sequence}</script>")
       }
-      Some(super::UnsupportedHandler::Text) => command.strip_prefix('\\').unwrap_or(command).to_string(),
+      Some(super::UnsupportedHandler::Text) => control_sequence.strip_prefix('\\').unwrap_or(control_sequence).to_string(),
       Some(super::UnsupportedHandler::Ignore) => String::new(),
       None => source.to_string(),
     }
@@ -895,12 +897,12 @@ impl LibraryRenderer {
   /// Record an unsupported construct once while preserving its reconstructed TeX source.
   ///
   /// `kind` selects the diagnostic format, `name` forms the deduplication key, and
-  /// `source` is retained as the error input. Macro and environment errors are deduplicated;
+  /// `source` is retained as the error input. Control sequence and environment errors are deduplicated;
   /// callers currently report only those two construct kinds.
   fn report(&mut self, kind: &str, name: &str, source: String) {
     let id = format!("{kind}.{name}");
     if self.unhandled.insert(id) {
-      let error = if kind == "macro" { format!("unhandled macro {source}") } else { format!("unhandled environment {name} ({source})") };
+      let error = if kind == "control sequence" { format!("unhandled control sequence {source}") } else { format!("unhandled environment {name} ({source})") };
       self.errors.push(super::ParseError { error, input: source });
     }
   }
@@ -1008,7 +1010,7 @@ impl LibraryRenderer {
 /// Render a sibling sequence using inherited context and this library's shared renderer data.
 ///
 /// `nodes` is one AST child list. The context carries rendering and title-protection behavior;
-/// the renderer accumulates diagnostics and supplies shared policies and macro definitions.
+/// the renderer accumulates diagnostics and supplies shared policies and control sequence definitions.
 ///
 /// Declaration-style markup persists only across siblings in this sequence. Recursive groups
 /// start with fresh markup state.
@@ -1019,17 +1021,17 @@ impl LibraryRenderer {
     let mut paragraph_boundary = false;
     let mut markup = Markup::default();
     for (index, node) in nodes.iter().enumerate() {
-      // These declaration commands change formatting for later siblings and render no text.
+      // These declaration control sequences change formatting for later siblings and render no text.
       if mode != RenderMode::Math
-        && let Node::Macro { name, .. } = node
+        && let Node::ControlSequence { name, .. } = node
         && markup.activate(name)
       {
         continue;
       }
-      let is_parbreak = matches!(node, Node::Parbreak(_)) || matches!(node, Node::Macro { name, .. } if name == "par");
+      let is_parbreak = matches!(node, Node::Parbreak(_)) || matches!(node, Node::ControlSequence { name, .. } if name == "par");
       if mode == RenderMode::RichText {
         let next_non_layout = nodes[index + 1..].iter().find(|next| !matches!(next, Node::Whitespace(_, _) | Node::Comment { .. }));
-        let tie_between_paragraphs = matches!(node, Node::String(text, _) if text == "~" || text == "\u{00a0}") && next_non_layout.is_some_and(|next| matches!(next, Node::Parbreak(_)) || matches!(next, Node::Macro { name, .. } if name == "par"));
+        let tie_between_paragraphs = matches!(node, Node::String(text, _) if text == "~" || text == "\u{00a0}") && next_non_layout.is_some_and(|next| matches!(next, Node::Parbreak(_)) || matches!(next, Node::ControlSequence { name, .. } if name == "par"));
         // Collapse repeated paragraph boundaries, their layout whitespace, and ties between them.
         if is_parbreak && paragraph_boundary {
           continue;
@@ -1042,9 +1044,9 @@ impl LibraryRenderer {
         }
       }
 
-      // Root braces express author case intent; a leading macro instead denotes formatting.
+      // Root braces express author case intent; a leading control sequence instead denotes formatting.
       // Already-protected ancestors suppress duplicate protection on nested content.
-      let protect_group = context.title_case_protection && context.root_scope && !context.protected_ancestor && matches!(node, Node::Group(children, _) if !children.is_empty() && !matches!(children[0], Node::Macro { .. }));
+      let protect_group = context.title_case_protection && context.root_scope && !context.protected_ancestor && matches!(node, Node::Group(children, _) if !children.is_empty() && !matches!(children[0], Node::ControlSequence { .. }));
       let rendered = self.render_node(
         node,
         RenderContext {
@@ -1144,7 +1146,7 @@ fn collapse_markup_pairs(text: &str, open: &str, close: &str) -> String {
   }
 }
 
-/// Formatting state activated by TeX declaration commands for later siblings in one node list.
+/// Formatting state activated by TeX declaration control sequences for later siblings in one node list.
 #[derive(Default)]
 struct Markup {
   /// Whether subsequent siblings render inside italic markup.
@@ -1158,10 +1160,10 @@ struct Markup {
 }
 
 impl Markup {
-  /// Activate a supported declaration command and report whether it should be omitted.
+  /// Activate a supported declaration control sequence and report whether it should be omitted.
   ///
-  /// `name` is the parsed macro name. In text modes, `em`/`it`/`sl`, `bf`, `sc`, and `tt`
-  /// enable formatting for later siblings; other macros continue to normal dispatch.
+  /// `name` is the parsed control sequence name. In text modes, `em`/`it`/`sl`, `bf`, `sc`, and `tt`
+  /// enable formatting for later siblings; other control sequences continue to normal dispatch.
   fn activate(&mut self, name: &str) -> bool {
     let flag = match name {
       "em" | "it" | "sl" => &mut self.emph,
@@ -1488,8 +1490,8 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
 /// spelling. A lowercase sentence-initial word may be intentional and is not promoted to uppercase.
 /// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
 /// beginning or end of the title. Other words are capitalized, with recognized dotted acronyms and
-/// existing mixed-case words preserved. Tags are restored through the same token edit maps as
-/// sentence casing.
+/// existing mixed-case words and Greek letters preserved. Tags are restored through the same token
+/// edit maps as sentence casing.
 pub(crate) fn title_case(text: &str) -> String {
   let view = strip_markup(text);
   let tokens = sentence_tokens(&view.characters, true, false);
@@ -1751,12 +1753,18 @@ fn title_case_preposition(text: &str, start: bool, end: bool, sentence_start: bo
   output
 }
 
-/// Uppercase the first cased character and lowercase subsequent cased characters.
+/// Uppercase the first cased character and lowercase subsequent ones, preserving Greek letters.
 fn capitalize_word(text: &str) -> String {
+  static GREEK: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\p{Greek}$").expect("Greek script pattern is valid"));
   let mut capitalized = false;
   let mut output = String::new();
   for character in text.chars() {
-    if !capitalized && (character.is_lowercase() || character.is_uppercase()) {
+    // Greek letters often denote case-sensitive symbols rather than English words.
+    if !character.is_ascii() && GREEK.is_match(character.encode_utf8(&mut [0; 4])) {
+      output.push(character);
+      capitalized |= character.is_lowercase() || character.is_uppercase();
+    }
+    else if !capitalized && (character.is_lowercase() || character.is_uppercase()) {
       output.extend(character.to_uppercase());
       capitalized = true;
     }
@@ -1948,7 +1956,7 @@ fn quoted_ranges(characters: &[char]) -> Vec<std::ops::Range<usize>> {
 /// Render one AST node using its context and library renderer.
 ///
 /// The context controls text/math/rich-text behavior, verbatim conversion, and title protection;
-/// the renderer receives unsupported-command diagnostics and supplies their fallback policy.
+/// the renderer receives unsupported-control sequence diagnostics and supplies their fallback policy.
 impl LibraryRenderer {
   fn render_node(&mut self, node: &Node, context: RenderContext) -> String {
     let mode = context.mode;
@@ -2001,16 +2009,16 @@ impl LibraryRenderer {
       }
       // Preserve root scope through environments so their body groups can retain title protection.
       Node::Environment { name, content, .. } => self.render_environment(name, content, context),
-      Node::Macro { name, arguments, .. } => {
-        let rendered = self.render_macro(name, arguments, context);
-        let combining_macro = unicode_mapping(&format!("\\{name}")).is_some_and(|mapping| mapping.combining.is_some());
-        // Macro parsing consumes arguments before this pass, so inspect retained groups here
+      Node::ControlSequence { name, arguments, .. } => {
+        let rendered = self.render_control_sequence(name, arguments, context);
+        let combining_control_sequence = unicode_mapping(&format!("\\{name}")).is_some_and(|mapping| mapping.combining.is_some());
+        // Control sequence parsing consumes arguments before this pass, so inspect retained groups here
         // to preserve title case protection on eligible root arguments. Destinations, spacing,
-        // accents, all-caps, and quote macros have separate semantics and must not make their
+        // accents, all-caps, and quote control sequences have separate semantics and must not make their
         // grouped arguments look like author-protected title text.
         let protect_argument = context.title_case_protection
           && context.root_scope
-          && !combining_macro
+          && !combining_control_sequence
           && name != "href"
           && name != "allcaps"
           && !matches!(name.as_str(), "hspace" | "hskip")
@@ -2018,7 +2026,7 @@ impl LibraryRenderer {
           && arguments
             .iter()
             .enumerate()
-            .any(|(index, argument)| !(matches!(name.as_str(), "url" | "href") && index == 0) && matches!(argument.as_slice(), [Node::Group(children, _)] if !children.is_empty() && !matches!(children[0], Node::Macro { .. })));
+            .any(|(index, argument)| !(matches!(name.as_str(), "url" | "href") && index == 0) && matches!(argument.as_slice(), [Node::Group(children, _)] if !children.is_empty() && !matches!(children[0], Node::ControlSequence { .. })));
         if context.mark_case_groups && protect_argument {
           format!("<case-protection>{rendered}</case-protection>")
         }
@@ -2070,11 +2078,11 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
   output
 }
 
-/// Render one parsed macro argument, returning empty text when it is absent.
+/// Render one parsed control sequence argument, returning empty text when it is absent.
 ///
 /// `arguments` and `index` select the argument; the renderer and context are forwarded to its
 /// child renderer. Title-protection policy is inherited, but arguments are not root scope; the
-/// owning macro inspects retained groups when applying root-level protection.
+/// owning control sequence inspects retained groups when applying root-level protection.
 impl LibraryRenderer {
   fn render_argument(&mut self, arguments: &[Vec<Node>], index: usize, context: RenderContext) -> String {
     arguments
@@ -2095,7 +2103,7 @@ impl LibraryRenderer {
 
 /// Reconstruct a URL argument as raw TeX, unwrapping one argument group.
 ///
-/// Commands and formatting inside the destination remain literal instead of being rendered.
+/// Control sequences and formatting inside the destination remain literal instead of being rendered.
 fn serialize_verbatim_argument(arguments: &[Vec<Node>], index: usize) -> String {
   let Some(argument) = arguments.get(index) else {
     return String::new();
@@ -2103,14 +2111,14 @@ fn serialize_verbatim_argument(arguments: &[Vec<Node>], index: usize) -> String 
   if let [Node::Group(children, _)] = argument.as_slice() { serialize_nodes(children) } else { serialize_nodes(argument) }
 }
 
-/// Render a macro using structural cases before exact generated Unicode mappings.
+/// Render a control sequence using structural cases before exact generated Unicode mappings.
 ///
-/// `name` is the TeX command without its escape token; `arguments` are parser-consumed child
+/// `name` is the TeX control sequence without its escape token; `arguments` are parser-consumed child
 /// lists. The context selects text/math/rich-text behavior, and the renderer collects unsupported
-/// commands. Explicit visitor cases handle layout and markup; remaining commands use exact mode
+/// control sequences. Explicit visitor cases handle layout and markup; remaining control sequences use exact mode
 /// mappings, combining marks, then the configured unsupported fallback.
 impl LibraryRenderer {
-  fn render_macro(&mut self, name: &str, arguments: &[Vec<Node>], context: RenderContext) -> String {
+  fn render_control_sequence(&mut self, name: &str, arguments: &[Vec<Node>], context: RenderContext) -> String {
     let mode = context.mode;
     let case_protection = self.case_protection;
     match name {
@@ -2169,7 +2177,7 @@ impl LibraryRenderer {
         return if content.is_empty() { String::new() } else { format!("<code>{content}</code>") };
       }
       "textrm" | "mathrm" | "textup" | "mbox" | "hbox" | "rlap" => {
-        // These macros affect TeX layout, not the resulting characters.
+        // These control sequences affect TeX layout, not the resulting characters.
         return self.render_argument(arguments, 0, context);
       }
       // TeX controls too complex to interpret are intentionally omitted from field text.
@@ -2200,7 +2208,7 @@ impl LibraryRenderer {
       "enquote" | "mkbibquote" => {
         // Render quoted content with curly quotation marks.
         let mut content = self.render_argument(arguments, 0, context);
-        let protected_root_argument = context.title_case_protection && context.root_scope && !context.protected_ancestor && matches!(arguments.first().map(Vec::as_slice), Some([Node::Group(children, _)]) if !children.is_empty() && !matches!(children[0], Node::Macro { .. }));
+        let protected_root_argument = context.title_case_protection && context.root_scope && !context.protected_ancestor && matches!(arguments.first().map(Vec::as_slice), Some([Node::Group(children, _)]) if !children.is_empty() && !matches!(children[0], Node::ControlSequence { .. }));
         if protected_root_argument && context.mark_case_groups {
           content = format!("<case-protection>{content}</case-protection>");
         }
@@ -2210,13 +2218,13 @@ impl LibraryRenderer {
         return if content.is_empty() { String::new() } else { format!("“{content}”") };
       }
       "section" | "subsection" | "subsubsection" | "subsubsubsection" => {
-        // Heading depth is the command name's number of `sub` components.
+        // Heading depth is the control sequence name's number of `sub` components.
         let level = name.split("sub").count();
         let content = self.render_argument(arguments, 0, context);
         return if content.is_empty() { String::new() } else { format!("<h{level}>{content}</h{level}>") };
       }
       "chsf" | "bibstring" | "cite" | "textcite" | "citeauthor" => {
-        // These commands contribute their argument text without additional markup.
+        // These control sequences contribute their argument text without additional markup.
         return self.render_argument(arguments, 0, context);
       }
       "LaTeX" => {
@@ -2239,7 +2247,7 @@ impl LibraryRenderer {
       }
       "frac" if mode == RenderMode::Math => {
         // Prefer an exact fraction mapping; otherwise compose mapped numerator and denominator scripts.
-        let latex = serialize_macro(name, arguments);
+        let latex = serialize_control_sequence(name, arguments);
         if let Some(mapping) = unicode_mapping(&latex)
           && let Some(text) = mapping.math.as_deref().or(mapping.text.as_deref())
         {
@@ -2266,9 +2274,9 @@ impl LibraryRenderer {
       _ => {}
     }
 
-    // Command-only table entries identify combining accents; composed mappings include arguments.
-    let command = format!("\\{name}");
-    if let Some(mapping) = unicode_mapping(&command)
+    // Control sequence-only table entries identify combining accents; composed mappings include arguments.
+    let control_sequence = format!("\\{name}");
+    if let Some(mapping) = unicode_mapping(&control_sequence)
       && let Some(mark) = mapping.combining.as_deref()
     {
       if let Some(value) = combining_argument(arguments, mark, mode) {
@@ -2277,7 +2285,7 @@ impl LibraryRenderer {
     }
 
     // Exact TeX spellings use the generated Unicode map only after structural visitor cases.
-    let latex = serialize_macro(name, arguments);
+    let latex = serialize_control_sequence(name, arguments);
     if let Some(mapping) = unicode_mapping(&latex) {
       // Use only a mapping defined for the active text or math mode.
       let mapped_text = if mode == RenderMode::Math { mapping.math.as_deref() } else { mapping.text.as_deref() };
@@ -2286,15 +2294,15 @@ impl LibraryRenderer {
       }
     }
 
-    self.report("macro", name, latex.clone());
-    self.render_unsupported(&command, &latex)
+    self.report("control sequence", name, latex.clone());
+    self.render_unsupported(&control_sequence, &latex)
   }
 }
 
 /// Apply a combining accent when its argument has a supported single-node shape.
 ///
 /// Some legacy input represents the base as an unknown one-letter control word. Its letter is
-/// accepted only here, after checking for a Unicode mapping; unsupported macros elsewhere continue
+/// accepted only here, after checking for a Unicode mapping; unsupported control sequences elsewhere continue
 /// through the normal unsupported handler.
 fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> Option<String> {
   // Missing or empty arguments produce a spacing accent; ambiguous multi-node arguments are
@@ -2324,8 +2332,8 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
   };
   let value = match node {
     Node::String(value, _) | Node::Verb(value, _) => value.clone(),
-    Node::Macro { name, arguments, .. } => {
-      let latex = serialize_macro(name, arguments);
+    Node::ControlSequence { name, arguments, .. } => {
+      let latex = serialize_control_sequence(name, arguments);
       if let Some(mapping) = unicode_mapping(&latex) {
         if mode == RenderMode::Math { mapping.math.as_deref().or(mapping.text.as_deref())?.to_string() } else { mapping.text.clone()? }
       // Legacy one-letter base control words are accepted only in this accent-argument position.
@@ -2348,14 +2356,14 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
 /// the renderer collects unsupported environments. Title flags are forwarded to supported
 /// descendants. Leading/trailing whitespace, paragraph breaks, and `\\par` are trimmed before
 /// known content is rendered. Unknown environments are reported as one construct and preserved as
-/// TeX, so nested body macros do not create extra state. At field root, a supported
+/// TeX, so nested body control sequences do not create extra state. At field root, a supported
 /// environment's body retains root scope for title case protection.
 impl LibraryRenderer {
   fn render_environment(&mut self, name: &str, content: &[Node], context: RenderContext) -> String {
     let mode = context.mode;
     let trims_environment_edge = |node: &Node| match node {
       Node::Whitespace(_, _) | Node::Parbreak(_) => true,
-      Node::Macro { name, .. } => name == "par",
+      Node::ControlSequence { name, .. } => name == "par",
       _ => false,
     };
     let mut start = 0;
@@ -2398,17 +2406,17 @@ impl LibraryRenderer {
 
 /// Render a superscript or subscript argument as Unicode when every character has a mapping.
 ///
-/// `arguments` and `index` select the parsed value; `script_macro` is `^` or `_`; context is
-/// carried into child rendering and the renderer collects unsupported commands. If a character
+/// `arguments` and `index` select the parsed value; `script_prefix` is `^` or `_`; context is
+/// carried into child rendering and the renderer collects unsupported control sequences. If a character
 /// has no script mapping, the whole argument falls back to an HTML `sup`/`sub` wrapper.
 impl LibraryRenderer {
-  fn render_script_argument(&mut self, arguments: &[Vec<Node>], index: usize, script_macro: &str, context: RenderContext) -> String {
+  fn render_script_argument(&mut self, arguments: &[Vec<Node>], index: usize, script_prefix: &str, context: RenderContext) -> String {
     let value = self.render_argument(arguments, index, context);
-    if let Some(script) = script_text(&value, script_macro) {
+    if let Some(script) = script_text(&value, script_prefix) {
       script
     }
     else {
-      let tag = if script_macro == "^" { "sup" } else { "sub" };
+      let tag = if script_prefix == "^" { "sup" } else { "sub" };
       format!("<{tag}>{value}</{tag}>")
     }
   }
@@ -2416,12 +2424,12 @@ impl LibraryRenderer {
 
 /// Convert a string to Unicode script characters, returning `None` on the first unmapped character.
 ///
-/// `value` is rendered argument text and `script_macro` selects the generated `^{x}` or `_{x}` key.
-fn script_text(value: &str, script_macro: &str) -> Option<String> {
+/// `value` is rendered argument text and `script_prefix` selects the generated `^{x}` or `_{x}` key.
+fn script_text(value: &str, script_prefix: &str) -> Option<String> {
   value
     .chars()
     .map(|character| {
-      let key = format!("{script_macro}{{{character}}}");
+      let key = format!("{script_prefix}{{{character}}}");
       unicode_mapping(&key).and_then(|mapping| mapping.math.as_deref().or(mapping.text.as_deref())).map(str::to_owned)
     })
     .collect()
@@ -2525,14 +2533,14 @@ mod unicode_table_tests {
   }
 }
 
-/// Reconstruct a macro and its braced arguments for exact Unicode-table lookup.
-fn serialize_macro(name: &str, arguments: &[Vec<Node>]) -> String {
-  serialize_macro_with_mode(name, arguments, false)
+/// Reconstruct a control sequence and its braced arguments for exact Unicode-table lookup.
+fn serialize_control_sequence(name: &str, arguments: &[Vec<Node>]) -> String {
+  serialize_control_sequence_with_mode(name, arguments, false)
 }
 
-/// Reconstruct a macro, converting internal math-script names back to their TeX operators.
+/// Reconstruct a control sequence, converting internal math-script names back to their TeX operators.
 /// Lookup mode braces ungrouped arguments; raw-print mode leaves them bare and normalizes layout.
-fn serialize_macro_with_mode(name: &str, arguments: &[Vec<Node>], print_raw: bool) -> String {
+fn serialize_control_sequence_with_mode(name: &str, arguments: &[Vec<Node>], print_raw: bool) -> String {
   let mut source = match name {
     "math^" => "^".to_string(),
     "math_" => "_".to_string(),
@@ -2563,7 +2571,7 @@ fn serialize_argument(argument: &[Node]) -> String {
   }
 }
 
-/// Reconstruct source from a node sequence, preserving group and macro boundaries.
+/// Reconstruct source from a node sequence, preserving group and control sequence boundaries.
 fn serialize_nodes(nodes: &[Node]) -> String {
   serialize_nodes_with_mode(nodes, false)
 }
@@ -2609,7 +2617,7 @@ fn serialize_nodes_with_mode(nodes: &[Node], print_raw: bool) -> String {
       Node::Environment { name, content, .. } => {
         format!("\\begin{{{name}}}{}\\end{{{name}}}", serialize_nodes_with_mode(content, print_raw))
       }
-      Node::Macro { name, arguments, .. } => serialize_macro_with_mode(name, arguments, print_raw),
+      Node::ControlSequence { name, arguments, .. } => serialize_control_sequence_with_mode(name, arguments, print_raw),
     })
     .collect()
 }

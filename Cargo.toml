@@ -40,7 +40,7 @@ postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 regex = {
   version = "1.13.2",
   default-features = false,
-  features = ["std", "unicode-gencat", "unicode-perl", "unicode-case"]
+  features = ["std", "unicode-gencat", "unicode-perl", "unicode-case", "unicode-script"]
 }
 serde = { version = "1", features = ["derive"] }
 tl = "0.7.8"

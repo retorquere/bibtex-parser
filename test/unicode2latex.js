@@ -11,7 +11,7 @@ before(async () => {
   await init({ module_or_path: wasm })
 })
 
-test('macro spacer', () => {
+test('control sequence spacer', () => {
   const tx = new Transform('biblatex')
   assert.equal(tx.tolatex('On Recovery of Sparse Signals via ££p Minimization'), 'On Recovery of Sparse Signals via \\pounds\\pounds p Minimization')
 })

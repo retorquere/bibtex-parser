@@ -87,7 +87,7 @@ enum SourceMapping {
   Modes { text: Option<String>, math: Option<String> },
 }
 
-/// Only the upstream macro-to-combining-mark map is needed for rendering.
+/// Only the upstream control-sequence-to-combining-mark map is needed for rendering.
 #[derive(Deserialize)]
 struct Combining {
   tounicode: BTreeMap<String, String>,
@@ -113,7 +113,7 @@ fn pack_unicode_mappings(tables: &[(&str, serde_json::Value)]) {
   }
   for (name, mark) in combining.tounicode {
     let key = format!("\\{name}");
-    // Accents supplement existing mode mappings; accent-only macros get absent mode values.
+    // Accents supplement existing mode mappings; accent-only control sequences get absent mode values.
     mappings.entry(key.clone()).or_insert(UnicodeMapping { key, text: None, math: None, combining: None }).combining = Some(mark);
   }
   let rows: Vec<_> = mappings.into_values().collect();
