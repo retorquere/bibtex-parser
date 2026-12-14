@@ -1,32 +1,34 @@
 - title: 1 O<sub>abcde</sub>
+  titlecase: true
   minimal: 1 {{O}}{\textsubscript{abcde}}
-  bibtex: 1 {{O}}{\textsubscript{abcde}}
-  biblatex: 1 {{O}}{\textsubscript{abcde}}
 - title: 2 O<sub>abcde</sub> Test
-  minimal: 2 {{O}}{\textsubscript{abcde}} Test
-  bibtex: 2 {{O}}{\textsubscript{abcde}} Test
-  biblatex: 2 {{O}}{\textsubscript{abcde}} Test
+  titlecase: true
+  minimal: 2 {{O}}{\textsubscript{abcde}} {{Test}}
 - title: O<sub>abcde</sub>
-  minimal: '{{O{\textsubscript{abcde}}}}'
-  bibtex: '{{O{\textsubscript{abcde}}}}'
-  biblatex: '{{O{\textsubscript{abcde}}}}'
+  titlecase: true
+  minimal: O{\textsubscript{abcde}}
 - title: Oₓ
-  minimal: O{\textsubscript{x}}
-  bibtex: O{\textsubscript{x}}
-  biblatex: O{\textsubscript{x}}
+  titlecase: true
+  minimal: Oₓ
+  bibtex: O\textsubscript{x}
+  biblatex: O\textsubscript{x}
 - title: Oₓ test
-  minimal: O{\textsubscript{x}} Test
-  bibtex: O{\textsubscript{x}} Test
-  biblatex: O{\textsubscript{x}} Test
+  titlecase: true
+  minimal: Oₓ Test
+  bibtex: O\textsubscript{x} Test
+  biblatex: O\textsubscript{x} Test
 - title: Oₓ
-  minimal: '{{O{\textsubscript{x}}}}'
-  bibtex: '{{O{\textsubscript{x}}}}'
-  biblatex: '{{O{\textsubscript{x}}}}'
+  titlecase: true
+  minimal: Oₓ
+  bibtex: O\textsubscript{x}
+  biblatex: O\textsubscript{x}
 - title: O₇₋ₓ
-  minimal: O{\textsubscript{7-x}}
+  titlecase: true
+  minimal: '{{O}}₇₋ₓ'
   bibtex: O{\textsubscript{7-x}}
   biblatex: O{\textsubscript{7-x}}
 - title: O₇₋ₓ test
-  minimal: O{\textsubscript{7-x}} Test
+  titlecase: true
+  minimal: '{{O}}₇₋ₓ Test'
   bibtex: O{\textsubscript{7-x}} Test
   biblatex: O{\textsubscript{7-x}} Test

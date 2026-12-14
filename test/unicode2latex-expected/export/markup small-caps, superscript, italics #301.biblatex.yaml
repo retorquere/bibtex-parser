@@ -1,8 +1,10 @@
 - title: Les interventions <i>éclairées</i> devant la Cour européenne des droits de l'homme ou le rôle stratégique des <i>amici curiae</i>
-  minimal: Les interventions \emph{éclairées} devant la Cour européenne des droits de l'homme ou le rôle stratégique des \emph{amici curiae}
-  bibtex: Les interventions \emph{éclairées} devant la Cour européenne des droits de l'homme ou le rôle stratégique des \emph{amici curiae}
-  biblatex: Les interventions \emph{éclairées} devant la Cour européenne des droits de l'homme ou le rôle stratégique des \emph{amici curiae}
+  titlecase: false
+  minimal: Les interventions {\emph{éclairées}} devant la {{Cour}} européenne des droits de l'homme ou le rôle stratégique des {\emph{amici curiae}}
+  bibtex: Les interventions {\emph{\'eclair\'ees}} devant la {{Cour}} europ\'eenne des droits de l'homme ou le r\^ole strat\'egique des {\emph{amici curiae}}
+  biblatex: Les interventions {\mkbibemph{\'eclair\'ees}} devant la {{Cour}} europ\'eenne des droits de l'homme ou le r\^ole strat\'egique des {\mkbibemph{amici curiae}}
 - title: Opinion et conseil dans la doctrine juridique savante (<span style="font-variant:small-caps;">xii</span>ᵉ-<span style="font-variant:small-caps;">xiv</span>ᵉ siècles)
-  minimal: Opinion et conseil dans la doctrine juridique savante (\textsc{xii}\textsuperscript{e}-\textsc{xiv}\textsuperscript{e} siècles)
-  bibtex: Opinion et conseil dans la doctrine juridique savante (\textsc{xii}\textsuperscript{e}-\textsc{xiv}\textsuperscript{e} siècles)
-  biblatex: Opinion et conseil dans la doctrine juridique savante (\textsc{xii}\textsuperscript{e}-\textsc{xiv}\textsuperscript{e} siècles)
+  titlecase: false
+  minimal: Opinion et conseil dans la doctrine juridique savante ({\textsc{xii}}ᵉ-{\textsc{xiv}}ᵉ siècles)
+  bibtex: Opinion et conseil dans la doctrine juridique savante ({\textsc{xii}}\textsuperscript{e}-{\textsc{xiv}}\textsuperscript{e} si\`ecles)
+  biblatex: Opinion et conseil dans la doctrine juridique savante ({\textsc{xii}}\textsuperscript{e}-{\textsc{xiv}}\textsuperscript{e} si\`ecles)

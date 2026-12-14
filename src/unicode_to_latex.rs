@@ -362,57 +362,93 @@ impl<'a> Iterator for Chars<'a> {
   }
 }
 
-/// Remove redundant braces around a trailing single-character script when math mode closes.
-///
-/// The translator can emit a one-character script as `^{x}`; its braces are redundant for a
-/// single TeX token, so this rewrites it as `^x`. Longer arguments stay grouped to preserve scope.
-fn unpack_trailing_sub_or_superscript(latex: &mut String) {
-  // Original regex: /([\^_])\{(.)\}(\$\}?)$/
-  // bracemath controls whether the math-closing `$` is followed by a grouping brace.
-  static TRAILING_SCRIPT: OnceLock<Regex> = OnceLock::new();
-  let pattern = TRAILING_SCRIPT.get_or_init(|| Regex::new(r"([\^_])\{([^\r\n\u{2028}\u{2029}])\}(\$\}?)\z").expect("trailing script pattern is valid"));
-  let (start, end, replacement) = {
-    let Some(captures) = pattern.captures(latex) else {
-      return;
-    };
-    let marker = captures.get(1).expect("trailing script pattern captures its marker");
-    let argument = captures.get(2).expect("trailing script pattern captures its argument");
-    let delimiter = captures.get(3).expect("trailing script pattern captures its delimiter");
-    // The pattern excludes line terminators; keep multi-unit characters grouped as explicit arguments.
-    if argument.as_str().encode_utf16().count() != 1 {
-      return;
-    }
-    (marker.start(), delimiter.start(), format!("{}{}", marker.as_str(), argument.as_str()))
-  };
-  latex.replace_range(start..end, &replacement);
+/// The script kind of a classified math mapping.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+  Subscript,
+  Superscript,
 }
 
-/// Merge adjacent subscript or superscript groups containing one letter or number each.
-///
-/// For example, `x^{a}^{b}` becomes `x^{ab}`. Restricting both groups to literal letters or
-/// numbers avoids concatenating TeX commands or larger expressions.
-fn merge_adjacent_sub_or_superscripts(latex: &mut String) {
-  // The earlier pattern admitted arbitrary content in the first group and any one-unit character
-  // in the second: /(([\^_])\{[^{}]+)\}\2{(.\})$/
-  // Separate alternatives require matching markers and one Unicode letter or number in each group.
-  static SCRIPT_GROUPS: OnceLock<Regex> = OnceLock::new();
-  let pattern = SCRIPT_GROUPS.get_or_init(|| Regex::new(r"(?:\^\{([\p{L}\p{N}])\}\^\{([\p{L}\p{N}])\}|_\{([\p{L}\p{N}])\}_\{([\p{L}\p{N}])\})\z").expect("script group pattern is valid"));
-  let (start, end, replacement) = {
-    let Some(captures) = pattern.captures(latex) else {
-      return;
-    };
-    let whole = captures.get(0).expect("script group pattern captures the complete match");
-    let replacement = if let (Some(first), Some(second)) = (captures.get(1), captures.get(2)) {
-      format!("^{{{}{}}}", first.as_str(), second.as_str())
+impl Script {
+  /// Return the TeX marker introducing this script kind.
+  fn marker(self) -> char {
+    match self {
+      Self::Subscript => '_',
+      Self::Superscript => '^',
     }
-    else {
-      let first = captures.get(3).expect("subscript pattern captures its first character");
-      let second = captures.get(4).expect("subscript pattern captures its second character");
-      format!("_{{{}{}}}", first.as_str(), second.as_str())
-    };
-    (whole.start(), whole.end(), replacement)
-  };
-  latex.replace_range(start..end, &replacement);
+  }
+}
+
+/// Script metadata classified once after mapping layers and overrides have been loaded.
+struct MathScript {
+  kind: Script,
+  argument: String,
+  braced: bool,
+  control_word: bool,
+}
+
+impl MathScript {
+  /// Recognize exactly `_[^{]` or `_{[^}]+}`, and their superscript equivalents.
+  fn new(math: &str) -> Option<Self> {
+    static SCRIPT: OnceLock<Regex> = OnceLock::new();
+    let pattern = SCRIPT.get_or_init(|| Regex::new(r"^([_^])(?:([^{])|\{([^}]+)\})$").expect("math script pattern is valid"));
+    let captures = pattern.captures(math)?;
+    let kind = if &captures[1] == "_" { Script::Subscript } else { Script::Superscript };
+    let argument = captures.get(2).or_else(|| captures.get(3)).expect("math script pattern captures its argument").as_str();
+    Some(Self {
+      kind,
+      argument: argument.into(),
+      braced: captures.get(3).is_some(),
+      control_word: ends_control_word(argument),
+    })
+  }
+}
+
+/// Same-kind script arguments pending emission during one character-conversion call.
+#[derive(Default)]
+struct ScriptRun {
+  kind: Option<Script>,
+  argument: String,
+  braced: bool,
+  control_word: bool,
+}
+
+impl ScriptRun {
+  /// Append a classified mapping, closing the preceding run when the script kind changes.
+  fn append(&mut self, latex: &mut String, script: &MathScript, macrospacer: bool) {
+    if self.kind != Some(script.kind) {
+      self.flush(latex, false);
+      self.kind = Some(script.kind);
+      self.braced = script.braced;
+    } else {
+      // Multiple arguments need one enclosing group even if their individual mappings were unbraced.
+      self.braced = true;
+    }
+    if self.control_word && script.argument.starts_with(|character: char| character.is_ascii_alphabetic()) {
+      self.argument.push_str("{}");
+    }
+    self.argument.push_str(&script.argument);
+    if macrospacer {
+      self.argument.push('\0');
+    }
+    self.control_word = script.control_word && !macrospacer;
+  }
+
+  /// Emit and clear the run, retaining the existing single-token unbracing policy on exit to text.
+  fn flush(&mut self, latex: &mut String, unbrace_single: bool) {
+    let Some(kind) = self.kind.take() else { return };
+    let braced = self.braced && !(unbrace_single && self.argument.encode_utf16().count() == 1 && !self.argument.chars().any(is_line_terminator));
+    latex.push(kind.marker());
+    if braced {
+      latex.push('{');
+    }
+    latex.push_str(&self.argument);
+    if braced {
+      latex.push('}');
+    }
+    self.argument.clear();
+    self.control_word = false;
+  }
 }
 
 /// Selects the Unicode mapping table and mode-specific conversion policies.
@@ -431,6 +467,7 @@ pub enum ConversionMode {
 /// A Unicode-to-TeX map with its selected conversion policy.
 pub struct Transform {
   map: CharMap,
+  math_scripts: IndexMap<String, MathScript>,
   mode: ConversionMode,
 }
 
@@ -492,18 +529,53 @@ impl Transform {
         map.insert(unicode.nfd().collect(), entry);
       }
     }
-    // Mark mappings that need a separator after a TeX control word.
-    for entry in map.values_mut() {
+    let mut math_scripts = IndexMap::new();
+    // Classify final math mappings once, including package layers and custom overrides.
+    for (unicode, entry) in &mut map {
+      if let Some(script) = entry.math.as_deref().and_then(MathScript::new) {
+        math_scripts.insert(unicode.clone(), script);
+      }
       if entry.combining || entry.text.as_deref().is_some_and(ends_control_word) {
         entry.macrospacer = true;
       }
     }
-    Ok(Self { map, mode })
+    Ok(Self { map, math_scripts, mode })
   }
 
   /// Create a translation context that borrows this map and owns its options.
   pub fn with_options(&self, options: TranslateOptions) -> Translation<'_> {
     Translation { transform: self, options, packages: IndexSet::new() }
+  }
+
+  /// Identify simple Unicode script mappings for grouping before HTML title-case inference.
+  ///
+  /// Minimal output, ASCII overrides, commands and mappings requiring packages retain normal conversion.
+  pub(crate) fn script_mapping(&self, character: char) -> Option<(&'static str, &str)> {
+    if self.mode == ConversionMode::Minimal || character.is_ascii() {
+      return None;
+    }
+    let key = character.to_string();
+    let entry = self.map.get(&key)?;
+    if entry.alt.as_ref().is_some_and(|packages| !packages.is_empty()) {
+      return None;
+    }
+    for (prefix, kind) in [("\\textsubscript{", Script::Subscript), ("\\textsuperscript{", Script::Superscript)] {
+      let argument = entry.text.as_deref().and_then(|value| value.strip_prefix(prefix)).and_then(|value| value.strip_suffix('}')).or_else(|| {
+        // A custom text mapping takes precedence over its math fallback.
+        if entry.get(Mode::Text).is_some() {
+          None
+        } else {
+          self.math_scripts.get(&key).filter(|script| script.kind == kind).map(|script| script.argument.as_str())
+        }
+      });
+      if let Some(argument) = argument
+        && !argument.is_empty()
+        && argument.chars().all(|character| character.is_alphanumeric() || matches!(character, '+' | '-' | '=' | '(' | ')'))
+      {
+        return Some((prefix, argument));
+      }
+    }
+    None
   }
 
   /// Apply creator-mode grouping or retain a marker for later control-word spacing.
@@ -711,10 +783,12 @@ impl Translation<'_> {
       (Mode::Text, false) => "$",
     };
     let mut latex = String::new();
+    let mut script = ScriptRun::default();
     // ccc = combining character code(s)
     // Capture either the special tie sequence, a base plus combining character codes, or one character.
     for unit in Chars(&text.nfd().collect::<String>()) {
       let matched = unit.matched();
+      let math_script = self.transform.math_scripts.get(matched);
       let mapped = match unit {
         Char::Single(single) => self.transform.map.get(single).cloned(),
         Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
@@ -754,31 +828,28 @@ impl Translation<'_> {
       let switched = mapped.get(mode).is_none();
       if switched {
         // A mapping absent from the current mode requires switching before appending it.
+        script.flush(&mut latex, mode == Mode::Math);
         mode = mode.other();
         latex.push_str(delimiter(mode));
-      }
-      // if we just switched out of math mode, and there's a lone sup/sub at the end, unpack it.
-      // The extra option brace is for when we're not in bracemath mode (see switchTo)
-      // This undo is limited to a trailing single-character script to keep ordinary groups intact.
-      if switched && mode == Mode::Text {
-        unpack_trailing_sub_or_superscript(&mut latex);
       }
       // macrospacer \0 clean up below
       // A mapping may have no representation in the final active mode; skip that unit.
       let Some(text) = mapped.get(mode) else {
         continue;
       };
-      latex.push_str(&self.transform.braceorspace(mode, text, mapped.macrospacer));
-      // only try to merge sup/sub if we were already in math mode, because if we were previously in text mode, testing for _^ is tricky.
-      // Merge adjacent scripts only when no mode transition makes their grouping ambiguous.
-      if !switched && mode == Mode::Math {
-        merge_adjacent_sub_or_superscripts(&mut latex);
+      if mode == Mode::Math && let Some(math_script) = math_script {
+        script.append(&mut latex, math_script, mapped.macrospacer);
+      } else {
+        // Ordinary math or text mappings end the active script without inspecting emitted TeX.
+        script.flush(&mut latex, false);
+        latex.push_str(&self.transform.braceorspace(mode, text, mapped.macrospacer));
       }
       if let Some(packages) = mapped.alt {
         // Report packages required for the selected alternate mapping to the caller.
         self.packages.extend(packages);
       }
     }
+    script.flush(&mut latex, false);
     // might still be in math mode at the end
     if mode == Mode::Math {
       latex.push_str(delimiter(Mode::Text));
@@ -847,6 +918,8 @@ mod tests {
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
       (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
       (ConversionMode::Minimal, "ñ", "ñ"),
+      (ConversionMode::BibLaTeX, "O\u{2087}\u{208b}\u{2093}", "O$_{7-x}$"),
+      (ConversionMode::BibTeX, "O\u{2077}\u{207b}\u{2071} test", "O$^{7-i}$ test"),
     ] {
       assert_eq!(Transform::new(mode, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex(input), expected);
     }
@@ -985,22 +1058,46 @@ mod tests {
     assert_eq!(replace_macro_spacers("\0\0 "), "{} ");
   }
 
-  /// Merge only adjacent same-marker scripts whose arguments are each one Unicode letter or number.
+  /// Merge classified braced and unbraced mappings, leaving other math expressions opaque.
   #[test]
-  fn adjacent_single_character_scripts() {
-    for (input, expected) in [
-      ("x^{a}^{b}", "x^{ab}"),
-      ("x_{1}_{2}", "x_{12}"),
-      ("x^{é}^{β}", "x^{éβ}"),
-      ("x^{\\alpha}^{b}", "x^{\\alpha}^{b}"),
-      ("x^{a}^{bc}", "x^{a}^{bc}"),
-      ("x_{a}^{b}", "x_{a}^{b}"),
-      ("x^{a}^{b}\n", "x^{a}^{b}\n"),
+  fn classified_script_mappings() {
+    for (first, second, expected) in [
+      ("^a", "^{b}", "^{ab}"),
+      ("_a", "_{b}", "_{ab}"),
+      ("^{a}", "^b", "^{ab}"),
+      ("_{7-}", "_x", "_{7-x}"),
+      ("^{ab}", "^c", "^{abc}"),
+      ("^{é}", "^β", "^{éβ}"),
+      ("^{\\alpha}", "^b", "^{\\alpha{}b}"),
+      ("^{\\alpha}", "^{\\beta}", "^{\\alpha\\beta}"),
+      ("^{a}", "_{b}", "^{a}_{b}"),
+      ("^a", "_b", "^a_b"),
+      ("^{\\frac{a}{b}}", "^c", "^{\\frac{a}{b}}^c"),
+      ("^{}", "^b", "^{}^b"),
+      ("^{a}tail", "^b", "^{a}tail^b"),
+      ("^ab", "^c", "^ab^c"),
+      ("^a\n", "^b", "^a\n^b"),
     ] {
-      let mut latex = input.to_string();
-      merge_adjacent_sub_or_superscripts(&mut latex);
-      assert_eq!(latex, expected);
+      let charmap = [("x".into(), TeX::in_mode(Mode::Math, first.into())), ("y".into(), TeX::in_mode(Mode::Math, second.into()))].into_iter().collect();
+      let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+      assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("xy"), format!("${expected}$"));
     }
+  }
+
+  /// Preserve command boundaries when consecutive mapped characters contribute script arguments.
+  #[test]
+  fn mapped_script_commands() {
+    let charmap = [
+      ("x".into(), TeX { math: Some("^{\\alpha}".into()), ..TeX::default() }),
+      ("y".into(), TeX { math: Some("^{b}".into()), ..TeX::default() }),
+      ("z".into(), TeX { math: Some("^{\\beta}".into()), ..TeX::default() }),
+      ("v".into(), TeX { math: Some("\\verb|}|".into()), ..TeX::default() }),
+    ]
+    .into_iter()
+    .collect();
+    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("xyz"), "$^{\\alpha{}b\\beta}$");
+    assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("vxy"), "$\\verb|}|^{\\alpha{}b}$");
   }
 
   /// Recognize grouped accents while rejecting line breaks and trailing text.
@@ -1014,13 +1111,34 @@ mod tests {
     }
   }
 
-  /// Unwrap only one-unit braced scripts immediately before a math closing delimiter.
+  /// End script runs on kind changes, ordinary math, text transitions and conversion-call boundaries.
   #[test]
-  fn unpack_trailing_sub_or_superscript_cases() {
-    for (input, expected) in [("x^{a}$", "x^a$"), ("x_{é}$}", "x_é$}"), ("x^{𝒜}$", "x^{𝒜}$"), ("x^{ab}$", "x^{ab}$"), ("x^{a}\n$", "x^{a}\n$"), ("x^{a}$\n", "x^{a}$\n")] {
-      let mut latex = input.to_string();
-      unpack_trailing_sub_or_superscript(&mut latex);
-      assert_eq!(latex, expected);
+  fn script_run_boundaries() {
+    let charmap = [
+      ("x".into(), TeX::in_mode(Mode::Math, "^a".into())),
+      ("y".into(), TeX::in_mode(Mode::Math, "_{b}".into())),
+      ("z".into(), TeX::in_mode(Mode::Math, "+".into())),
+      ("t".into(), TeX::in_mode(Mode::Text, "t".into())),
+    ]
+    .into_iter()
+    .collect();
+    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mut converter = transform.with_options(TranslateOptions::default());
+    for (input, expected) in [("xx", "$^{aa}$"), ("xyx", "$^a_{b}^a$"), ("xzx", "$^a+^a$"), ("xtx", "$^a$t$^a$"), ("x", "$^a$")] {
+      assert_eq!(converter.tolatex(input), expected);
+    }
+  }
+
+  /// Preserve single-token unbracing on exit to text without reparsing emitted output.
+  #[test]
+  fn single_script_on_math_exit() {
+    for (argument, expected) in [("a", "^a"), ("é", "^é"), ("𝒜", "^{𝒜}"), ("ab", "^{ab}"), ("\\alpha", "^{\\alpha}"), ("\n", "^{\n}")] {
+      let charmap = [("x".into(), TeX::in_mode(Mode::Math, format!("^{{{argument}}}")))].into_iter().collect();
+      let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+      for bracemath in [false, true] {
+        let actual = transform.with_options(TranslateOptions { bracemath, ..TranslateOptions::default() }).tolatex("x ");
+        assert_eq!(actual, if bracemath { format!("{{${expected}$}} ") } else { format!("${expected}$ ") });
+      }
     }
   }
 

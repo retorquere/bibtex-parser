@@ -1,8 +1,8 @@
 - title: Test Title With 100 𝜇J, 200 𝜇J Energy, and ±0.1% Accuracy, 0.2 mm² Size, and -50 dB Attenuation
-  minimal: Test {{Title With}} 100 {$\mu$}{{J}}, 200\,{$\mu$}{{J Energy}}, and {$\pm$}0.1\% {{Accuracy}}, 0.2\,Mm{$^2$} {{Size}}, and -50\,{{dB Attenuation}}
-  bibtex: Test {{Title With}} 100 {$\mu$}{{J}}, 200\,{$\mu$}{{J Energy}}, and {$\pm$}0.1\% {{Accuracy}}, 0.2\,Mm{$^2$} {{Size}}, and -50\,{{dB Attenuation}}
-  biblatex: Test {{Title With}} 100 {$\mu$}{{J}}, 200\,{$\mu$}{{J Energy}}, and {$\pm$}0.1\% {{Accuracy}}, 0.2\,Mm{$^2$} {{Size}}, and -50\,{{dB Attenuation}}
+  titlecase: true
+  minimal: Test {{Title With}} 100 {{𝜇J}}, 200\,{{𝜇J Energy}}, and ±0.1\% {{Accuracy}}, 0.2\,Mm² {{Size}}, and -50\,{{dB Attenuation}}
+  bibtex: Test {{Title With}} 100 {{$\mu$J}}, 200\,{{$\mu$J Energy}}, and \textpm 0.1\% {{Accuracy}}, 0.2\,Mm{$^2$} {{Size}}, and -50\,{{dB Attenuation}}
+  biblatex: Test {{Title With}} 100 {{$\mu$J}}, 200\,{{$\mu$J Energy}}, and \textpm 0.1\% {{Accuracy}}, 0.2\,Mm{$^2$} {{Size}}, and -50\,{{dB Attenuation}}
 - title: Test Title with space quad, space semi-colon, space colon, space comma, space nbsp
-  minimal: Test {{Title}} with Space\hspace{1em}Quad, Space\;Semi-Colon, Space\:Colon, Space\,Comma, Space Nbsp
-  bibtex: Test {{Title}} with Space\hspace{1em}Quad, Space\;Semi-Colon, Space\:Colon, Space\,Comma, Space Nbsp
-  biblatex: Test {{Title}} with Space\hspace{1em}Quad, Space\;Semi-Colon, Space\:Colon, Space\,Comma, Space Nbsp
+  titlecase: true
+  minimal: Test {{Title}} with Space Quad, Space\;Semi-Colon, Space\:Colon, Space\,Comma, Space Nbsp

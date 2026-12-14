@@ -20,6 +20,8 @@
     "test": "cargo xtask test",
     "test:bibtex-parser": "node --test test/run.js",
     "test:unicode-mappings": "node --test test/unicode2latex.js test/unicode2latex-api.js",
+    "test:unicode2latex": "node --test test/unicode2latex-fixtures.js",
+    "init:unicode2latex-fixtures": "node test/generate-unicode2latex-expected.js",
     "test:release": "cargo xtask test-release",
     "test:rust": "cargo xtask test-rust",
     "list": "tar tvf $(npm pack)",

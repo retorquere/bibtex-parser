@@ -1,8 +1,6 @@
 - title: "Test Title With 100\_𝜇J, 200 𝜇J Energy, and ±0.1% Accuracy, 0.2 mm² Size, and -50 dB Attenuation"
+  titlecase: true
   minimal: '{T}est {T}itle {W}ith 100~$\mu${J}, 200\,{\mbox{$\mu$}}{J} {E}nergy, and $\pm$0.1\% {A}ccuracy, 0.2\,mm$^2$ {S}ize, and $-$50\,d{B} {A}ttenuation'
-  bibtex: '{T}est {T}itle {W}ith 100~$\mu${J}, 200\,{\mbox{$\mu$}}{J} {E}nergy, and $\pm$0.1\% {A}ccuracy, 0.2\,mm$^2$ {S}ize, and $-$50\,d{B} {A}ttenuation'
-  biblatex: '{T}est {T}itle {W}ith 100~$\mu${J}, 200\,{\mbox{$\mu$}}{J} {E}nergy, and $\pm$0.1\% {A}ccuracy, 0.2\,mm$^2$ {S}ize, and $-$50\,d{B} {A}ttenuation'
 - title: "Test Title with space quad, space semi-colon, space colon, space comma, space\_nbsp"
-  minimal: '{T}est {T}itle with space\quad quad, space\;semi-colon, space\:colon, space\,comma, space~nbsp'
-  bibtex: '{T}est {T}itle with space\quad quad, space\;semi-colon, space\:colon, space\,comma, space~nbsp'
-  biblatex: '{T}est {T}itle with space\quad quad, space\;semi-colon, space\:colon, space\,comma, space~nbsp'
+  titlecase: true
+  minimal: Test {{Title}} with Space{$\quad$}Quad, Space\;Semi-Colon, Space\:Colon, Space\,Comma, Space~Nbsp

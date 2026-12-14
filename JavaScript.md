@@ -83,6 +83,32 @@ Supported style options:
 - `'biblatex'` – Modern BibLaTeX style
 - `'bibtex'` – Classic BibTeX style
 
+For formatted title text, `HTMLConverter` handles HTML or pseudo-HTML, title casing,
+case protection, quote preferences, and package hints:
+
+```js
+import { HTMLConverter } from '@retorquere/bibtex-parser'
+
+const converter = new HTMLConverter({ mode: 'bibtex', braceProtection: true })
+const result = converter.tolatex('a <i>formatted</i> title', { applyCaseProtection: true })
+console.log(result.latex, result.packages)
+```
+
+Set `html: true` to accept full HTML; by default only the restricted pseudo-HTML
+subset is interpreted. Malformed HTML5 nesting recovery is not supported.
+
+Text inside `<sub>` and `<sup>` is never title-cased. In BibTeX and BibLaTeX
+modes, consecutive Unicode subscript or superscript characters are grouped into
+one argument; for example, `O₇₋ₓ` becomes `O{\textsubscript{7-x}}` with case
+protection enabled.
+
+In minimal mode, set `bibtex: true` to use BibTeX markup commands while retaining
+minimal Unicode mappings. The default is `bibtex: false` (BibLaTeX markup).
+
+```js
+const converter = new HTMLConverter({ mode: 'minimal', bibtex: true })
+```
+
 ## API Reference
 
 The package exports the following functions and types:

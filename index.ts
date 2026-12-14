@@ -1,5 +1,5 @@
 /** @module @retorquere/bibtex-parser */
-import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsTransform, replace_macro_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
+import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsHtmlConverter, JsTransform, replace_macro_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
 import englishDefaults from './data/english.json' with { type: 'json' }
 import biblatexTable from './data/unicode2latex/biblatex.json' with { type: 'json' }
 import bibtexTable from './data/unicode2latex/bibtex.json' with { type: 'json' }
@@ -438,6 +438,49 @@ export class Transform {
     if (options.packages) {
       for (const name of result.packages) options.packages.add(name)
     }
+
     return result.latex
+  }
+}
+
+/** Persistent settings for HTML-to-LaTeX conversion. */
+export interface HTMLConverterPreferences {
+  mode?: 'minimal' | 'bibtex' | 'biblatex'
+  /** Select BibTeX rather than BibLaTeX markup commands; defaults to true only in bibtex mode. */
+  bibtex?: boolean
+  braceProtection?: boolean
+  quotes?: string
+  mappings?: MapOptions
+}
+
+/** Per-conversion settings; title casing defaults to true when case protection is enabled. */
+export interface HTMLConverterOptions {
+  html?: boolean
+  applyCaseProtection?: boolean
+  applyTitleCase?: boolean
+  creator?: boolean
+  commandspacers?: boolean
+}
+
+/** Converted LaTeX and its required package hints. */
+export interface HTMLConverterResult {
+  latex: string
+  raw: boolean
+  packages: string[]
+}
+
+/** Convert HTML or restricted pseudo-HTML to LaTeX. */
+export class HTMLConverter {
+  #converter: JsHtmlConverter
+
+  /** Configure the output mode, mappings, case protection, and quotation delimiters. */
+  constructor(preferences: HTMLConverterPreferences = {}) {
+    const mode = preferences.mode ?? 'biblatex'
+    this.#converter = new JsHtmlConverter(mode, preferences.bibtex ?? (mode === 'bibtex'), preferences.braceProtection ?? false, preferences.quotes ?? '', preferences.mappings ?? {})
+  }
+
+  /** Convert one fragment, returning the LaTeX and package hints for that call. */
+  tolatex(source: string, options: HTMLConverterOptions = {}): HTMLConverterResult {
+    return this.#converter.translate(source, options.html ?? false, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.commandspacers ?? false) as HTMLConverterResult
   }
 }

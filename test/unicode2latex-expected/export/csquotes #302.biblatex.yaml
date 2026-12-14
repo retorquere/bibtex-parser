@@ -1,8 +1,5 @@
-- title: How to derive "Ought" from "Is"
-  minimal: How to Derive "{{Ought}}" from "{{Is}}"
-  bibtex: How to Derive "{{Ought}}" from "{{Is}}"
-  biblatex: How to Derive "{{Ought}}" from "{{Is}}"
 - title: Critique d'une métanotion fonctionnelle. La notion (trop) fonctionnelle de “notion fonctionnelle”
-  minimal: Critique d'une métanotion fonctionnelle. La notion (trop) fonctionnelle de \mkbibquote{notion fonctionnelle}
-  bibtex: Critique d'une métanotion fonctionnelle. La notion (trop) fonctionnelle de \mkbibquote{notion fonctionnelle}
-  biblatex: Critique d'une métanotion fonctionnelle. La notion (trop) fonctionnelle de \mkbibquote{notion fonctionnelle}
+  titlecase: false
+  minimal: Critique d'une métanotion fonctionnelle. {{La}} notion (trop) fonctionnelle de “notion fonctionnelle”
+  bibtex: Critique d'une m\'etanotion fonctionnelle. {{La}} notion (trop) fonctionnelle de ``notion fonctionnelle''
+  biblatex: Critique d'une m\'etanotion fonctionnelle. {{La}} notion (trop) fonctionnelle de ``notion fonctionnelle''

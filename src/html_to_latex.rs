@@ -148,6 +148,7 @@ enum Fragment {
 struct Builder<'a> {
   preferences: &'a HtmlConverterPreferences,
   options: &'a HtmlConverterOptions,
+  transform: &'a Transform,
   // Title-case the text as a whole; each fragment's offset locates its cased text.
   title: String,
   sentence_start: bool,
@@ -171,7 +172,7 @@ static LINE_BREAKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\\\)+\n\
 static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
 static TRAILING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n*\\par\n*$").unwrap());
 static LEADING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\n*\\par\n*").unwrap());
-static PSEUDO_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?)([^<>]*)>").unwrap());
+static PSEUDO_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?)([^<>]*)>|<").unwrap());
 
 impl HtmlConverter {
   /// Build maps once. Invalid mapping preferences are returned to the caller.
@@ -188,9 +189,11 @@ impl HtmlConverter {
     let source = replace_quotes(source, &self.preferences.quotes)?;
     let source = if options.html { source } else { escape_pseudo_html(&source) };
     let dom = tl::parse(&source, ParserOptions::default()).map_err(|error| format!("HTML parsing failed: {error:?}"))?;
+    let transform = if options.creator { &self.creator } else { &self.text };
     let mut builder = Builder {
       preferences: &self.preferences,
       options: &options,
+      transform,
       title: String::new(),
       sentence_start: true,
     };
@@ -202,7 +205,6 @@ impl HtmlConverter {
       root.children.extend(builder.fragment(handle, dom.parser(), false, true));
     }
     let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
-    let transform = if options.creator { &self.creator } else { &self.text };
     let translation = transform.with_options(TranslateOptions {
       bracemath: true,
       preservemacrospacers: true,
@@ -234,13 +236,14 @@ impl HtmlConverter {
   }
 }
 
-/// Escape entities and tags outside the pseudo-HTML allowlist before parsing.
+/// Escape entities, literal angle brackets and tags outside the pseudo-HTML allowlist before parsing.
 fn escape_pseudo_html(source: &str) -> String {
-  // Preserve unsupported tags and entities as text instead of interpreting them as HTML.
+  // Escape unmatched opening brackets too, so they cannot swallow a following valid tag.
   let source = source.replace('&', "&amp;");
   PSEUDO_TAG
     .replace_all(&source, |captures: &Captures<'_>| {
-      let body = &captures[2];
+      let Some(body) = captures.get(2) else { return "&lt;".to_string() };
+      let body = body.as_str();
       let end = body.find(|character: char| character.is_whitespace()).unwrap_or(body.len());
       let name = &body[..end];
       if ["pre", "emphasis", "span", "nc", "sc", "i", "b", "sup", "sub", "script"].iter().any(|allowed| name.eq_ignore_ascii_case(allowed)) {
@@ -451,8 +454,45 @@ impl Builder<'_> {
     vec![Fragment::Element(element)]
   }
 
-  /// Append text, inferring protected words and accumulating whole-title context.
-  fn text(&mut self, children: &mut Vec<Fragment>, mut text: &str, protected: bool, title_case: bool) {
+  /// Group consecutive Unicode scripts before inferring case protection or title casing.
+  fn text(&mut self, children: &mut Vec<Fragment>, text: &str, protected: bool, title_case: bool) {
+    let mut characters = text.char_indices().peekable();
+    let mut start = 0;
+    while let Some((offset, character)) = characters.next() {
+      let Some((prefix, argument)) = self.transform.script_mapping(character) else { continue };
+      let mut value = argument.to_string();
+      let mut end = offset + character.len_utf8();
+      let mut count = 1;
+      while let Some(&(offset, character)) = characters.peek() {
+        let Some((next_prefix, argument)) = self.transform.script_mapping(character) else { break };
+        // Switching between subscript and superscript starts a separate argument.
+        if next_prefix != prefix {
+          break;
+        }
+        value.push_str(argument);
+        end = offset + character.len_utf8();
+        count += 1;
+        characters.next();
+      }
+      // Isolated scripts keep their existing character mapping and output mode.
+      if count == 1 {
+        continue;
+      }
+      self.normal_text(children, &text[start..offset], protected, title_case);
+      let mut script = Element {
+        prefix: prefix.into(),
+        suffix: "}".into(),
+        ..Element::default()
+      };
+      self.plain(&mut script.children, &value, false);
+      children.push(Fragment::Element(script));
+      start = end;
+    }
+    self.normal_text(children, &text[start..], protected, title_case);
+  }
+
+  /// Append non-script text, inferring protected words and accumulating whole-title context.
+  fn normal_text(&mut self, children: &mut Vec<Fragment>, mut text: &str, protected: bool, title_case: bool) {
     // Do not infer more case-protected words when protection is disabled or
     // an ancestor already protects this text.
     if !self.options.case_protection || protected {
@@ -664,6 +704,36 @@ mod tests {
       ..HtmlConverterOptions::default()
     };
     assert_eq!(converter.tolatex("the lord of the rings", options).unwrap().latex, "the Lord of the Rings");
+  }
+
+  /// Preserve literal less-than signs before protected markup, including at the end of input.
+  #[test]
+  fn literal_less_than_before_protected_markup() {
+    let options = HtmlConverterOptions {
+      case_protection: true,
+      ..HtmlConverterOptions::default()
+    };
+    assert_eq!(bibtex("1< <span class=\"nocase\">i</span>> Z", options.clone()).latex, "1{$<$} {{i}}{$>$} Z");
+    assert_eq!(bibtex("<nc>i</nc> < tail <", options).latex, "{{i}} {$<$} Tail {$<$}");
+  }
+
+  /// Group Unicode script runs without title-casing their contents or protecting an initial base letter.
+  #[test]
+  fn consecutive_unicode_scripts() {
+    let options = HtmlConverterOptions {
+      case_protection: true,
+      ..HtmlConverterOptions::default()
+    };
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::BibTeX,
+      bibtex: true,
+      brace_protection: true,
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    assert_eq!(converter.tolatex("O\u{2087}\u{208b}\u{2093} test", options.clone()).unwrap().latex, "O{\\textsubscript{7-x}} Test");
+    assert_eq!(converter.tolatex("O\u{2077}\u{207b}\u{2071} test", options.clone()).unwrap().latex, "O{\\textsuperscript{7-i}} Test");
+    assert_eq!(converter.tolatex("O<sub><i>abc</i></sub> <sup>def</sup> test", options).unwrap().latex, "O{\\textsubscript{{\\emph{abc}}}} {\\textsuperscript{def}} Test");
   }
 
   /// Select creator grouping and avoid extra math braces inside protected text.

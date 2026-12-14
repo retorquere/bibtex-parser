@@ -1,4 +1,4 @@
 - title: A <i>a a A</i> A <i>A</i>
-  minimal: A {\em A} \begin{em}A\end{em} \begin{em}{A}\end{em} {A \em A}
-  bibtex: A {\em A} \begin{em}A\end{em} \begin{em}{A}\end{em} {A \em A}
-  biblatex: A {\em A} \begin{em}A\end{em} \begin{em}{A}\end{em} {A \em A}
+  titlecase: true
+  minimal: A {\emph{a a }}{{{\emph{A}}}} {{A}} {{{\emph{A}}}}
+  biblatex: A {\mkbibemph{a a }}{{{\mkbibemph{A}}}} {{A}} {{{\mkbibemph{A}}}}

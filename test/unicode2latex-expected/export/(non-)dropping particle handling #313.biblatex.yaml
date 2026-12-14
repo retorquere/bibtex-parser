@@ -1,212 +1,174 @@
-- title: <span class="nocase">(Aubignac) (François Hédelin, abbé d')</span>
-  minimal: '{{(Aubignac) (François Hédelin, abbé d'')}}'
-  bibtex: '{{(Aubignac) (François Hédelin, abbé d'')}}'
-  biblatex: '{{(Aubignac) (François Hédelin, abbé d'')}}'
-- title: <span class="nocase">(abbé d' Aubignac) (François Hédelin)</span>
-  minimal: '{{(abbé d'' Aubignac) (François Hédelin)}}'
-  bibtex: '{{(abbé d'' Aubignac) (François Hédelin)}}'
-  biblatex: '{{(abbé d'' Aubignac) (François Hédelin)}}'
 - title: 'Reading HLA Hart''s: <i>The Concept of Law</i>'
-  minimal: 'Reading {{HLA Hart}}''s: {{{\emph{The Concept}}}}{\emph{ of }}{{{\emph{Law}}}}'
+  titlecase: true
+  minimal: 'Reading {{HLA Hart}}''s: {{{\mkbibemph{The Concept}}}}{\mkbibemph{ of }}{{{\mkbibemph{Law}}}}'
   bibtex: 'Reading {{HLA Hart}}''s: {{{\emph{The Concept}}}}{\emph{ of }}{{{\emph{Law}}}}'
-  biblatex: 'Reading {{HLA Hart}}''s: {{{\emph{The Concept}}}}{\emph{ of }}{{{\emph{Law}}}}'
-- title: Citations, Out of the Box
-  minimal: Citations, {{Out}} of the {{Box}}
-  bibtex: Citations, {{Out}} of the {{Box}}
-  biblatex: Citations, {{Out}} of the {{Box}}
 - title: Bugreports_ApostropheOnParticle
+  titlecase: true
   minimal: Bugreports\_{{ApostropheOnParticle}}
-  bibtex: Bugreports\_{{ApostropheOnParticle}}
-  biblatex: Bugreports\_{{ApostropheOnParticle}}
 - title: Bugreports_AsmJournals
+  titlecase: true
   minimal: Bugreports\_{{AsmJournals}}
-  bibtex: Bugreports\_{{AsmJournals}}
-  biblatex: Bugreports\_{{AsmJournals}}
 - title: Bugreports_DemoPageFullCiteCruftOnSubsequent
+  titlecase: true
   minimal: Bugreports\_{{DemoPageFullCiteCruftOnSubsequent}}
-  bibtex: Bugreports\_{{DemoPageFullCiteCruftOnSubsequent}}
-  biblatex: Bugreports\_{{DemoPageFullCiteCruftOnSubsequent}}
+  author:
+    - name: U.S. Bureau of the Census
+  authors: '{U.S. Bureau of the Census}'
 - title: Bugreports_DuplicateSpaces
+  titlecase: true
   minimal: Bugreports\_{{DuplicateSpaces}}
-  bibtex: Bugreports\_{{DuplicateSpaces}}
-  biblatex: Bugreports\_{{DuplicateSpaces}}
 - title: Bugreports_DuplicateSpaces3
+  titlecase: true
   minimal: Bugreports\_{{DuplicateSpaces3}}
-  bibtex: Bugreports\_{{DuplicateSpaces3}}
-  biblatex: Bugreports\_{{DuplicateSpaces3}}
 - title: Bugreports_GreekStyleProblems
+  titlecase: true
   minimal: Bugreports\_{{GreekStyleProblems}}
-  bibtex: Bugreports\_{{GreekStyleProblems}}
-  biblatex: Bugreports\_{{GreekStyleProblems}}
 - title: Bugreports_parseName
+  titlecase: true
   minimal: Bugreports\_{{parseName}}
-  bibtex: Bugreports\_{{parseName}}
-  biblatex: Bugreports\_{{parseName}}
 - title: Bugreports_ProcessorHang1
+  titlecase: true
   minimal: Bugreports\_{{ProcessorHang1}}
-  bibtex: Bugreports\_{{ProcessorHang1}}
-  biblatex: Bugreports\_{{ProcessorHang1}}
 - title: Bugreports_YearSuffixInHarvard1
+  titlecase: true
   minimal: Bugreports\_{{YearSuffixInHarvard1}}
-  bibtex: Bugreports\_{{YearSuffixInHarvard1}}
-  biblatex: Bugreports\_{{YearSuffixInHarvard1}}
+  author:
+    - name: Africa News
+  authors: '{Africa News}'
 - title: Decorations_AndTermUnaffectedByNameDecorations
+  titlecase: true
   minimal: Decorations\_{{AndTermUnaffectedByNameDecorations}}
-  bibtex: Decorations\_{{AndTermUnaffectedByNameDecorations}}
-  biblatex: Decorations\_{{AndTermUnaffectedByNameDecorations}}
 - title: Disambiguate_CitationLabelInData
+  titlecase: true
   minimal: Disambiguate\_{{CitationLabelInData}}
-  bibtex: Disambiguate\_{{CitationLabelInData}}
-  biblatex: Disambiguate\_{{CitationLabelInData}}
 - title: Disambiguate_FailWithYearSuffix
+  titlecase: true
   minimal: Disambiguate\_{{FailWithYearSuffix}}
-  bibtex: Disambiguate\_{{FailWithYearSuffix}}
-  biblatex: Disambiguate\_{{FailWithYearSuffix}}
+  author:
+    - name: Caritas Europa
+    - name: JRS-Europe
+  authors: '{Caritas Europa} and {JRS-Europe}'
 - title: Disambiguate_YearCollapseWithInstitution
+  titlecase: true
   minimal: Disambiguate\_{{YearCollapseWithInstitution}}
-  bibtex: Disambiguate\_{{YearCollapseWithInstitution}}
-  biblatex: Disambiguate\_{{YearCollapseWithInstitution}}
 - title: Display_SecondFieldAlignMigratePunctuation
+  titlecase: true
   minimal: Display\_{{SecondFieldAlignMigratePunctuation}}
-  bibtex: Display\_{{SecondFieldAlignMigratePunctuation}}
-  biblatex: Display\_{{SecondFieldAlignMigratePunctuation}}
-- title: Norm and Action. A Logical Enquiry
-  minimal: Norm and {{Action}}. {{A Logical Enquiry}}
-  bibtex: Norm and {{Action}}. {{A Logical Enquiry}}
-  biblatex: Norm and {{Action}}. {{A Logical Enquiry}}
 - title: Group_ComplexNesting
+  titlecase: true
   minimal: Group\_{{ComplexNesting}}
-  bibtex: Group\_{{ComplexNesting}}
-  biblatex: Group\_{{ComplexNesting}}
 - title: Integration_DuplicateItem
+  titlecase: true
   minimal: Integration\_{{DuplicateItem}}
-  bibtex: Integration\_{{DuplicateItem}}
-  biblatex: Integration\_{{DuplicateItem}}
-- title: '"I Have a Dream" : The quotations of Martin Luther King JR'
-  minimal: '"{{I}} Have a Dream" : The Quotations of {{Martin Luther King JR}}'
-  bibtex: '"{{I}} Have a Dream" : The Quotations of {{Martin Luther King JR}}'
-  biblatex: '"{{I}} Have a Dream" : The Quotations of {{Martin Luther King JR}}'
 - title: Magic_CapitalizeFirstOccurringNameParticle
+  titlecase: true
   minimal: Magic\_{{CapitalizeFirstOccurringNameParticle}}
-  bibtex: Magic\_{{CapitalizeFirstOccurringNameParticle}}
-  biblatex: Magic\_{{CapitalizeFirstOccurringNameParticle}}
 - title: Magic_NameParticle
+  titlecase: true
   minimal: Magic\_{{NameParticle}}
-  bibtex: Magic\_{{NameParticle}}
-  biblatex: Magic\_{{NameParticle}}
 - title: Magic_SuppressDuplicateVariableRendering
+  titlecase: true
   minimal: Magic\_{{SuppressDuplicateVariableRendering}}
-  bibtex: Magic\_{{SuppressDuplicateVariableRendering}}
-  biblatex: Magic\_{{SuppressDuplicateVariableRendering}}
+  author:
+    - name: Blob
+  authors: '{Blob}'
 - title: Name_ArticularNameAsSortOrder
+  titlecase: true
   minimal: Name\_{{ArticularNameAsSortOrder}}
-  bibtex: Name\_{{ArticularNameAsSortOrder}}
-  biblatex: Name\_{{ArticularNameAsSortOrder}}
 - title: Name_ArticularShortFormCommaSuffix
+  titlecase: true
   minimal: Name\_{{ArticularShortFormCommaSuffix}}
-  bibtex: Name\_{{ArticularShortFormCommaSuffix}}
-  biblatex: Name\_{{ArticularShortFormCommaSuffix}}
 - title: Name_ArticularWithComma
+  titlecase: true
   minimal: Name\_{{ArticularWithComma}}
-  bibtex: Name\_{{ArticularWithComma}}
-  biblatex: Name\_{{ArticularWithComma}}
 - title: Name_Delimiter
+  titlecase: true
   minimal: Name\_{{Delimiter}}
-  bibtex: Name\_{{Delimiter}}
-  biblatex: Name\_{{Delimiter}}
 - title: Name_FormattingOfParticles
+  titlecase: true
   minimal: Name\_{{FormattingOfParticles}}
-  bibtex: Name\_{{FormattingOfParticles}}
-  biblatex: Name\_{{FormattingOfParticles}}
 - title: Name_HyphenatedNonDroppingParticle1
+  titlecase: true
   minimal: Name\_{{HyphenatedNonDroppingParticle1}}
-  bibtex: Name\_{{HyphenatedNonDroppingParticle1}}
-  biblatex: Name\_{{HyphenatedNonDroppingParticle1}}
 - title: Name_Institution
+  titlecase: true
   minimal: Name\_{{Institution}}
-  bibtex: Name\_{{Institution}}
-  biblatex: Name\_{{Institution}}
+  author:
+    - name: Multi-National United
+  authors: '{Multi-National United}'
 - title: Name_InstitutionDecoration
+  titlecase: true
   minimal: Name\_{{InstitutionDecoration}}
-  bibtex: Name\_{{InstitutionDecoration}}
-  biblatex: Name\_{{InstitutionDecoration}}
+  author:
+    - name: São Paulo (Estado)
+  authors: '{S{\~a}o Paulo (Estado)}'
 - title: Name_MixedFormatsInitialSortOrderAllWithDecorationsEtAl
+  titlecase: true
   minimal: Name\_{{MixedFormatsInitialSortOrderAllWithDecorationsEtAl}}
-  bibtex: Name\_{{MixedFormatsInitialSortOrderAllWithDecorationsEtAl}}
-  biblatex: Name\_{{MixedFormatsInitialSortOrderAllWithDecorationsEtAl}}
 - title: Name_MultipleLiteral
+  titlecase: true
   minimal: Name\_{{MultipleLiteral}}
-  bibtex: Name\_{{MultipleLiteral}}
-  biblatex: Name\_{{MultipleLiteral}}
+  author:
+    - name: Alfred Benzon Foundation
+    - name: James Benson Foundation
+    - name: John Candy Foundation
+  authors: '{Alfred Benzon Foundation} and {James Benson Foundation} and {John Candy Foundation}'
 - title: Name_namepartAffixes
+  titlecase: true
   minimal: Name\_{{namepartAffixes}}
-  bibtex: Name\_{{namepartAffixes}}
-  biblatex: Name\_{{namepartAffixes}}
 - title: Name_ParsedDroppingParticleWithAffixes
+  titlecase: true
   minimal: Name\_{{ParsedDroppingParticleWithAffixes}}
-  bibtex: Name\_{{ParsedDroppingParticleWithAffixes}}
-  biblatex: Name\_{{ParsedDroppingParticleWithAffixes}}
 - title: Name_ParsedNonDroppingParticleWithAffixes
+  titlecase: true
   minimal: Name\_{{ParsedNonDroppingParticleWithAffixes}}
-  bibtex: Name\_{{ParsedNonDroppingParticleWithAffixes}}
-  biblatex: Name\_{{ParsedNonDroppingParticleWithAffixes}}
 - title: Name_ParsedNonDroppingParticleWithApostrophe
+  titlecase: true
   minimal: Name\_{{ParsedNonDroppingParticleWithApostrophe}}
-  bibtex: Name\_{{ParsedNonDroppingParticleWithApostrophe}}
-  biblatex: Name\_{{ParsedNonDroppingParticleWithApostrophe}}
 - title: Name_ParseNames
+  titlecase: true
   minimal: Name\_{{ParseNames}}
-  bibtex: Name\_{{ParseNames}}
-  biblatex: Name\_{{ParseNames}}
 - title: Name_ParticleCaps1
+  titlecase: true
   minimal: Name\_{{ParticleCaps1}}
-  bibtex: Name\_{{ParticleCaps1}}
-  biblatex: Name\_{{ParticleCaps1}}
 - title: Name_ParticleCaps3
+  titlecase: true
   minimal: Name\_{{ParticleCaps3}}
-  bibtex: Name\_{{ParticleCaps3}}
-  biblatex: Name\_{{ParticleCaps3}}
 - title: Name_ParticleFormatting
+  titlecase: true
   minimal: Name\_{{ParticleFormatting}}
-  bibtex: Name\_{{ParticleFormatting}}
-  biblatex: Name\_{{ParticleFormatting}}
 - title: Name_ParticlesDemoteNonDroppingNever
+  titlecase: true
   minimal: Name\_{{ParticlesDemoteNonDroppingNever}}
-  bibtex: Name\_{{ParticlesDemoteNonDroppingNever}}
-  biblatex: Name\_{{ParticlesDemoteNonDroppingNever}}
 - title: Name_WesternArticularLowercase
+  titlecase: true
   minimal: Name\_{{WesternArticularLowercase}}
-  bibtex: Name\_{{WesternArticularLowercase}}
-  biblatex: Name\_{{WesternArticularLowercase}}
 - title: Nameorder_Long
+  titlecase: true
   minimal: Nameorder\_{{Long}}
-  bibtex: Nameorder\_{{Long}}
-  biblatex: Nameorder\_{{Long}}
 - title: Position_IbidWithSuffix
+  titlecase: true
   minimal: Position\_{{IbidWithSuffix}}
-  bibtex: Position\_{{IbidWithSuffix}}
-  biblatex: Position\_{{IbidWithSuffix}}
 - title: Sort_ChangeInNameSort
+  titlecase: true
   minimal: Sort\_{{ChangeInNameSort}}
-  bibtex: Sort\_{{ChangeInNameSort}}
-  biblatex: Sort\_{{ChangeInNameSort}}
 - title: Sort_ChicagoYearSuffix1
+  titlecase: true
   minimal: Sort\_{{ChicagoYearSuffix1}}
-  bibtex: Sort\_{{ChicagoYearSuffix1}}
-  biblatex: Sort\_{{ChicagoYearSuffix1}}
+  author:
+    - firstName: Beijing
+      lastName: Zoo
+    - name: Beijing Zoo
+  authors: Zoo, Beijing and {Beijing Zoo}
 - title: Sort_FamilyOnly
+  titlecase: true
   minimal: Sort\_{{FamilyOnly}}
-  bibtex: Sort\_{{FamilyOnly}}
-  biblatex: Sort\_{{FamilyOnly}}
 - title: Sort_LeadingApostropheOnNameParticle
+  titlecase: true
   minimal: Sort\_{{LeadingApostropheOnNameParticle}}
-  bibtex: Sort\_{{LeadingApostropheOnNameParticle}}
-  biblatex: Sort\_{{LeadingApostropheOnNameParticle}}
 - title: Sort_NameParticleInNameSortFalse
+  titlecase: true
   minimal: Sort\_{{NameParticleInNameSortFalse}}
-  bibtex: Sort\_{{NameParticleInNameSortFalse}}
-  biblatex: Sort\_{{NameParticleInNameSortFalse}}
 - title: Sort_NameVariable
+  titlecase: true
   minimal: Sort\_{{NameVariable}}
-  bibtex: Sort\_{{NameVariable}}
-  biblatex: Sort\_{{NameVariable}}

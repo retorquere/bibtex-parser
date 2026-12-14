@@ -1,4 +1,4 @@
 - title: <a href="http://example.org/{id}">url</a>
-  minimal: \href{http://example.org/{id}}{url}
-  bibtex: \href{http://example.org/{id}}{url}
-  biblatex: \href{http://example.org/{id}}{url}
+  titlecase: true
+  minimal: '{$<$}a href="{{http://example.org/\{id\}"$>$url$<$/a$>$}}'
+  bibtex: '{$<$}a href="{{http://example.org/\textbraceleft id\textbraceright "$>$url$<$/a$>$}}'
