@@ -388,10 +388,10 @@ struct MathScript {
 }
 
 impl MathScript {
-  /// Recognize exactly `_[^{]` or `_{[^}]+}`, and their superscript equivalents.
+  /// Recognize exactly `_[^{}]` or `_{.+}`, and their superscript equivalents.
   fn new(math: &str) -> Option<Self> {
     static SCRIPT: OnceLock<Regex> = OnceLock::new();
-    let pattern = SCRIPT.get_or_init(|| Regex::new(r"^([_^])(?:([^{])|\{([^}]+)\})$").expect("math script pattern is valid"));
+    let pattern = SCRIPT.get_or_init(|| Regex::new(r"^([_^])(?:([^{}])|\{(.+)\})$").expect("math script pattern is valid"));
     let captures = pattern.captures(math)?;
     let kind = if &captures[1] == "_" { Script::Subscript } else { Script::Superscript };
     let argument = captures.get(2).or_else(|| captures.get(3)).expect("math script pattern captures its argument").as_str();
@@ -467,7 +467,7 @@ pub enum ConversionMode {
 /// A Unicode-to-TeX map with its selected conversion policy.
 pub struct Transform {
   map: CharMap,
-  math_scripts: IndexMap<String, MathScript>,
+  math_script: IndexMap<String, MathScript>,
   mode: ConversionMode,
 }
 
@@ -539,7 +539,7 @@ impl Transform {
         entry.macrospacer = true;
       }
     }
-    Ok(Self { map, math_scripts, mode })
+    Ok(Self { map, math_script: math_scripts, mode })
   }
 
   /// Create a translation context that borrows this map and owns its options.
@@ -565,7 +565,7 @@ impl Transform {
         if entry.get(Mode::Text).is_some() {
           None
         } else {
-          self.math_scripts.get(&key).filter(|script| script.kind == kind).map(|script| script.argument.as_str())
+          self.math_script.get(&key).filter(|script| script.kind == kind).map(|script| script.argument.as_str())
         }
       });
       if let Some(argument) = argument
@@ -788,7 +788,7 @@ impl Translation<'_> {
     // Capture either the special tie sequence, a base plus combining character codes, or one character.
     for unit in Chars(&text.nfd().collect::<String>()) {
       let matched = unit.matched();
-      let math_script = self.transform.math_scripts.get(matched);
+      let math_script = self.transform.math_script.get(matched);
       let mapped = match unit {
         Char::Single(single) => self.transform.map.get(single).cloned(),
         Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
@@ -1072,7 +1072,10 @@ mod tests {
       ("^{\\alpha}", "^{\\beta}", "^{\\alpha\\beta}"),
       ("^{a}", "_{b}", "^{a}_{b}"),
       ("^a", "_b", "^a_b"),
-      ("^{\\frac{a}{b}}", "^c", "^{\\frac{a}{b}}^c"),
+      ("^{\\frac{a}{b}}", "^c", "^{\\frac{a}{b}c}"),
+      ("_{\\frac{a}{b}}", "_c", "_{\\frac{a}{b}c}"),
+      ("_}", "_b", "_}_b"),
+      ("^}", "^b", "^}^b"),
       ("^{}", "^b", "^{}^b"),
       ("^{a}tail", "^b", "^{a}tail^b"),
       ("^ab", "^c", "^ab^c"),
