@@ -582,11 +582,12 @@
       lastName: Lepsa
   authors: Rieger, Torsten and Sch{\"a}pers, Thomas and Gr{\"u}tzmacher, Detlev and Lepsa, Mihail Ion
 - title: Origin of energy dispersion in Al_{x}Ga_{1-X}N/GaN nanowire quantum discs with low Al content
-  minimal: Origin of Energy Dispersion in {{Al}}\_\{x\}{{Ga}}\_\{1-\vphantom\}{{X}}\vphantom\{\}{{N}}/{{GaN}} Nanowire Quantum Discs with Low {{Al}} Content
+  minimal: Origin of Energy Dispersion in {{Al}}\_\{X\}{{Ga}}\_\{1-{{X}}\}{{N}}/{{GaN}} Nanowire Quantum Discs with Low {{Al}} Content
+  bibtex: Origin of Energy Dispersion in {{Al}}\_\textbraceleft X\textbraceright{{Ga}}\_\textbraceleft 1-{{X}}\textbraceright{{N}}/{{GaN}} Nanowire Quantum Discs with Low {{Al}} Content
+  biblatex: Origin of Energy Dispersion in {{Al}}\_\{X\}{{Ga}}\_\{1-{{X}}\}{{N}}/{{GaN}} Nanowire Quantum Discs with Low {{Al}} Content
 - title: Characterization of GaN quantum discs embedded in AlₓGa₁₋ₓN nanocolumns grown by molecular beam epitaxy
   minimal: Characterization of {{GaN}} Quantum Discs Embedded in {{AlₓGa}}₁₋{{ₓN}} Nanocolumns Grown by Molecular Beam Epitaxy
-  bibtex: Characterization of {{GaN}} Quantum Discs Embedded in {{Al\textsubscript{x}Ga$_{1-}$\textsubscript{x}N}} Nanocolumns Grown by Molecular Beam Epitaxy
-  biblatex: Characterization of {{GaN}} Quantum Discs Embedded in {{Al\textsubscript{x}Ga$_{1-}$\textsubscript{x}N}} Nanocolumns Grown by Molecular Beam Epitaxy
+  bibtex: Characterization of {{GaN}} Quantum Discs Embedded in {{Al\textsubscript{x}Ga}}{\textsubscript{1-x}}{{N}} Nanocolumns Grown by Molecular Beam Epitaxy
   author:
     - firstName: J.
       lastName: Ristić
@@ -633,8 +634,7 @@
   authors: Rudolph, Daniel and Schweickert, Lucas and Mork{\"o}tter, Stefanie and Hanschke, Lukas and Hertenberger, Simon and Bichler, Max and Koblm{\"u}ller, Gregor and Abstreiter, Gerhard and Finley, Jonathan J
 - title: 'Dielectric function and Van Hove singularities for In-Rich InₓGa₁₋ₓN alloys: Comparison of N- and metal-face materials'
   minimal: 'Dielectric Function and {{Van Hove}} Singularities for {{In-Rich InₓGa}}₁₋{{ₓN}} Alloys: {{Comparison}} of {{N}}- and Metal-Face Materials'
-  bibtex: 'Dielectric Function and {{Van Hove}} Singularities for {{In}}-{{Rich}} {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N}} Alloys: {{Comparison}} of {{N}}- and Metal-Face Materials'
-  biblatex: 'Dielectric Function and {{Van Hove}} Singularities for {{In}}-{{Rich}} {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N}} Alloys: {{Comparison}} of {{N}}- and Metal-Face Materials'
+  bibtex: 'Dielectric Function and {{Van Hove}} Singularities for {{In-Rich In\textsubscript{x}Ga}}{\textsubscript{1-x}}{{N}} Alloys: {{Comparison}} of {{N}}- and Metal-Face Materials'
 - title: Impact of size, shape, and composition on piezoelectric effects and electronic properties of In(Ga)As /​ GaAs quantum dots
   minimal: Impact of Size, Shape, and Composition on Piezoelectric Effects and Electronic Properties of {{In}}({{Ga}}){{As}} /\hspace{0pt} {{GaAs}} Quantum Dots
 - title: Phase separation in single InₓGa<sub>1–x</sub>N nanowires revealed through a hard X-Ray synchrotron nanoprobe
