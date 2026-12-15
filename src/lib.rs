@@ -2715,6 +2715,13 @@ mod tests {
   }
 
   #[test]
+  /// Confirms single-letter labels before hyphens are not treated as prepositions.
+  fn title_case_does_not_apply_preposition_rules_before_hyphens() {
+    assert_eq!(super::to_title_case("Defect reduction in (1120̄) a-Plane"), "Defect Reduction in (1120̄) A-Plane");
+    assert_eq!(super::to_title_case("Defect reduction in (110̄0) m-Plane"), "Defect Reduction in (110̄0) M-Plane");
+  }
+
+  #[test]
   /// Checks text ligature conversion for the shared bibliography fixture.
   fn parses_text_ligature_fixture_like_default_case() {
     let parsed = fixture(include_str!("../test/better-bibtex/export/Better BibLaTeX.001.biblatex"));

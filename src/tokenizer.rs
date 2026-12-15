@@ -368,7 +368,7 @@ pub(crate) fn token_text(token: &SentenceToken, characters: &[char]) -> String {
 /// Match the longest English preposition or multiword preposition at the current position.
 ///
 /// Checking every candidate allows a shorter valid phrase to match when a longer phrase fails its
-/// word boundary. The preposition list is generated at build time from the bundled data.
+/// whitespace boundary.
 fn preposition(source: &str) -> Option<&str> {
   if !source.chars().next()?.is_alphabetic() {
     return None;
@@ -378,8 +378,8 @@ fn preposition(source: &str) -> Option<&str> {
 
 /// Match a preposition without regard to case, allowing supported whitespace between its words.
 ///
-/// Require a word boundary after the phrase so a preposition is not taken from the start of a
-/// longer word.
+/// Require whitespace or end-of-input after the full phrase; a hyphen after `a` in `a-Plane` is
+/// not a valid preposition boundary.
 fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option<&'source str> {
   let mut remaining = source;
   for expected in preposition.chars() {
@@ -398,7 +398,7 @@ fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option
       remaining = &remaining[actual.len_utf8()..];
     }
   }
-  (!remaining.chars().next().is_some_and(is_word_character)).then_some(&source[..source.len() - remaining.len()])
+  remaining.chars().next().is_none_or(is_case_whitespace).then_some(&source[..source.len() - remaining.len()])
 }
 
 /// Recognize dotted initialisms and lowercase `v.` or `vs.` before whitespace.
@@ -573,8 +573,11 @@ mod tests {
     for (source, text, kind, subtype) in [
       ("according\tto Results", "according\tto", Word, Subtype::Preposition),
       ("as long asx", "as", Word, Subtype::Preposition),
-      ("inside.example", "inside", Word, Subtype::Preposition),
-      ("and's", "and", Word, Subtype::Preposition),
+      ("of", "of", Word, Subtype::Preposition),
+      ("a-Plane", "a", Word, Subtype::Word),
+      ("in, cells", "in", Word, Subtype::Word),
+      ("inside.example", "inside.example", Domain, Subtype::Word),
+      ("and's", "and's", Word, Subtype::Contraction),
       ("DNA Results", "DNA", Word, Subtype::Word),
       ("U.S.A. Results", "U.S.A.", Word, Subtype::Acronym),
       ("\u{24b6}.\u{24b6}.", "\u{24b6}.\u{24b6}.", Word, Subtype::Acronym),
