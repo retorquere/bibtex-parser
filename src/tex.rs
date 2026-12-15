@@ -1504,26 +1504,10 @@ pub(crate) fn title_case(text: &str) -> String {
   let source: Vec<char> = text.chars().collect();
   let preserved: Vec<_> = nocase_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
   let mut edits = Vec::new();
-  let mut skip_through = 0;
 
   for (index, token) in tokens.iter().enumerate() {
-    if index < skip_through {
-      continue;
-    }
     if token.kind != SentenceTokenKind::Word {
       continue;
-    }
-    // Apply the mixed-case rule to the entire hyphenated run, not each component separately.
-    if let Some(run) = hyphenated_run(&tokens, &view.characters, index) {
-      let shape: String = tokens[run.clone()]
-        .iter()
-        .filter(|token| token.kind == SentenceTokenKind::Word)
-        .flat_map(|token| token.shape.chars())
-        .collect();
-      if has_inner_capital(&shape) {
-        skip_through = run.end;
-        continue;
-      }
     }
     let start = first_word_index == Some(index);
     let end = last_word_index == Some(index);

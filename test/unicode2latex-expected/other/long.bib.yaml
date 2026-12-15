@@ -64,7 +64,8 @@
   authors: Willighagen, Egon and Tsiliki, Georgia and Kohonen, Pekka and Nymark, Penny and Chang, Jiakang and Owen, Gareth and Rieswijk, Linda and Ehrhart, Friederike and Helma, Christoph and Rautenberg, Micha and Kilic, G{\"o}zde and Jeliazkova, Nina and Doganis, Philip and Sarimveis, Haralambos
 - title: Crystal structure of histone-like protein from Streptococcus mutans refined to 1.9 Å resolution
   titlecase: true
-  minimal: Crystal structure of histone-like protein from Streptococcus mutans refined to 1.9 \AA{} resolution
+  minimal: Crystal Structure of Histone-like Protein from {{Streptococcus}} Mutans Refined to 1.9 {{Å}} Resolution
+  bibtex: Crystal Structure of Histone-like Protein from {{Streptococcus}} Mutans Refined to 1.9\>{{\AA}} Resolution
 - title: The network nonsense of Albert-László Barabási
   titlecase: true
   minimal: The Network Nonsense of {{Albert-László Barabási}}
@@ -103,8 +104,10 @@
   bibtex: 'Chemie F\"ur Biologen : Mit 58 Tabellen'
   biblatex: 'Chemie F\"ur Biologen : Mit 58 Tabellen'
 - title: How Accurate Are Wikipedia Articles in Health, Nutrition, and Medicine? / Les articles de Wikipédia dans les domaines de la santé, de la nutrition et de la médecine sont-ils exacts ?
-  titlecase: true
-  minimal: How Accurate Are Wikipedia Articles in Health, Nutrition, and Medicine? / Les articles de Wikip\'{e}dia dans les domaines de la sant\'{e}, de la nutrition et de la m\'{e}decine sont-ils exacts ?
+  titlecase: false
+  caseprotection: false
+  minimal: How Accurate Are Wikipedia Articles in Health, Nutrition, and Medicine? / Les articles de Wikipédia dans les domaines de la santé, de la nutrition et de la médecine sont-ils exacts ?
+  bibtex: How Accurate Are Wikipedia Articles in Health, Nutrition, and Medicine? / Les articles de Wikip\'edia dans les domaines de la sant\'e, de la nutrition et de la m\'edecine sont-ils exacts ?
 - title: <span class="nocase"><i>Homo naledi</i></span>, a new species of the genus <i>Homo</i> from the dinaledi chamber, south africa
   titlecase: true
   minimal: '{{{\emph{Homo naledi}}}}, a New Species of the Genus {{{\emph{Homo}}}} from the Dinaledi Chamber, South Africa'

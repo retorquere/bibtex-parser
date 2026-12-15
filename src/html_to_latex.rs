@@ -164,8 +164,8 @@ struct Renderer<'a, 'b> {
 }
 
 static LEADING_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"^(\p{Lu}[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*)[ \t\n\r\u{00a0}.\-\u{2000}-\u{206f}\u{2e00}-\u{2e7f}\\'!"#$%&()*+,/:;<=>?@\[\]^_`{|}~]"##).unwrap());
-/// Match mixed-case text and connected capitalized components.
-static MIXED_CASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]+-)*[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*(?:[- \t\n\r\u{00a0}][\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*|-\d+)*").unwrap());
+/// Match mixed-case words.
+static MIXED_CASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*(?:[- \t\n\r\u{00a0}][\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*|-\d+)*").unwrap());
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}+").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:https?|mailto)://[^\s]+").unwrap());
 static PARAGRAPHS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\par[\s~]+)+").unwrap());
