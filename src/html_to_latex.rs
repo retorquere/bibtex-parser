@@ -584,6 +584,7 @@ impl Renderer<'_, '_> {
           if element.line_break && !self.latex.is_empty() && !self.latex.ends_with('\n') {
             prefix.insert_str(0, "\\\\");
           }
+          // Eligibility: a \command{...} wrapper with an ASCII-lowercase command name.
           let control_word = prefix.strip_prefix('\\').and_then(|p| p.strip_suffix('{')).is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_lowercase())) && suffix == "}";
           if !prefix.is_empty() || !suffix.is_empty() {
             self.embrace(&mut prefix, &mut suffix, control_word);
@@ -591,6 +592,7 @@ impl Renderer<'_, '_> {
           if element.smallcaps {
             prefix = format!("\\textsc{{{prefix}");
             suffix.push('}');
+            // This wrapper is added after the general eligibility check above.
             self.embrace(&mut prefix, &mut suffix, true);
           }
           if protect {
@@ -616,19 +618,14 @@ impl Renderer<'_, '_> {
     }
   }
 
-  /// Wrap eligible control sequences after export-mode brace protection has begun.
-  fn embrace(&mut self, prefix: &mut String, suffix: &mut String, condition: bool) {
+  /// Put case-protection braces around LaTeX formatting commands.
+  fn embrace(&mut self, prefix: &mut String, suffix: &mut String, control_word: bool) {
     /* holy mother of %^$#^%$@ the bib(la)tex case conversion rules are insane */
     /* https://github.com/retorquere/zotero-better-bibtex/issues/541 */
-    /* https://github.com/plk/biblatex/issues/459 ... oy! */
-    // With case protection enabled, BibTeX starts embracing immediately;
-    // BibLaTeX does so when output does not begin with a control sequence. Only
-    // templates selected by the caller are wrapped.
     if !self.embraced {
-      let first = if self.latex.is_empty() { prefix.chars().next() } else { self.latex.chars().next() };
-      self.embraced = self.builder.options.case_protection && (first != Some('\\') || self.builder.preferences.bibtex);
+      self.embraced = self.builder.options.case_protection;
     }
-    if self.embraced && condition {
+    if self.embraced && control_word {
       prefix.insert(0, '{');
       suffix.push('}');
     }
@@ -711,6 +708,31 @@ mod tests {
     };
     assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "growth on {{r-Plane}} Sapphire");
     assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "growth on {{e-Commerce}} Sites");
+  }
+
+  /// Protect a BibLaTeX formatting command even when it begins the title.
+  #[test]
+  fn biblatex_embraces_leading_control_sequence() {
+    let converter = HtmlConverter::new(HtmlConverterPreferences {
+      mode: ConversionMode::BibLaTeX,
+      brace_protection: true,
+      ..HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    assert_eq!(
+      converter
+        .tolatex(
+          "<i>Erratum:</i> title",
+          HtmlConverterOptions {
+            case_protection: true,
+            title_case: false,
+            ..HtmlConverterOptions::default()
+          },
+        )
+        .unwrap()
+        .latex,
+      "{\\mkbibemph{Erratum:}} title"
+    );
   }
 
   /// Preserve Greek symbols during title casing before applying each output mode's mappings.

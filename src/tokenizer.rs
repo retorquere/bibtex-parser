@@ -4,6 +4,7 @@
 //! Unicode character classes share predicates, while UTF-8 byte offsets are converted to Unicode
 //! scalar indices for token ranges.
 
+use crate::prepositions::PREPOSITIONS;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Return the longest nonempty prefix whose characters satisfy `predicate`.
@@ -100,8 +101,6 @@ fn bounded<'source>(source: &'source str, text: Option<&'source str>) -> Option<
   let text = text?;
   (!source[text.len()..].chars().next().is_some_and(is_word_character)).then_some(text)
 }
-
-include!("../shared/prepositions.rs");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

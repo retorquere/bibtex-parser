@@ -11,6 +11,7 @@ use std::{
 };
 
 mod tex;
+mod prepositions;
 mod tokenizer;
 mod html_to_latex;
 /// Unicode-to-LaTeX conversion and mapping configuration.
@@ -2703,6 +2704,14 @@ mod tests {
     ] {
       assert_eq!(super::to_title_case(source), expected, "{source}");
     }
+  }
+
+  #[test]
+  /// Keeps prepositions lowercase before trailing handles and tags without changing those tokens.
+  fn title_case_counts_handles_and_tags_as_word_boundaries() {
+    let source = "Biologists have identified more than 400 different plant species growing in @BadlandsNPS #DYK #biodoversity";
+    let expected = "Biologists Have Identified More Than 400 Different Plant Species Growing in @BadlandsNPS #DYK #biodoversity";
+    assert_eq!(super::to_title_case(source), expected);
   }
 
   #[test]

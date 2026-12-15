@@ -1,5 +1,5 @@
-/// English prepositions used by the parser and tokenizer-only WASM crate.
-const PREPOSITIONS: &[&str] = &[
+/// Words and phrases the tokenizer recognizes for title casing.
+pub(crate) const PREPOSITIONS: &[&str] = &[
   "a",
   "about",
   "above",
@@ -73,6 +73,7 @@ const PREPOSITIONS: &[&str] = &[
   "the",
   "through",
   "to",
+  "toward",
   "towards",
   "under",
   "underneath",

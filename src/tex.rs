@@ -1492,13 +1492,18 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
 /// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
 /// beginning or end of the title. Other words are capitalized, with recognized dotted acronyms and
 /// existing mixed-case words and Greek letters preserved. Tags are restored through the same token
-/// edit maps as sentence casing.
+/// edit maps as sentence casing. Handles and tags count as title boundaries but are never cased.
 pub(crate) fn title_case(text: &str) -> String {
   let view = strip_markup(text);
   let tokens = sentence_tokens(&view.characters, true, false);
   let cased_words: Vec<_> = tokens.iter().filter(|token| token.kind == SentenceTokenKind::Word && token.subtype != SentenceTokenSubtype::Preposition).collect();
   let all_caps = !cased_words.is_empty() && cased_words.iter().all(|token| !token.shape.contains('x'));
-  let word_token_indices: Vec<_> = tokens.iter().enumerate().filter(|(_, token)| matches!(token.kind, SentenceTokenKind::Word | SentenceTokenKind::Domain)).map(|(index, _)| index).collect();
+  let word_token_indices: Vec<_> = tokens
+    .iter()
+    .enumerate()
+    .filter(|(_, token)| matches!(token.kind, SentenceTokenKind::Word | SentenceTokenKind::Domain | SentenceTokenKind::Handle | SentenceTokenKind::Tag))
+    .map(|(index, _)| index)
+    .collect();
   let first_word_index = word_token_indices.first().copied();
   let last_word_index = word_token_indices.last().copied();
   let source: Vec<char> = text.chars().collect();
