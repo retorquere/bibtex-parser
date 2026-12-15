@@ -1,112 +1,82 @@
 - title: 'Reading HLA Hart''s: <i>The Concept of Law</i>'
-  titlecase: true
   minimal: 'Reading {{HLA Hart}}''s: {{{\mkbibemph{The Concept}}}}{\mkbibemph{ of }}{{{\mkbibemph{Law}}}}'
   bibtex: 'Reading {{HLA Hart}}''s: {{{\emph{The Concept}}}}{\emph{ of }}{{{\emph{Law}}}}'
 - title: Bugreports_ApostropheOnParticle
-  titlecase: true
   minimal: Bugreports\_{{ApostropheOnParticle}}
 - title: Bugreports_AsmJournals
-  titlecase: true
   minimal: Bugreports\_{{AsmJournals}}
 - title: Bugreports_DemoPageFullCiteCruftOnSubsequent
-  titlecase: true
   minimal: Bugreports\_{{DemoPageFullCiteCruftOnSubsequent}}
   author:
     - name: U.S. Bureau of the Census
   authors: '{U.S. Bureau of the Census}'
 - title: Bugreports_DuplicateSpaces
-  titlecase: true
   minimal: Bugreports\_{{DuplicateSpaces}}
 - title: Bugreports_DuplicateSpaces3
-  titlecase: true
   minimal: Bugreports\_{{DuplicateSpaces3}}
 - title: Bugreports_GreekStyleProblems
-  titlecase: true
   minimal: Bugreports\_{{GreekStyleProblems}}
 - title: Bugreports_parseName
-  titlecase: true
   minimal: Bugreports\_{{parseName}}
 - title: Bugreports_ProcessorHang1
-  titlecase: true
   minimal: Bugreports\_{{ProcessorHang1}}
 - title: Bugreports_YearSuffixInHarvard1
-  titlecase: true
   minimal: Bugreports\_{{YearSuffixInHarvard1}}
   author:
     - name: Africa News
   authors: '{Africa News}'
 - title: Decorations_AndTermUnaffectedByNameDecorations
-  titlecase: true
   minimal: Decorations\_{{AndTermUnaffectedByNameDecorations}}
 - title: Disambiguate_CitationLabelInData
-  titlecase: true
   minimal: Disambiguate\_{{CitationLabelInData}}
 - title: Disambiguate_FailWithYearSuffix
-  titlecase: true
   minimal: Disambiguate\_{{FailWithYearSuffix}}
   author:
     - name: Caritas Europa
     - name: JRS-Europe
   authors: '{Caritas Europa} and {JRS-Europe}'
 - title: Disambiguate_YearCollapseWithInstitution
-  titlecase: true
   minimal: Disambiguate\_{{YearCollapseWithInstitution}}
 - title: Display_SecondFieldAlignMigratePunctuation
-  titlecase: true
   minimal: Display\_{{SecondFieldAlignMigratePunctuation}}
 - title: Group_ComplexNesting
-  titlecase: true
   minimal: Group\_{{ComplexNesting}}
 - title: Integration_DuplicateItem
-  titlecase: true
   minimal: Integration\_{{DuplicateItem}}
 - title: Magic_CapitalizeFirstOccurringNameParticle
-  titlecase: true
   minimal: Magic\_{{CapitalizeFirstOccurringNameParticle}}
 - title: Magic_NameParticle
-  titlecase: true
   minimal: Magic\_{{NameParticle}}
 - title: Magic_SuppressDuplicateVariableRendering
-  titlecase: true
   minimal: Magic\_{{SuppressDuplicateVariableRendering}}
   author:
     - name: Blob
   authors: '{Blob}'
 - title: Name_ArticularNameAsSortOrder
-  titlecase: true
   minimal: Name\_{{ArticularNameAsSortOrder}}
 - title: Name_ArticularShortFormCommaSuffix
-  titlecase: true
   minimal: Name\_{{ArticularShortFormCommaSuffix}}
 - title: Name_ArticularWithComma
-  titlecase: true
   minimal: Name\_{{ArticularWithComma}}
 - title: Name_Delimiter
-  titlecase: true
   minimal: Name\_{{Delimiter}}
 - title: Name_FormattingOfParticles
-  titlecase: true
   minimal: Name\_{{FormattingOfParticles}}
 - title: Name_HyphenatedNonDroppingParticle1
-  titlecase: true
   minimal: Name\_{{HyphenatedNonDroppingParticle1}}
 - title: Name_Institution
-  titlecase: true
   minimal: Name\_{{Institution}}
   author:
     - name: Multi-National United
   authors: '{Multi-National United}'
 - title: Name_InstitutionDecoration
-  titlecase: true
   minimal: Name\_{{InstitutionDecoration}}
   author:
     - name: São Paulo (Estado)
   authors: '{S{\~a}o Paulo (Estado)}'
 - title: Name_MixedFormatsInitialSortOrderAllWithDecorationsEtAl
-  titlecase: true
   minimal: Name\_{{MixedFormatsInitialSortOrderAllWithDecorationsEtAl}}
 - title: Name_MultipleLiteral
-  titlecase: true
   minimal: Name\_{{MultipleLiteral}}
   author:
     - name: Alfred Benzon Foundation
@@ -114,46 +84,32 @@
     - name: John Candy Foundation
   authors: '{Alfred Benzon Foundation} and {James Benson Foundation} and {John Candy Foundation}'
 - title: Name_namepartAffixes
-  titlecase: true
   minimal: Name\_{{namepartAffixes}}
 - title: Name_ParsedDroppingParticleWithAffixes
-  titlecase: true
   minimal: Name\_{{ParsedDroppingParticleWithAffixes}}
 - title: Name_ParsedNonDroppingParticleWithAffixes
-  titlecase: true
   minimal: Name\_{{ParsedNonDroppingParticleWithAffixes}}
 - title: Name_ParsedNonDroppingParticleWithApostrophe
-  titlecase: true
   minimal: Name\_{{ParsedNonDroppingParticleWithApostrophe}}
 - title: Name_ParseNames
-  titlecase: true
   minimal: Name\_{{ParseNames}}
 - title: Name_ParticleCaps1
-  titlecase: true
   minimal: Name\_{{ParticleCaps1}}
 - title: Name_ParticleCaps3
-  titlecase: true
   minimal: Name\_{{ParticleCaps3}}
 - title: Name_ParticleFormatting
-  titlecase: true
   minimal: Name\_{{ParticleFormatting}}
 - title: Name_ParticlesDemoteNonDroppingNever
-  titlecase: true
   minimal: Name\_{{ParticlesDemoteNonDroppingNever}}
 - title: Name_WesternArticularLowercase
-  titlecase: true
   minimal: Name\_{{WesternArticularLowercase}}
 - title: Nameorder_Long
-  titlecase: true
   minimal: Nameorder\_{{Long}}
 - title: Position_IbidWithSuffix
-  titlecase: true
   minimal: Position\_{{IbidWithSuffix}}
 - title: Sort_ChangeInNameSort
-  titlecase: true
   minimal: Sort\_{{ChangeInNameSort}}
 - title: Sort_ChicagoYearSuffix1
-  titlecase: true
   minimal: Sort\_{{ChicagoYearSuffix1}}
   author:
     - firstName: Beijing
@@ -161,14 +117,10 @@
     - name: Beijing Zoo
   authors: Zoo, Beijing and {Beijing Zoo}
 - title: Sort_FamilyOnly
-  titlecase: true
   minimal: Sort\_{{FamilyOnly}}
 - title: Sort_LeadingApostropheOnNameParticle
-  titlecase: true
   minimal: Sort\_{{LeadingApostropheOnNameParticle}}
 - title: Sort_NameParticleInNameSortFalse
-  titlecase: true
   minimal: Sort\_{{NameParticleInNameSortFalse}}
 - title: Sort_NameVariable
-  titlecase: true
   minimal: Sort\_{{NameVariable}}

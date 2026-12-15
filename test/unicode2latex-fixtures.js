@@ -111,7 +111,7 @@ for (const fixture of fixtures) {
   for (const [index, entry] of expected.entries()) {
     assert.ok(entry && typeof entry === 'object', `Expected an object in ${expectedPath} at entry ${index}`)
     assert.ok(Object.hasOwn(entry, 'minimal'), `Missing minimal match in ${expectedPath} at entry ${index}`)
-    assert.equal(typeof entry.titlecase, 'boolean', `Expected a titlecase boolean in ${expectedPath} at entry ${index}`)
+    assert.ok(!Object.hasOwn(entry, 'titlecase') || typeof entry.titlecase === 'boolean', `Expected a titlecase boolean in ${expectedPath} at entry ${index}`)
     assert.ok(!Object.hasOwn(entry, 'caseprotection') || typeof entry.caseprotection === 'boolean', `Expected a caseprotection boolean in ${expectedPath} at entry ${index}`)
     if (Object.hasOwn(entry, 'author')) {
       assert.ok(Array.isArray(entry.author), `Expected an author array in ${expectedPath} at entry ${index}`)

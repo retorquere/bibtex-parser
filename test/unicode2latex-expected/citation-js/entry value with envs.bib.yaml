@@ -1,4 +1,3 @@
 - title: Normal and <i>italics and <b>bold <i>and italics</i> and bold</b> and normal</i>
-  titlecase: true
   minimal: Normal and {\emph{Italics and {\textbf{Bold {\emph{and Italics}} and Bold}} and Normal}}
   biblatex: Normal and {\mkbibemph{Italics and {\textbf{Bold {\mkbibemph{and Italics}} and Bold}} and Normal}}

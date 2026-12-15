@@ -1,15 +1,12 @@
 - title: åı and íTitle string a string b string c
-  titlecase: true
   minimal: åı and {{íTitle}} String a String B String C
   bibtex: \aa\i{} and {{\'iTitle}} String a String B String C
   biblatex: \aa\i{} and {{\'iTitle}} String a String B String C
 - title: ı
-  titlecase: true
   minimal: ı
   bibtex: \i
   biblatex: \i
 - title: Stability Analysis and <i>optimization</i>
-  titlecase: true
   minimal: Stability {{Analysis}} and {\emph{Optimization}}
   biblatex: Stability {{Analysis}} and {\mkbibemph{Optimization}}
   author:
@@ -18,11 +15,9 @@
     - name: Bausch and Lomb
   authors: Bausch and Lomb and {Bausch and Lomb}
 - title: ½ and ⁿ⁄₂
-  titlecase: true
   minimal: ½ and ⁿ⁄₂
   bibtex: '{$\frac{1}{2}$} and {$^n$}\textfractionsolidus{$_{2}$}'
   biblatex: '{$\frac{1}{2}$} and {$^n$}\textfractionsolidus{$_{2}$}'
 - title: A <i>a a A</i> A <i>A</i>
-  titlecase: true
   minimal: A {\emph{a a }}{{{\emph{A}}}} {{A}} {{{\emph{A}}}}
   biblatex: A {\mkbibemph{a a }}{{{\mkbibemph{A}}}} {{A}} {{{\mkbibemph{A}}}}
