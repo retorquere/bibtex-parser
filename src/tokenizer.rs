@@ -41,12 +41,27 @@ fn ordinal(source: &str) -> Option<&str> {
   bounded(source, Some(&source[..digits + 2]))
 }
 
+/// Recognize `#` followed by at least two ASCII alpha characters.
+///
+/// The boundary check prevents accepting a tag prefix of a longer word.
+fn tag(source: &str) -> Option<&str> {
+  let tag = source.strip_prefix('#')?;
+  if !tag.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+    return None;
+  }
+  let text = prefix_while(tag, |character| character.is_ascii_alphanumeric())?;
+  if text.len() < 1 {
+    return None;
+  }
+  bounded(source, Some(&source[..text.len() + 1]))
+}
+
 /// Recognize `@` followed by at least two ASCII alphanumeric or hyphen characters.
 ///
 /// The boundary check prevents accepting a handle prefix of a longer word.
 fn handle(source: &str) -> Option<&str> {
-  let suffix = source.strip_prefix('@')?;
-  let text = prefix_while(suffix, |character| character.is_ascii_alphanumeric() || character == '-')?;
+  let handle = source.strip_prefix('@')?;
+  let text = prefix_while(handle, |character| character.is_ascii_alphanumeric() || character == '-')?;
   if text.len() < 2 {
     return None;
   }
@@ -97,6 +112,7 @@ pub(crate) enum SentenceTokenKind {
   Number,
   Email,
   Handle,
+  Tag,
   Website,
   Markup,
   Other,
@@ -144,7 +160,7 @@ impl SentenceToken {
 ///
 /// `characters` contains the rendered field as Unicode scalar values. Keeping markup, whitespace,
 /// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
-/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, numbers, and ordinals.
+/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, tags, numbers, and ordinals.
 /// Rule order protects these forms from being split by general word recognition. Sentence-start
 /// state resets only at terminal punctuation, and the optional sub-sentence state is set by a colon
 /// followed by whitespace. Word-like tokens consume pending starts; other tokens leave them pending.
@@ -181,7 +197,7 @@ pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, 
     }
     // Only word-like tokens identify the next phrase's first word; punctuation and spacing can
     // appear between a boundary and that word, so they do not consume the pending state.
-    if matches!(kind, SentenceTokenKind::Word | SentenceTokenKind::Number | SentenceTokenKind::Email | SentenceTokenKind::Handle | SentenceTokenKind::Domain | SentenceTokenKind::Website) {
+    if matches!(kind, SentenceTokenKind::Word | SentenceTokenKind::Number | SentenceTokenKind::Email | SentenceTokenKind::Handle | SentenceTokenKind::Tag | SentenceTokenKind::Domain | SentenceTokenKind::Website) {
       sentence_start = false;
       sub_sentence_start = false;
     }
@@ -213,6 +229,9 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   }
   else if let Some(text) = handle(source) {
     (text, Kind::Handle, Subtype::Word)
+  }
+  else if let Some(text) = tag(source) {
+    (text, Kind::Tag, Subtype::Word)
   }
   else if !inside_markup(characters, position) && let Some(text) = preposition(source) {
     // Inside markup, leave text to ordinary word recognition; elsewhere, identify prepositions
