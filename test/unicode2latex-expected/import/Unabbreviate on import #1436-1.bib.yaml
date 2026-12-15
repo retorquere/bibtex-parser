@@ -295,10 +295,14 @@
   authors: G{\"u}hne, T. and Bougrioua, Z. and Vennegues, P. and Leroux, M. and Albrecht, M.
 - title: Si-doped GaN/​AlN quantum dot superlattices for optoelectronics at telecommunication wavelengths
   minimal: Si-Doped {{GaN}}/\hspace{0pt}{{AlN}} Quantum Dot Superlattices for Optoelectronics at Telecommunication Wavelengths
+
 - title: Defect reduction in (1120̄) a-Plane gallium nitride via lateral epitaxial overgrowth by hydride vapor-phase epitaxy
-  minimal: Defect Reduction in (112\=0) a-{{Plane}} Gallium Nitride via Lateral Epitaxial Overgrowth by Hydride Vapor-Phase Epitaxy
+  minimal: Defect Reduction in (1120̄) A-{{Plane}} Gallium Nitride Via Lateral Epitaxial Overgrowth by Hydride Vapor-Phase Epitaxy
+
 - title: Defect reduction in (110̄0) m-Plane gallium nitride via lateral epitaxial overgrowth by hydride vapor phase epitaxy
-  minimal: Defect Reduction in (11\=00) m-{{Plane}} Gallium Nitride via Lateral Epitaxial Overgrowth by Hydride Vapor Phase Epitaxy
+  minimal: Defect Reduction in (110̄0) M-{{Plane}} Gallium Nitride Via Lateral Epitaxial Overgrowth by Hydride Vapor Phase Epitaxy
+  bibtex: Defect Reduction in (11\=00) M-{{Plane}} Gallium Nitride Via Lateral Epitaxial Overgrowth by Hydride Vapor Phase Epitaxy
+
 - title: Structural Properties of Wurtzite InP–InGaAs Nanowire Core–Shell Heterostructures
   minimal: Structural {{Properties}} of {{Wurtzite InP}}–{{InGaAs Nanowire Core}}–{{Shell Heterostructures}}
   bibtex: Structural {{Properties}} of {{Wurtzite InP}}--{{InGaAs Nanowire Core}}--{{Shell Heterostructures}}
@@ -325,12 +329,10 @@
   authors: Heurlin, Magnus and Stankevi{\v c}, Toma{\v s} and Mickevi{\v c}ius, Simas and Yngman, Sofie and Lindgren, David and Mikkelsen, Anders and Feidenhans'l, Robert and Borgstr{\"o}m, Magnus T. and Samuelson, Lars
 - title: Optical investigations on the mobility of two-dimensional excitons in GaAs/Al₁₋ₓGaₓAs quantum wells
   minimal: Optical Investigations on the Mobility of Two-Dimensional Excitons in {{GaAs}}/{{Al}}₁₋{{ₓGaₓAs}} Quantum Wells
-  bibtex: Optical Investigations on the Mobility of Two-Dimensional Excitons in {{GaAs}}/{{Al}}{$_{1-}$}{{\textsubscript{x}Ga\textsubscript{x}As}} Quantum Wells
-  biblatex: Optical Investigations on the Mobility of Two-Dimensional Excitons in {{GaAs}}/{{Al}}{$_{1-}$}{{\textsubscript{x}Ga\textsubscript{x}As}} Quantum Wells
+  bibtex: Optical Investigations on the Mobility of Two-Dimensional Excitons in {{GaAs}}/{{Al}}{\textsubscript{1-x}}{{Ga\textsubscript{x}As}} Quantum Wells
 - title: Strong green photoluminescence from InₓGa₁₋ₓN/GaN nanorod arrays
   minimal: Strong Green Photoluminescence from {{InₓGa}}₁₋{{ₓN}}/{{GaN}} Nanorod Arrays
-  bibtex: Strong Green Photoluminescence from {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N/GaN}} Nanorod Arrays
-  biblatex: Strong Green Photoluminescence from {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N/GaN}} Nanorod Arrays
+  bibtex: Strong Green Photoluminescence from {{In\textsubscript{x}Ga}}{\textsubscript{1-x}}{{N}}/{{GaN}} Nanorod Arrays
 - title: 'CASINO: A new Monte Carlo code in C language for electron beam interaction—Part I: Description of the program'
   minimal: '{{CASINO}}: {{A}} New {{Monte Carlo}} Code in {{C}} Language for Electron Beam Interaction—{{Part I}}: {{Description}} of the Program'
   bibtex: '{{CASINO}}: {{A}} New {{Monte Carlo}} Code in {{C}} Language for Electron Beam Interaction---{{Part I}}: {{Description}} of the Program'
@@ -393,8 +395,7 @@
   biblatex: A Review of {{III}}--{{V}} Nanowire Infrared Photodetectors and Sensors
 - title: Hot-carrier energy-loss rates in GaAs/AlₓGa₁₋ₓAs quantum wells
   minimal: Hot-Carrier Energy-Loss Rates in {{GaAs}}/{{AlₓGa}}₁₋{{ₓAs}} Quantum Wells
-  bibtex: Hot-Carrier Energy-Loss Rates in {{GaAs/Al\textsubscript{x}Ga$_{1-}$\textsubscript{x}As}} Quantum Wells
-  biblatex: Hot-Carrier Energy-Loss Rates in {{GaAs/Al\textsubscript{x}Ga$_{1-}$\textsubscript{x}As}} Quantum Wells
+  bibtex: Hot-Carrier Energy-Loss Rates in {{GaAs}}/{{Al\textsubscript{x}Ga}}{\textsubscript{1-x}}{{As}} Quantum Wells
   author:
     - firstName: K
       lastName: Leo
@@ -404,7 +405,8 @@
       lastName: Ploog
   authors: Leo, K and R{\"u}hle, WW and Ploog, K
 - title: Anomalous Strain Relaxation in Core–Shell Nanowire Heterostructures via Simultaneous Coherent and Incoherent Growth
-  minimal: Anomalous {{Strain Relaxation}} in {{Core}}\textendash{{Shell Nanowire Heterostructures}} via {{Simultaneous Coherent}} and {{Incoherent Growth}}
+  minimal: Anomalous {{Strain Relaxation}} in {{Core}}–{{Shell Nanowire Heterostructures}} Via {{Simultaneous Coherent}} and {{Incoherent Growth}}
+  bibtex: Anomalous {{Strain Relaxation}} in {{Core}}--{{Shell Nanowire Heterostructures}} Via {{Simultaneous Coherent}} and {{Incoherent Growth}}
   author:
     - firstName: Ryan B.
       lastName: Lewis
@@ -438,7 +440,8 @@
       lastName: Gradečak
   authors: Lim, Sung K. and Brewster, Megan and Qian, Fang and Li, Yat and Lieber, Charles M. and Grade{\v c}ak, Silvija
 - title: Microstructure of M-Plane GaN epilayers grown on γ-LiAlO₂ by plasma-assisted molecular beam epitaxy
-  minimal: Microstructure of {{M}}-{{Plane GaN}} Epilayers Grown on {{$\gamma$-LiAlO$_{2}$}} by Plasma-Assisted Molecular Beam Epitaxy
+  minimal: Microstructure of {{M-Plane GaN}} Epilayers Grown on γ-{{LiAlO}}₂ by Plasma-Assisted Molecular Beam Epitaxy
+  bibtex: Microstructure of {{M-Plane GaN}} Epilayers Grown on {$\gamma$}-{{LiAlO}}{$_2$} by Plasma-Assisted Molecular Beam Epitaxy
 - title: Cooling of an electron-hole plasma in a Ga<sub>0.47</sub>In<sub>0.53</sub>As multiple-quantum-well structure
   minimal: Cooling of an Electron-Hole Plasma in a {{Ga}}{\textsubscript{0.47}}{{In}}{\textsubscript{0.53}}{{As}} Multiple-Quantum-Well Structure
   author:
@@ -505,8 +508,7 @@
   authors: Marquardt, Oliver and Boeck, Sixten and Freysoldt, Christoph and Hickel, Tilmann and Schulz, Stefan and Neugebauer, J{\"o}rg and O'Reilly, Eoin P.
 - title: 'Role of microstructure on optical properties in high-uniformity In₁₋ₓGa ₓAs nanowire arrays: Evidence of a wider wurtzite band gap'
   minimal: 'Role of Microstructure on Optical Properties in High-Uniformity {{In}}₁₋{{ₓGa ₓAs}} Nanowire Arrays: {{Evidence}} of a Wider Wurtzite Band Gap'
-  bibtex: 'Role of Microstructure on Optical Properties in High-Uniformity {{In$_{1-}$\textsubscript{x}Ga \textsubscript{x}As}} Nanowire Arrays: {{Evidence}} of a Wider Wurtzite Band Gap'
-  biblatex: 'Role of Microstructure on Optical Properties in High-Uniformity {{In$_{1-}$\textsubscript{x}Ga \textsubscript{x}As}} Nanowire Arrays: {{Evidence}} of a Wider Wurtzite Band Gap'
+  bibtex: 'Role of Microstructure on Optical Properties in High-Uniformity {{In}}{\textsubscript{1-x}}{{Ga \textsubscript{x}As}} Nanowire Arrays: {{Evidence}} of a Wider Wurtzite Band Gap'
   author:
     - firstName: Stefanie
       lastName: Morkötter
