@@ -164,7 +164,8 @@ struct Renderer<'a, 'b> {
 }
 
 static LEADING_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"^(\p{Lu}[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*)[ \t\n\r\u{00a0}.\-\u{2000}-\u{206f}\u{2e00}-\u{2e7f}\\'!"#$%&()*+,/:;<=>?@\[\]^_`{|}~]"##).unwrap());
-static PROTECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*(?:[- \t\n\r\u{00a0}][\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*|-\d+)*").unwrap());
+/// Match mixed-case text and connected capitalized components.
+static MIXED_CASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]+-)*[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*(?:[- \t\n\r\u{00a0}][\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*|-\d+)*").unwrap());
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}+").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:https?|mailto)://[^\s]+").unwrap());
 static PARAGRAPHS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\par[\s~]+)+").unwrap());
@@ -519,8 +520,8 @@ impl Builder<'_> {
         }
       }
       self.sentence_start = false;
-      // Protect mixed-case words when enabled, and URLs regardless of that preference.
-      let matched = if self.preferences.brace_protection { PROTECTED.find(text) } else { None }.or_else(|| URL.find(text));
+      // Protect mixed-case text when enabled, and URLs regardless of that preference.
+      let matched = if self.preferences.brace_protection { MIXED_CASE.find(text) } else { None }.or_else(|| URL.find(text));
       if let Some(found) = matched {
         let value = found.as_str().to_string();
         let offset = self.title.chars().count();
@@ -704,6 +705,12 @@ mod tests {
       ..HtmlConverterOptions::default()
     };
     assert_eq!(converter.tolatex("the lord of the rings", options).unwrap().latex, "the Lord of the Rings");
+    let options = HtmlConverterOptions {
+      case_protection: true,
+      ..HtmlConverterOptions::default()
+    };
+    assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "growth on {{r-Plane}} Sapphire");
+    assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "growth on {{e-Commerce}} Sites");
   }
 
   /// Preserve Greek symbols during title casing before applying each output mode's mappings.
