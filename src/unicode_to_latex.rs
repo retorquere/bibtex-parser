@@ -197,8 +197,8 @@ impl TeX {
 
 /// Recognize a complete ASCII TeX control word, excluding its argument or suffix.
 fn is_control_word(text: &str) -> bool {
-  // Original regex: /^\\[a-z]+$/i
-  text.strip_prefix('\\').is_some_and(|control_sequence| !control_sequence.is_empty() && control_sequence.bytes().all(|byte| byte.is_ascii_alphabetic()))
+  static CONTROL_WORD: OnceLock<Regex> = OnceLock::new();
+  CONTROL_WORD.get_or_init(|| Regex::new(r"\A\\[A-Za-z]+\z").expect("control word pattern is valid")).is_match(text)
 }
 
 /// Match a trailing backslash followed by ASCII letters, `0`, or `1` for separator placement.
@@ -206,8 +206,8 @@ fn is_control_word(text: &str) -> bool {
 /// The digits preserve the legacy spacing and creator-grouping rule; they are not
 /// treated as letters when parsing TeX control words.
 fn needs_control_sequence_separator(text: &str) -> bool {
-  // Original regex: /\\[0-1a-z]+$/i
-  text.rsplit_once('\\').is_some_and(|(_, control_sequence)| !control_sequence.is_empty() && control_sequence.bytes().all(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'0' | b'1')))
+  static CONTROL_SEQUENCE_SUFFIX: OnceLock<Regex> = OnceLock::new();
+  CONTROL_SEQUENCE_SUFFIX.get_or_init(|| Regex::new(r"\\[0-1A-Za-z]+\z").expect("control sequence suffix pattern is valid")).is_match(text)
 }
 
 /// Identify line terminators that must remain separate from adjacent combining marks.
@@ -246,42 +246,14 @@ fn creator_group(text: &str) -> bool {
 /// be a genuine argument to a multi-argument control sequence.
 #[wasm_bindgen]
 pub fn replace_control_sequence_spacers(latex: &str) -> String {
-  // Original replacements, in order:
-  // .replace(/\0(\s)/g, '{}$1')
-  // .replace(/\0\s+/g, '\\_')
-  // .replace(/\0([^;.,!?${}_^\\/])/g, ' $1')
-  // .replace(/\0/g, '')
-  // Keep the passes separate: an adjacent marker must see inserted braces,
-  // not the whitespace that originally followed the next marker.
-  let mut grouped = String::with_capacity(latex.len());
-  let mut characters = latex.chars().peekable();
-  while let Some(character) = characters.next() {
-    if character == '\0' && characters.peek().is_some_and(|next| next.is_whitespace()) {
-      grouped.push_str("{}");
-      grouped.push(characters.next().unwrap());
-    }
-    else {
-      grouped.push(character);
-    }
-  }
-  // The first pass has removed every marker followed by whitespace, so the
-  // original second replacement (NUL plus whitespace -> backslash underscore) is unreachable.
-  let mut output = String::with_capacity(grouped.len());
-  let mut characters = grouped.chars().peekable();
-  while let Some(character) = characters.next() {
-    if character != '\0' {
-      output.push(character);
-    }
-    else if characters.peek().is_some_and(|next| !";.,!?${}_^\\/".contains(*next)) {
-      output.push(' ');
-      // The final cleanup removes even a marker consumed as the following character.
-      let next = characters.next().unwrap();
-      if next != '\0' {
-        output.push(next);
-      }
-    }
-  }
-  output
+  static BEFORE_WHITESPACE: OnceLock<Regex> = OnceLock::new();
+  static BEFORE_TEXT: OnceLock<Regex> = OnceLock::new();
+  static REMAINING: OnceLock<Regex> = OnceLock::new();
+  // Keep the passes ordered: grouping whitespace first makes the legacy whitespace-separator
+  // replacement unreachable, and adjacent markers must see the braces inserted by this pass.
+  let grouped = BEFORE_WHITESPACE.get_or_init(|| Regex::new(r"\x00(\s)").expect("whitespace spacer pattern is valid")).replace_all(latex, "{}$1");
+  let separated = BEFORE_TEXT.get_or_init(|| Regex::new(r"\x00([^;.,!?${}_^\\/])").expect("text spacer pattern is valid")).replace_all(&grouped, " $1");
+  REMAINING.get_or_init(|| Regex::new(r"\x00").expect("spacer pattern is valid")).replace_all(&separated, "").into_owned()
 }
 
 /// Match just-permutations' recursive insertion order, including repeated marks.

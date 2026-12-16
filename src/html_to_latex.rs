@@ -174,6 +174,8 @@ static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap
 static TRAILING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n*\\par\n*$").unwrap());
 static LEADING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\n*\\par\n*").unwrap());
 static PSEUDO_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?)([^<>]*)>|<").unwrap());
+static HEADING_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^h([0-9]*)$").unwrap());
+static CONTROL_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\\[a-z]+\{$").unwrap());
 
 impl HtmlConverter {
   /// Build maps once. Invalid mapping preferences are returned to the caller.
@@ -334,6 +336,7 @@ impl Builder<'_> {
   /// Construct a formatting element and split it where protection must surround its control sequence.
   fn element(&mut self, tag: &HTMLTag, parser: &Parser, protected: bool, title_case: bool) -> Vec<Fragment> {
     let name = tag.name().as_utf8_str().to_ascii_lowercase();
+    let heading = HEADING_TAG.captures(&name);
     let class = self.attribute(tag, "class");
     let classes: IndexSet<_> = class.split_whitespace().collect();
     // Raw LaTeX bypasses text conversion and title casing.
@@ -385,7 +388,7 @@ impl Builder<'_> {
         ("", "")
       }
       "a" | "img" | "nc" | "sc" | "address" | "header" | "section" | "tbody" | "html" | "head" | "body" => ("", ""),
-      _ if name.starts_with('h') && name[1..].bytes().all(|byte| byte.is_ascii_digit()) => ("", ""),
+      _ if heading.is_some() => ("", ""),
       _ => {
         eprintln!("unexpected tag '{name}'");
         ("", "")
@@ -408,13 +411,8 @@ impl Builder<'_> {
       element.suffix = self.attribute(tag, "title");
     }
     // Numbered heading tags map to section levels by nesting additional `sub` commands.
-    if let Some(level) = name
-      .strip_prefix('h')
-      .filter(|digits| !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit()))
-      .and_then(|digits| digits.chars().next())
-      .and_then(|digit| digit.to_digit(10))
-      .filter(|level| *level > 0)
-    {
+    let heading_level = heading.as_ref().and_then(|captures| captures.get(1)).and_then(|digits| digits.as_str().chars().next());
+    if let Some(level) = heading_level.and_then(|digit| digit.to_digit(10)).filter(|level| *level > 0) {
       element.prefix = format!("\n\n\\{}section{{", "sub".repeat((level - 1) as usize));
       element.suffix = "}\n\n".into();
     }
@@ -587,7 +585,7 @@ impl Renderer<'_, '_> {
             prefix.insert_str(0, "\\\\");
           }
           // Eligibility: a \command{...} wrapper with an ASCII-lowercase command name.
-          let control_word = prefix.strip_prefix('\\').and_then(|p| p.strip_suffix('{')).is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_lowercase())) && suffix == "}";
+          let control_word = CONTROL_WORD.is_match(&prefix) && suffix == "}";
           if !prefix.is_empty() || !suffix.is_empty() {
             self.embrace(&mut prefix, &mut suffix, control_word);
           }
@@ -669,6 +667,14 @@ mod tests {
     assert_eq!(pseudo.latex, "\\mkbibemph{word} \\&amp; {$<$}strong{$>$}text{$<$}/strong{$>$}");
     let html = converter.tolatex("<I>word</I> &amp; <strong>text</strong>", HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() }).unwrap();
     assert_eq!(html.latex, "\\mkbibemph{word} \\& \\textbf{text}");
+  }
+
+  /// Map numbered headings to section levels while leaving empty and zero levels unformatted.
+  #[test]
+  fn numbered_heading_tags() {
+    let converter = HtmlConverter::new(HtmlConverterPreferences::default()).unwrap();
+    let options = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    assert_eq!(converter.tolatex("<h1>Intro</h1><h2>Methods</h2><h0>Zero</h0><h>Plain</h>", options).unwrap().latex, "\n\n\\section{Intro}\n\n\\subsection{Methods}\n\nZeroPlain");
   }
 
   /// Preserve raw script and pseudo-HTML pre while supporting HTML pre and attributes.

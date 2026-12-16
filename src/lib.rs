@@ -3,6 +3,7 @@
 //! `tex` owns TeX syntax and rendering, while `tokenizer` supplies title-casing token boundaries.
 //! Synchronous and WASM asynchronous entry points share the same parsing and normalization paths.
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
   collections::{BTreeMap, HashMap},
@@ -1060,6 +1061,8 @@ const LIST_FIELDS: &[&str] = &[
   "xdata",
 ];
 
+static SEQUENCE_VERBATIM_FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:keywords\+duplicate-|citeulike-linkout-|bdsk-url-)[0-9]+\z").expect("numbered verbatim field pattern is valid"));
+
 /// Split a value only where the separator is outside braces and is not escaped.
 fn split_top_level(input: &str, separator: char) -> Vec<String> {
   let mut parts = Vec::new();
@@ -1365,6 +1368,7 @@ fn field_mode(field: &str, options: &Options) -> String {
   let configured = options.field_mode.get(field);
   let has_override = configured.is_some();
   let mut mode = "literal";
+  let matches_verbatim_pattern = field == "keywords" || SEQUENCE_VERBATIM_FIELD.is_match(field);
   for (candidate, matches_default) in [
     ("namelist", !has_override && NAME_FIELDS.contains(&field)),
     ("title", !has_override && TITLE_FIELDS.contains(&field)),
@@ -1375,8 +1379,6 @@ fn field_mode(field: &str, options: &Options) -> String {
     if configured.is_some_and(|configured| configured == candidate) || matches_default {
       mode = candidate;
     }
-    let matches_verbatim_pattern = (field == "keywords" || field.strip_prefix("keywords+duplicate-").is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit())))
-      || ["citeulike-linkout-", "bdsk-url-"].iter().any(|prefix| field.strip_prefix(prefix).is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit())));
     if matches_verbatim_pattern {
       mode = "verbatim";
     }
@@ -2097,7 +2099,7 @@ mod wasm_bindings {
 // --- Tests ---
 #[cfg(test)]
 mod tests {
-  use super::{FieldValue, Options, ParsedLibrary, parse, parse_verbatim, reparse_with_options};
+  use super::{FieldValue, Options, ParsedLibrary, field_mode, parse, parse_verbatim, reparse_with_options};
 
   /// Parse a fixture with default options and fail immediately on recoverable parse errors.
   fn fixture(source: &str) -> ParsedLibrary {
@@ -3213,8 +3215,20 @@ mod tests {
     assert_eq!(raw.entries[0].fields["keywords"], FieldValue::Text(r"\textbf{alpha,beta}; gamma".into()));
   }
 
+  /// Force known numbered export fields to verbatim while rejecting incomplete or nonnumeric suffixes.
   #[test]
+  fn numbered_export_fields_are_verbatim() {
+    let options = Options::default();
+    for field in ["keywords", "keywords+duplicate-1", "citeulike-linkout-12", "bdsk-url-0"] {
+      assert_eq!(field_mode(field, &options), "verbatim", "{field}");
+    }
+    for field in ["keywords+duplicate-", "keywords+duplicate-1a", "citeulike-linkout-x", "bdsk-url-"] {
+      assert_eq!(field_mode(field, &options), "literal", "{field}");
+    }
+  }
+
   /// Checks user field-mode overrides and single outer-brace stripping.
+  #[test]
   fn field_mode_overrides_and_outer_braces_match_reference_behavior() {
     let mut field_mode = std::collections::HashMap::new();
     field_mode.insert("customfield".to_string(), "verbatim".to_string());
