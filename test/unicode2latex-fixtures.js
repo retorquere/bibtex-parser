@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { before, test } from 'node:test'
 import { globSync } from 'glob'
@@ -35,6 +36,7 @@ const expectedRoot = fileURLToPath(new URL('./unicode2latex-expected/', import.m
 const fixtures = globSync('**/*.{bib,bibtex,biblatex}.yaml', { cwd: expectedRoot, nodir: true }).sort()
 const modes = ['minimal', 'bibtex', 'biblatex']
 const converters = new Map()
+const seenInputs = new Map()
 let creatorConverter
 let cases = 0
 
@@ -132,6 +134,26 @@ for (const fixture of fixtures) {
       assert.ok(!Object.hasOwn(entry, 'authors'), `Authors without author in ${expectedPath} at entry ${index}`)
     }
     assert.equal(typeof entry.title, 'string', `Expected a title string in ${expectedPath} at entry ${index}`)
+    // --
+    const input = {
+      title: entry.title,
+      author: entry.author ?? null,
+      titlecase: titleCaseFor(entry),
+      caseprotection: caseProtectionFor(entry),
+    }
+    const inputKey = JSON.stringify([input.title, input.titlecase, input.caseprotection])
+    const priorInputs = seenInputs.get(inputKey) ?? []
+    const firstOccurrence = priorInputs.find(prior => isDeepStrictEqual(prior.author, input.author))
+    if (firstOccurrence) {
+      test(`${fixture}: ${index} (duplicate input; first seen at ${firstOccurrence.fixture}: ${firstOccurrence.index})`, () => {
+        assert.fail(`Duplicate fixture input: ${JSON.stringify(input)}`)
+      })
+    }
+    else {
+      priorInputs.push({ author: input.author, fixture, index })
+      seenInputs.set(inputKey, priorInputs)
+    }
+    // --
     for (const mode of modes) {
       const match = expectedForMode(entry, mode)
       assert.equal(typeof match, 'string', `Expected a ${mode} string in ${expectedPath} at entry ${index}`)
