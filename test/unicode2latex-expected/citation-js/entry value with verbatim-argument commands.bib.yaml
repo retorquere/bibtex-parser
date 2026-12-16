@@ -1,3 +1,4 @@
 - title: <a href="http://example.org/{id}">url</a>
   minimal: '{$<$}a href="{{http://example.org/\{id\}"$>$url$<$/a$>$}}'
   bibtex: '{$<$}a href="{{http://example.org/\textbraceleft id\textbraceright "$>$url$<$/a$>$}}'
+  biblatex: '{$<$}a href="{{http://example.org/\{id\}"$>$url$<$/a$>$}}'

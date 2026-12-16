@@ -5,14 +5,14 @@
   author:
     - firstName: Ragnhei ̣ur
       lastName: Bogadóttir
-  authors: Ragnhei{\d}ur Bogad\'{o}ttir
+  authors: Bogad{\'o}ttir, Ragnhei{\d  }ur
 - title: 'Steam: Nineteenth-­century mechanization and the power of capital'
   minimal: 'Steam: {{Nineteenth}}-­Century Mechanization and the Power of Capital'
   bibtex: 'Steam: {{Nineteenth}}-\-Century Mechanization and the Power of Capital'
   biblatex: 'Steam: {{Nineteenth}}-\-Century Mechanization and the Power of Capital'
 - title: '<i>Jatropha</i>: A magic bullet filled with oil'
   minimal: '{\emph{Jatropha}}: {{A}} Magic Bullet Filled with Oil'
-  biblatex: '\mkbibemph{Jatropha}: {{A}} Magic Bullet Filled with Oil'
+  biblatex: '{\mkbibemph{Jatropha}}: {{A}} Magic Bullet Filled with Oil'
   author:
     - firstName: Marie
       lastName: Widengård

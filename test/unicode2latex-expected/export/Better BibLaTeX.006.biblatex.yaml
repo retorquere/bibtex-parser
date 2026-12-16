@@ -1,2 +1,3 @@
 - title: 'Non-breaking space: ; Accented characters: Ñ and ñ; tilde in URL: <span class="nocase">http://example.com/~user</span>'
-  minimal: 'Non-Breaking Space: ; {{Accented}} Characters: {{\~N}} and \~N; Tilde in {{URL}}: {{http://example.com/\textasciitilde user}}'
+  minimal: 'Non-Breaking Space: ; {{Accented}} Characters: {{Ñ}} and Ñ; Tilde in {{URL}}: {{http://example.com/\textasciitilde user}}'
+  bibtex: 'Non-Breaking Space: ; {{Accented}} Characters: {{\~N}} and \~N; Tilde in {{URL}}: {{http://example.com/\textasciitilde user}}'

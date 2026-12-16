@@ -6,14 +6,6 @@
   minimal: Blah {{{\emph{mkbibemph}}}} and “{{mkbibquote}}”.
   bibtex: Blah {{{\emph{mkbibemph}}}} and ``{{mkbibquote}}''.
   biblatex: Blah {{{\mkbibemph{mkbibemph}}}} and ``{{mkbibquote}}''.
-- title: Blah <span class="nocase"><i>emph</i></span> and “<span class="nocase">enquote</span>”.
-  minimal: Blah {{{\emph{emph}}}} and “{{enquote}}”.
-  bibtex: Blah {{{\emph{emph}}}} and ``{{enquote}}''.
-  biblatex: Blah {{{\mkbibemph{emph}}}} and ``{{enquote}}''.
-- title: Blah <span class="nocase"><i>mkbibemph</i></span> and “<span class="nocase">mkbibquote</span>”.
-  minimal: Blah {{{\emph{mkbibemph}}}} and “{{mkbibquote}}”.
-  bibtex: Blah {{{\emph{mkbibemph}}}} and ``{{mkbibquote}}''.
-  biblatex: Blah {{{\mkbibemph{mkbibemph}}}} and ``{{mkbibquote}}''.
 - title: 'Byzantium between east and west: Competing hellenisms in the <i>Alexiad</i> of anna komnene and her contemporaries'
   minimal: 'Byzantium between East and West: {{Competing}} Hellenisms in the {{{\emph{Alexiad}}}} of Anna Komnene and Her Contemporaries'
   biblatex: 'Byzantium between East and West: {{Competing}} Hellenisms in the {{{\mkbibemph{Alexiad}}}} of Anna Komnene and Her Contemporaries'
