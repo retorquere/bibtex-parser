@@ -378,64 +378,120 @@ export function tokenize(input: string): Token[] {
 }
 
 export interface TeXChar {
+  /** TeX representation to use in math mode. */
   math?: string
+  /** TeX representation to use in text mode. */
   text?: string
   /** Append a NUL separator marker for resolution after fragments are joined. */
   controlsequencespacer?: boolean
   stopgap?: boolean
   combining?: boolean
+  /** Package names required by this mapping. */
   alt?: string[]
 }
 
 export type CharMap = Record<string, TeXChar>
 
+/** A built-in Unicode-to-TeX table with a base map and package-specific overrides. */
 export interface TeXMap {
+  /** Default mappings for the selected style. */
   base: CharMap
+  /** Overrides keyed by LaTeX package name. */
   package: Record<string, CharMap>
 }
 
+/**
+ * Unicode-to-LaTeX conversion styles.
+ *
+ * `minimal` preserves unmapped Unicode, `biblatex` and `bibtex` use their respective
+ * mapping tables, and `bibtex-creator` adds grouping for creator names.
+ */
 export type TranslationMode = 'minimal' | 'biblatex' | 'bibtex' | 'bibtex-creator'
+/** TeX output context selected for a character mapping. */
 export type OutputMode = 'text' | 'math'
 
+/** Options for selecting or overriding Unicode-to-TeX mappings. */
 export interface MapOptions {
+  /** Apply these package-specific maps in order; later package maps take precedence. */
   packages?: string[]
+  /** Prefer math-mode output for these characters when a mapping provides it. */
   math?: string
+  /** Prefer text-mode output for these characters when a mapping provides it. */
   text?: string
+  /** Use the default BibTeX mapping for these characters, regardless of the selected style. */
   ascii?: string
+  /** Add or override individual character or sequence mappings. */
   charmap?: CharMap
 }
 
+/** Options for one Unicode-to-LaTeX conversion call. */
 export interface TranslateOptions {
+  /** Wrap math output in braces. */
   bracemath?: boolean
   /** Retain NUL control-sequence separators instead of resolving them immediately. */
   preservecontrolsequencespacers?: boolean
+  /** Add package requirements discovered during conversion to this set. */
   packages?: Set<string>
+  /** Has no effect on `Transform.tolatex`; use `HTMLConverter` to convert HTML. */
   html?: boolean
 }
 
+/** BibLaTeX Unicode-to-LaTeX mappings. */
 export const biblatex = biblatexTable as TeXMap
+/** BibTeX Unicode-to-LaTeX mappings. */
 export const bibtex = bibtexTable as TeXMap
+/** Minimal Unicode-to-LaTeX mappings. */
 export const minimal = minimalTable as TeXMap
+/** Combining-mark mappings and the TeX recipes used to convert them. */
 export const combining = combiningTable as {
+  /** Letter-only TeX names used in combining-mark recipes. */
   control_words: string[]
+  /** Output mode and control sequence for each combining mark. */
   tolatex: Record<string, { mode: OutputMode; control_sequence: string }>
+  /** Unicode characters represented by each combining mark. */
   tounicode: Record<string, string>
+  /** Regular expression source used to recognize combining sequences. */
   regex: string
 }
+/** LaTeX-to-Unicode mappings, optionally split into text and math representations. */
 export const latex2unicode = latex2unicodeTable as Record<string, string | { text?: string; math?: string }>
 
+/** Resolve internal NUL separator markers after LaTeX fragments have been joined. */
 export { replace_control_sequence_spacers }
 
-/** Convert Unicode text to LaTeX with the initialized Rust transformer. */
+/**
+ * Convert Unicode text to LaTeX with the initialized Rust transformer.
+ *
+ * The constructor selects the mapping style; `tolatex` performs conversions in that
+ * style. Initialize the WebAssembly module before constructing a transformer.
+ *
+ * @example
+ * ```ts
+ * import init, { Transform } from '@retorquere/bibtex-parser'
+ *
+ * await init()
+ * const transform = new Transform('biblatex')
+ * const latex = transform.tolatex('Astrophysical → Reactions')
+ * ```
+ */
 export class Transform {
   #transform: JsTransform
 
-  /** Load the selected mode and mapping options into the Rust transformer. */
+  /**
+   * Load the selected mode and mapping options into the Rust transformer.
+   * @param mode Mapping style to use for conversions.
+   * @param options Mapping preferences and custom entries.
+   */
   constructor(mode: TranslationMode, options: MapOptions = {}) {
     this.#transform = new JsTransform(mode, options)
   }
 
-  /** Translate text and add suggested package names to the caller's set. */
+  /**
+   * Translate text and add suggested package names to the caller's set.
+   * @param text Unicode text to translate.
+   * @param options Settings for this conversion; `packages`, if supplied, is updated in place.
+   * @returns The translated LaTeX string.
+   */
   tolatex(text: string, options: TranslateOptions = {}): string {
     const result = this.#transform.translate(text, !!options.bracemath, !!options.preservecontrolsequencespacers)
     if (options.packages) {
