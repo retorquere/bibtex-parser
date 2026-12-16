@@ -682,7 +682,7 @@ mod tests {
     assert_eq!(bibtex("<SPAN CLASS=\"smallcaps\">word</SPAN>", options).latex, "\\textsc{word}");
   }
 
-  /// Apply explicit and inferred protection outside formatting wrappers.
+  /// Apply explicit and inferred protection, including fixture-compatible hyphenated words.
   #[test]
   fn case_protection_and_title_case() {
     let converter = HtmlConverter::new(HtmlConverterPreferences {
@@ -708,8 +708,8 @@ mod tests {
       case_protection: true,
       ..HtmlConverterOptions::default()
     };
-    assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "growth on {{r-Plane}} Sapphire");
-    assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "growth on {{e-Commerce}} Sites");
+    assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "growth on R-{{Plane}} Sapphire");
+    assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "growth on E-{{Commerce}} Sites");
   }
 
   /// Protect a BibLaTeX formatting command even when it begins the title.

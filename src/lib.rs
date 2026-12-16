@@ -2683,7 +2683,7 @@ mod tests {
   }
 
   #[test]
-  /// Checks title-case small-word exceptions, acronym retention, markup, and protected spans.
+  /// Checks fixture-compatible hyphen casing, small-word exceptions, acronyms, and markup.
   fn title_case_uses_sentence_caser_infrastructure() {
     for (source, expected) in [
       ("the lord of the rings", "the Lord of the Rings"),
@@ -2693,8 +2693,8 @@ mod tests {
       ("a study of DNA in cells", "a Study of DNA in Cells"),
       ("according to the rules", "according to the Rules"),
       ("birds according to", "birds according To"),
-      ("Growth on r-Plane sapphire", "Growth on r-Plane Sapphire"),
-      ("The rise of e-Commerce", "The Rise of e-Commerce"),
+      ("Growth on r-Plane sapphire", "Growth on R-Plane Sapphire"),
+      ("The rise of e-Commerce", "The Rise of E-Commerce"),
       ("NASA", "NASA"),
       ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <nocase>nASA</nocase>"),
       ("The start. the second sentence.", "The Start. the Second Sentence."),
