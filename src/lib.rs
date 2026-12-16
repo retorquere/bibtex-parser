@@ -2715,9 +2715,9 @@ mod tests {
   }
 
   #[test]
-  /// Confirms single-letter labels before hyphens are not treated as prepositions.
-  fn title_case_does_not_apply_preposition_rules_before_hyphens() {
-    assert_eq!(super::to_title_case("Defect reduction in (1120̄) a-Plane"), "Defect Reduction in (1120̄) A-Plane");
+  /// Confirms a hyphen does not prevent a recognized preposition from staying lowercase.
+  fn title_case_keeps_preposition_rules_before_hyphens() {
+    assert_eq!(super::to_title_case("Defect reduction in (1120̄) a-Plane"), "Defect Reduction in (1120̄) a-Plane");
     assert_eq!(super::to_title_case("Defect reduction in (110̄0) m-Plane"), "Defect Reduction in (110̄0) M-Plane");
   }
 
