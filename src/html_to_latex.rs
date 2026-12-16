@@ -394,7 +394,8 @@ impl Builder<'_> {
     element.prefix = prefix.to_string();
     element.suffix = suffix.to_string();
     if name == "a" {
-      /* zotero://open-pdf/0_5P2KA4XM/7 is actually a reference. */
+      // zotero://open-pdf/0_5P2KA4XM/7 is a reference, not a local file path.
+      // Escape TeX-special characters because the URL is inserted directly into a control-sequence argument.
       let href = self.attribute(tag, "href").replace(['{', '}'], "").replace('\\', "\\\\").replace('%', "\\%").replace('#', "\\#");
       if !href.is_empty() {
         element.prefix = format!("\\href{{{href}}}{{");
@@ -406,6 +407,7 @@ impl Builder<'_> {
       // if (attr.src) latex = `\\includegraphics{${attr.src}}`
       element.suffix = self.attribute(tag, "title");
     }
+    // Numbered heading tags map to section levels by nesting additional `sub` commands.
     if let Some(level) = name
       .strip_prefix('h')
       .filter(|digits| !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit()))

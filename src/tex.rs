@@ -1007,14 +1007,13 @@ impl LibraryRenderer {
   }
 }
 
-/// Render a sibling sequence using inherited context and this library's shared renderer data.
-///
-/// `nodes` is one AST child list. The context carries rendering and title-protection behavior;
-/// the renderer accumulates diagnostics and supplies shared policies and control sequence definitions.
-///
-/// Declaration-style markup persists only across siblings in this sequence. Recursive groups
-/// start with fresh markup state.
 impl LibraryRenderer {
+  /// Render a sibling sequence using inherited context and this library's shared renderer data.
+  ///
+  /// `nodes` is one AST child list. The context carries rendering and title-protection behavior;
+  /// the renderer accumulates diagnostics and supplies shared policies and control sequence definitions.
+  /// Declaration-style markup persists only across siblings in this sequence; recursive groups
+  /// start with fresh markup state.
   fn render_nodes(&mut self, nodes: &[Node], context: RenderContext) -> String {
     let mode = context.mode;
     let mut output = String::new();
@@ -1964,11 +1963,11 @@ fn quoted_ranges(characters: &[char]) -> Vec<std::ops::Range<usize>> {
   ranges
 }
 
-/// Render one AST node using its context and library renderer.
-///
-/// The context controls text/math/rich-text behavior, verbatim conversion, and title protection;
-/// the renderer receives unsupported-control sequence diagnostics and supplies their fallback policy.
 impl LibraryRenderer {
+  /// Render one AST node using its context and library renderer.
+  ///
+  /// The context controls text/math/rich-text behavior, verbatim conversion, and title protection;
+  /// the renderer receives unsupported-control sequence diagnostics and supplies their fallback policy.
   fn render_node(&mut self, node: &Node, context: RenderContext) -> String {
     let mode = context.mode;
     match node {
@@ -2089,12 +2088,12 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
   output
 }
 
-/// Render one parsed control sequence argument, returning empty text when it is absent.
-///
-/// `arguments` and `index` select the argument; the renderer and context are forwarded to its
-/// child renderer. Title-protection policy is inherited, but arguments are not root scope; the
-/// owning control sequence inspects retained groups when applying root-level protection.
 impl LibraryRenderer {
+  /// Render one parsed control sequence argument, returning empty text when it is absent.
+  ///
+  /// `arguments` and `index` select the argument; the renderer and context are forwarded to its
+  /// child renderer. Title-protection policy is inherited, but arguments are not root scope; the
+  /// owning control sequence inspects retained groups when applying root-level protection.
   fn render_argument(&mut self, arguments: &[Vec<Node>], index: usize, context: RenderContext) -> String {
     arguments
       .get(index)
@@ -2122,13 +2121,13 @@ fn serialize_verbatim_argument(arguments: &[Vec<Node>], index: usize) -> String 
   if let [Node::Group(children, _)] = argument.as_slice() { serialize_nodes(children) } else { serialize_nodes(argument) }
 }
 
-/// Render a control sequence using structural cases before exact generated Unicode mappings.
-///
-/// `name` is the TeX control sequence without its escape token; `arguments` are parser-consumed child
-/// lists. The context selects text/math/rich-text behavior, and the renderer collects unsupported
-/// control sequences. Explicit visitor cases handle layout and markup; remaining control sequences use exact mode
-/// mappings, combining marks, then the configured unsupported fallback.
 impl LibraryRenderer {
+  /// Render a control sequence using structural cases before exact generated Unicode mappings.
+  ///
+  /// `name` is the TeX control sequence without its escape token; `arguments` are parser-consumed child
+  /// lists. The context selects text/math/rich-text behavior, and the renderer collects unsupported
+  /// control sequences. Explicit visitor cases handle layout and markup; remaining control sequences use exact mode
+  /// mappings, combining marks, then the configured unsupported fallback.
   fn render_control_sequence(&mut self, name: &str, arguments: &[Vec<Node>], context: RenderContext) -> String {
     let mode = context.mode;
     let case_protection = self.case_protection;
@@ -2361,15 +2360,15 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
   Some(format!("{value}{mark}"))
 }
 
-/// Render supported environment nodes or report unsupported ones without visiting their bodies.
-///
-/// `name` and `content` identify the parsed environment; context mode controls rich-text wrappers;
-/// the renderer collects unsupported environments. Title flags are forwarded to supported
-/// descendants. Leading/trailing whitespace, paragraph breaks, and `\\par` are trimmed before
-/// known content is rendered. Unknown environments are reported as one construct and preserved as
-/// TeX, so nested body control sequences do not create extra state. At field root, a supported
-/// environment's body retains root scope for title case protection.
 impl LibraryRenderer {
+  /// Render supported environment nodes or report unsupported ones without visiting their bodies.
+  ///
+  /// `name` and `content` identify the parsed environment; context mode controls rich-text wrappers;
+  /// the renderer collects unsupported environments. Title flags are forwarded to supported
+  /// descendants. Leading/trailing whitespace, paragraph breaks, and `\\par` are trimmed before
+  /// known content is rendered. Unknown environments are reported as one construct and preserved as
+  /// TeX, so nested body control sequences do not create extra state. At field root, a supported
+  /// environment's body retains root scope for title case protection.
   fn render_environment(&mut self, name: &str, content: &[Node], context: RenderContext) -> String {
     let mode = context.mode;
     let trims_environment_edge = |node: &Node| match node {
@@ -2415,12 +2414,12 @@ impl LibraryRenderer {
   }
 }
 
-/// Render a superscript or subscript argument as Unicode when every character has a mapping.
-///
-/// `arguments` and `index` select the parsed value; `script_prefix` is `^` or `_`; context is
-/// carried into child rendering and the renderer collects unsupported control sequences. If a character
-/// has no script mapping, the whole argument falls back to an HTML `sup`/`sub` wrapper.
 impl LibraryRenderer {
+  /// Render a superscript or subscript argument as Unicode when every character has a mapping.
+  ///
+  /// `arguments` and `index` select the parsed value; `script_prefix` is `^` or `_`; context is
+  /// carried into child rendering and the renderer collects unsupported control sequences. If a character
+  /// has no script mapping, the whole argument falls back to an HTML `sup`/`sub` wrapper.
   fn render_script_argument(&mut self, arguments: &[Vec<Node>], index: usize, script_prefix: &str, context: RenderContext) -> String {
     let value = self.render_argument(arguments, index, context);
     if let Some(script) = script_text(&value, script_prefix) {

@@ -37,17 +37,19 @@ fn ascii_digits(source: &str) -> usize {
 fn ordinal(source: &str) -> Option<&str> {
   let digits = ascii_digits(source);
   if digits == 0 || !matches!(source.get(digits..digits + 2)?, "st" | "nd" | "rd" | "th") {
+    // Without an ASCII integer and a supported lowercase suffix, leave the input to later rules.
     return None;
   }
   bounded(source, Some(&source[..digits + 2]))
 }
 
-/// Recognize `#` followed by at least two ASCII alpha characters.
+/// Recognize `#` followed by an ASCII letter and any further ASCII alphanumeric characters.
 ///
 /// The boundary check prevents accepting a tag prefix of a longer word.
 fn tag(source: &str) -> Option<&str> {
   let tag = source.strip_prefix('#')?;
   if !tag.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+    // A digit or punctuation cannot start a tag; let the later recognizers handle it.
     return None;
   }
   let text = prefix_while(tag, |character| character.is_ascii_alphanumeric())?;
@@ -214,12 +216,14 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   use SentenceTokenKind as Kind;
   use SentenceTokenSubtype as Subtype;
 
+  // Keep markup and layout intact before text-oriented recognizers can absorb their contents.
   if recognize_markup && let Some(text) = markup(source) {
     (text, Kind::Markup, Subtype::Word)
   }
   else if let Some(text) = prefix_while(source, is_case_whitespace) {
     (text, Kind::Whitespace, Subtype::Word)
   }
+  // Structured addresses and identifiers must win before general word recognition can split them.
   else if let Some(text) = website(source) {
     (text, Kind::Website, Subtype::Word)
   }
@@ -237,12 +241,15 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
     // before domains and contractions can absorb the same prefix.
     (text, Kind::Word, Subtype::Preposition)
   }
+  // Classify letter-based forms before numeric and general-word rules can consume their prefixes.
   else if let Some(text) = acronym(source) {
     (text, Kind::Word, Subtype::Acronym)
   }
+  // An ordinal is a specialized form of an integer and must take precedence over the number rule.
   else if let Some(text) = ordinal(source) {
     (text, Kind::Word, Subtype::Ordinal)
   }
+  // Keep numeric runs separate from words, which may also contain digits.
   else if let Some(text) = number(source) {
     (text, Kind::Number, Subtype::Word)
   }
@@ -250,6 +257,7 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
     token
   }
   else {
+    // Keep an ellipsis together; otherwise consume one scalar so every iteration advances.
     let end = if source.starts_with("...") { 3 } else { characters[position].len_utf8() };
     (&source[..end], Kind::Other, Subtype::Word)
   }
@@ -328,6 +336,7 @@ pub(crate) fn hyphenated_run(tokens: &[SentenceToken], characters: &[char], star
   while end + 2 < tokens.len() && tokens[end + 1].kind == SentenceTokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}") && tokens[end + 2].kind == SentenceTokenKind::Word {
     end += 2;
   }
+  // Reject a prefix when another word or supported dash could continue the same compound.
   let boundary = end + 1 == tokens.len() || (tokens[end + 1].kind != SentenceTokenKind::Word && !(tokens[end + 1].kind == SentenceTokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}")));
   (end > start && boundary).then_some(start..end + 1)
 }
@@ -370,6 +379,7 @@ pub(crate) fn token_text(token: &SentenceToken, characters: &[char]) -> String {
 /// Checking every candidate allows a shorter valid phrase to match when a longer phrase fails its
 /// word boundary.
 fn preposition(source: &str) -> Option<&str> {
+  // The candidate table contains words, so non-letter starts cannot match any entry.
   if !source.chars().next()?.is_alphabetic() {
     return None;
   }
@@ -384,6 +394,7 @@ fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option
   let mut remaining = source;
   for expected in preposition.chars() {
     if expected == ' ' {
+      // Require a separator between phrase words and consume all supported spacing there.
       let rest = remaining.trim_start_matches(is_case_whitespace);
       if rest.len() == remaining.len() {
         return None;
@@ -393,11 +404,13 @@ fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option
     else {
       let actual = remaining.chars().next()?;
       if !actual.eq_ignore_ascii_case(&expected) {
+        // A partial phrase is not a match; the caller can try another candidate instead.
         return None;
       }
       remaining = &remaining[actual.len_utf8()..];
     }
   }
+  // Accept only if the next character is not part of a word; leave that boundary unconsumed.
   (!remaining.chars().next().is_some_and(is_word_character)).then_some(&source[..source.len() - remaining.len()])
 }
 

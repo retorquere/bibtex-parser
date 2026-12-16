@@ -1720,6 +1720,7 @@ where
       if field == "groups" {
         let groups = split_top_level(&value, ',').into_iter().flat_map(|group| split_top_level(&group, ';')).filter(|group| !group.is_empty());
 
+        /// Add a citation key to every matching group in this subtree.
         fn insert(groups: &mut [JabRefGroup], name: &str, key: &str) {
           for group in groups {
             if group.name == name {
