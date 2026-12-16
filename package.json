@@ -17,7 +17,7 @@
     "start": "cargo xtask start",
     "bench": "cargo xtask bench",
     "build": "cargo xtask build",
-    "test": "cargo xtask test",
+    "test": "cargo xtask test && npm run test:unicode2latex",
     "test:bibtex-parser": "node --test test/run.js",
     "test:unicode-mappings": "node --test test/unicode2latex.js test/unicode2latex-api.js",
     "test:unicode2latex": "npm run build && node --test test/unicode2latex-fixtures.js",
