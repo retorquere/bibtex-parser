@@ -155,6 +155,12 @@ cargo test
 
 Native tests use fixtures in the repository checkout. These fixtures are not needed to build or use the standalone library.
 
+For the full build and Rust and JavaScript tests, including Unicode-to-LaTeX fixtures:
+
+```sh
+cargo xtask test
+```
+
 For Rust-only tests:
 
 ```sh

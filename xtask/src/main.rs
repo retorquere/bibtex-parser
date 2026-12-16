@@ -127,6 +127,15 @@ impl Tasks {
     fs::create_dir_all(dist.join("data"))?;
 
     self.ensure_unicode_mappings()?;
+    self.copy_unicode_mappings(&pkg, &dist)?;
+    self.build_parser_package(&pkg, &dist)?;
+    self.copy_package_data(&pkg, &dist)?;
+    self.abbreviation_data()?;
+    self.copy_abbreviation_data(&dist)
+  }
+
+  /// Copy generated Unicode JSON mappings into the package and distribution.
+  fn copy_unicode_mappings(&self, pkg: &Path, dist: &Path) -> io::Result<()> {
     let gen_mappings = self.root.join("gen/unicode2latex");
     let package_mappings = pkg.join("data/unicode2latex");
     let distribution_mappings = dist.join("data/unicode2latex");
@@ -140,7 +149,11 @@ impl Tasks {
         fs::copy(entry.path(), distribution_mappings.join(entry.file_name()))?;
       }
     }
+    Ok(())
+  }
 
+  /// Build the WASM parser and its TypeScript adapter, then copy package artifacts to the distribution.
+  fn build_parser_package(&self, pkg: &Path, dist: &Path) -> io::Result<()> {
     // wasm-pack can leave obsolete generated snippets in its output directory.
     remove_directory(&pkg.join("snippets"))?;
     self.wasm_pack(&self.root, &self.root, Path::new("pkg"), "bibtex_parser")?;
@@ -159,8 +172,11 @@ impl Tasks {
     for file in PARSER_FILES {
       copy(&pkg.join(file), &dist.join(file))?;
     }
+    Ok(())
+  }
 
-    // Copy data files from pkg/data to dist/data
+  /// Copy top-level package data files into the distribution without copying subdirectories.
+  fn copy_package_data(&self, pkg: &Path, dist: &Path) -> io::Result<()> {
     fs::create_dir_all(dist.join("data"))?;
     if pkg.join("data").is_dir() {
       for entry in fs::read_dir(pkg.join("data"))? {
@@ -171,9 +187,11 @@ impl Tasks {
         }
       }
     }
+    Ok(())
+  }
 
-    // Generate abbreviation data and copy from gen/ to dist/data/
-    self.abbreviation_data()?;
+  /// Copy generated abbreviation files into a clean distribution directory when present.
+  fn copy_abbreviation_data(&self, dist: &Path) -> io::Result<()> {
     let gen_abbr = self.root.join("gen/unabbreviate");
     let dist_abbr = dist.join("data/unabbreviate");
     remove_directory(&dist_abbr)?;
@@ -207,15 +225,27 @@ impl Tasks {
     run(self.cargo().args(["test", "--workspace"]))
   }
 
+  /// Run the specified Node test files from the workspace against the existing build.
+  fn test_node(&self, files: &[&str]) -> io::Result<()> {
+    run(Command::new("node").current_dir(&self.root).arg("--test").args(files))
+  }
+
   /// Run native and JavaScript tests against an existing build.
   fn test_release(&self) -> io::Result<()> {
     self.test_rust()?;
-    run(Command::new("node").current_dir(&self.root).args(["--test", "test/run.js"]))?;
-    run(Command::new("node").current_dir(&self.root).args(["--test", "test/unicode2latex.js", "test/unicode2latex-api.js"]))
+    self.test_node(&["test/run.js"])?;
+    self.test_node(&["test/unicode2latex.js", "test/unicode2latex-api.js"])
+  }
+
+  /// Build and run release tests followed by Unicode-to-LaTeX fixture tests.
+  fn test(&self) -> io::Result<()> {
+    self.build()?;
+    self.test_release()?;
+    self.test_node(&["test/unicode2latex-fixtures.js"])
   }
 }
 
-/// Dispatch project build tasks; unknown or extra arguments fail explicitly.
+/// Dispatch project build and test tasks; unknown or extra arguments fail explicitly.
 fn main() -> io::Result<()> {
   let mut args = env::args();
   args.next();
@@ -234,10 +264,7 @@ fn main() -> io::Result<()> {
     "test-rust" => tasks.test_rust(),
     "test-release" => tasks.test_release(),
     "start" => tasks.build(),
-    "test" => {
-      tasks.build()?;
-      tasks.test_release()
-    }
+    "test" => tasks.test(),
     "bench" => {
       tasks.build()?;
       run(Command::new("node").current_dir(&tasks.root).arg("test/tokenizer-benchmark.mjs"))
