@@ -2708,6 +2708,12 @@ mod tests {
   }
 
   #[test]
+  /// Keeps the lowercase suffix of a recognized ordinal during title casing.
+  fn title_case_preserves_ordinal_suffix() {
+    assert_eq!(super::to_title_case("Volume 2nd edition"), "Volume 2nd Edition");
+  }
+
+  #[test]
   /// Keeps prepositions lowercase before trailing handles and tags without changing those tokens.
   fn title_case_counts_handles_and_tags_as_word_boundaries() {
     let source = "Biologists have identified more than 400 different plant species growing in @BadlandsNPS #DYK #biodoversity";

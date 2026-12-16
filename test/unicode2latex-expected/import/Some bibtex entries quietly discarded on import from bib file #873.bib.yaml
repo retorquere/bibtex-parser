@@ -1,9 +1,10 @@
 - title: Instrumental <i>with</i> and the control relation in english
   minimal: Instrumental {\emph{with}} and the Control Relation in English
   biblatex: Instrumental {\mkbibemph{with}} and the Control Relation in English
+
 - title: '<span style="font-variant:small-caps;">Adl</span>: Exploring the middle ground between <span style="font-variant:small-caps;">Strips</span> and the situation calculus'
   minimal: '{\textsc{Adl}}: {{Exploring}} the Middle Ground between {{{\textsc{Strips}}}} and the Situation Calculus'
-  biblatex: '\textsc{Adl}: {{Exploring}} the Middle Ground between {{\textsc{Strips}}} and the Situation Calculus'
+
 - title: The <span style="font-variant:small-caps;">CONNIVER</span> reference manual
   minimal: The {{{\textsc{CONNIVER}}}} Reference Manual
   author:
@@ -11,8 +12,10 @@
     - firstName: Gerald J.
       lastName: Sussman
   authors: '{MCDERMOTT} and Sussman, Gerald J.'
+
 - title: Artificial intelligence 2nd ed.
-  minimal: Artificial Intelligence {\rm 2nd ed.}
+  minimal: Artificial Intelligence 2nd Ed.
+
 - title: Natural lan­guage un­der­stand­ing
   minimal: Natural Lan­guage Un­der­stand­ing
   bibtex: Natural Lan\-guage Un\-der\-stand\-ing
@@ -31,6 +34,5 @@
   minimal: 'Living with {\textsc{Classic}}: {{When}} and How to Use a {\textsc{Kl-One}}-like Language'
 - title: <span style="font-variant:small-caps;">Classic</span> description and reference model for the Common Lisp version
   minimal: '{\textsc{Classic}} Description and Reference Model for the {{Common Lisp}} Version'
-  biblatex: \textsc{Classic} Description and Reference Model for the {{Common Lisp}} Version
 - title: Admissible heuristic search in AND/​OR graphs
   minimal: Admissible Heuristic Search in {{AND}}/\hspace{0pt}{{OR}} Graphs

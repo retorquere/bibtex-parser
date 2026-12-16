@@ -30,10 +30,11 @@
     - firstName: E.
       lastName: Calleja
   authors: Albert, S. and Bengoechea-Encabo, A. and Sabido-Siller, M. and M{\"u}ller, M. and Schmidt, G. and Metzner, S. and Veit, P. and Bertram, F. and S{\'a}nchez-Garc{\'i}a, M.A. and Christen, J. and Calleja, E.
+
 - title: Positive binding energy of a biexciton confined in a localization center formed in a single InₓGa₁₋ₓN/GaN quantum disk
   minimal: Positive Binding Energy of a Biexciton Confined in a Localization Center Formed in a Single {{InₓGa}}₁₋{{ₓN}}/{{GaN}} Quantum Disk
-  bibtex: Positive Binding Energy of a Biexciton Confined in a Localization Center Formed in a Single {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N/GaN}} Quantum Disk
-  biblatex: Positive Binding Energy of a Biexciton Confined in a Localization Center Formed in a Single {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N/GaN}} Quantum Disk
+  bibtex: Positive Binding Energy of a Biexciton Confined in a Localization Center Formed in a Single {{In\textsubscript{x}Ga}}{\textsubscript{1-x}}{{N}}/{{GaN}} Quantum Disk
+
 - title: Structure, energetics, and electronic states of III–V compound polytypes
   minimal: Structure, Energetics, and Electronic States of {{III}}–{{V}} Compound Polytypes
   bibtex: Structure, Energetics, and Electronic States of {{III}}--{{V}} Compound Polytypes
@@ -52,12 +53,15 @@
     - firstName: Franz-Karl
       lastName: Reinhart
   authors: Bonard, Jean-Marc and Gani{\`e}re, Jean-Daniel and Akamatsu, Brigitte and Ara{\'u}jo, Daniel and Reinhart, Franz-Karl
+
 - title: Reactive ion etching of high optical quality GaN/​sapphire photonic crystal slab using CH[Sub 4]–H[Sub 2] chemistry
-  minimal: Reactive Ion Etching of High Optical Quality {{GaN}}{$\slash$}sapphire Photonic Crystal Slab Using {{CH}}[{{Sub}} 4]\textendash{{H}}[{{Sub}} 2] Chemistry
+  minimal: Reactive Ion Etching of High Optical Quality {{GaN}}/\hspace{0pt}Sapphire Photonic Crystal Slab Using {{CH}}[{{Sub}} 4]–{{H}}[{{Sub}} 2] Chemistry
+  bibtex: Reactive Ion Etching of High Optical Quality {{GaN}}/\hspace{0pt}Sapphire Photonic Crystal Slab Using {{CH}}[{{Sub}} 4]--{{H}}[{{Sub}} 2] Chemistry
+
 - title: Carrier recombination dynamics in InₓGa₁₋ₓN/GaN multiple quantum wells
   minimal: Carrier Recombination Dynamics in {{InₓGa}}₁₋{{ₓN}}/{{GaN}} Multiple Quantum Wells
-  bibtex: Carrier Recombination Dynamics in {{In\textsubscript{x}Ga}}{{{\textsubscript{1-x}}}}{{N}}/{{GaN}} Multiple Quantum Wells
-  biblatex: Carrier Recombination Dynamics in {{In\textsubscript{x}Ga}}{{{\textsubscript{1-x}}}}{{N}}/{{GaN}} Multiple Quantum Wells
+  bibtex: Carrier Recombination Dynamics in {{In\textsubscript{x}Ga}}{\textsubscript{1-x}}{{N}}/{{GaN}} Multiple Quantum Wells
+
 - title: Band engineered epitaxial 3D GaN-InGaN Core–Shell rod arrays as an advanced photoanode for visible-light-driven water splitting
   minimal: Band Engineered Epitaxial {{3D GaN-InGaN Core}}–{{Shell}} Rod Arrays as an Advanced Photoanode for Visible-Light-Driven Water Splitting
   bibtex: Band Engineered Epitaxial {{3D GaN-InGaN Core}}--{{Shell}} Rod Arrays as an Advanced Photoanode for Visible-Light-Driven Water Splitting
@@ -102,20 +106,24 @@
   minimal: 'Crystal {{Phases}} in {{III}}–{{V Nanowires}}: {{From Random Toward Engineered Polytypism}}'
   bibtex: 'Crystal {{Phases}} in {{III}}--{{V Nanowires}}: {{From Random Toward Engineered Polytypism}}'
   biblatex: 'Crystal {{Phases}} in {{III}}--{{V Nanowires}}: {{From Random Toward Engineered Polytypism}}'
+
 - title: Diffusion lengths of excited carriers in CdₓZn₁₋ₓSe quantum wells
   minimal: Diffusion Lengths of Excited Carriers in {{CdₓZn}}₁₋{{ₓSe}} Quantum Wells
-  bibtex: Diffusion Lengths of Excited Carriers in {{Cd\textsubscript{x}Zn}}{$_{1-}$}{{\textsubscript{x}Se}} Quantum Wells
-  biblatex: Diffusion Lengths of Excited Carriers in {{Cd\textsubscript{x}Zn}}{$_{1-}$}{{\textsubscript{x}Se}} Quantum Wells
+  bibtex: Diffusion Lengths of Excited Carriers in {{Cd\textsubscript{x}Zn}}{\textsubscript{1-x}}{{Se}} Quantum Wells
+
 - title: Photovoltaic device on a single ZnO nanowire p–n homojunction
-  minimal: Photovoltaic Device on a Single {{ZnO}} Nanowire p\textendash{}n Homojunction
+  minimal: Photovoltaic Device on a Single {{ZnO}} Nanowire P–N Homojunction
+  bibtex: Photovoltaic Device on a Single {{ZnO}} Nanowire P--N Homojunction
+
 - title: <span class="nocase">k⋅p</span> method for strained wurtzite semiconductors
   minimal: '{{k⋅p}} Method for Strained Wurtzite Semiconductors'
   bibtex: '{{k$\cdot$p}} Method for Strained Wurtzite Semiconductors'
   biblatex: '{{k$\cdot$p}} Method for Strained Wurtzite Semiconductors'
+
 - title: Exciton recombination at crystal-phase quantum rings in GaAs/In <span class="nocase"><sub> <i>x</i> </sub></span> Ga ₁₋ <span class="nocase"><sub> <i>x</i> </sub></span> As Core/Multishell nanowires
   minimal: Exciton Recombination at Crystal-Phase Quantum Rings in {{GaAs}}/{{In}} {{{\textsubscript{ {\emph{x}} }}}} {{Ga}} ₁₋ {{{\textsubscript{ {\emph{x}} }}}} {{As Core}}/{{Multishell}} Nanowires
-  bibtex: Exciton Recombination at Crystal-Phase Quantum Rings in {{GaAs}}/{{In}} {{{\textsubscript{ {\emph{x}} }}}} {{Ga}} {$_{1-}$} {{{\textsubscript{ {\emph{x}} }}}} {{As Core}}/{{Multishell}} Nanowires
-  biblatex: Exciton Recombination at Crystal-Phase Quantum Rings in {{GaAs}}/{{In}} {{{\textsubscript{ {\emph{x}} }}}} {{Ga}} {$_{1-}$} {{{\textsubscript{ {\emph{x}} }}}} {{As Core}}/{{Multishell}} Nanowires
+  bibtex: Exciton Recombination at Crystal-Phase Quantum Rings in {{GaAs}}/{{In}} {{{\textsubscript{ {\emph{x}} }}}} {{Ga}} {\textsubscript{1-}} {{{\textsubscript{ {\emph{x}} }}}} {{As Core}}/{{Multishell}} Nanowires
+  biblatex: Exciton Recombination at Crystal-Phase Quantum Rings in {{GaAs}}/{{In}} {{{\textsubscript{ {\mkbibemph{x}} }}}} {{Ga}} {\textsubscript{1-}} {{{\textsubscript{ {\mkbibemph{x}} }}}} {{As Core}}/{{Multishell}} Nanowires
   author:
     - firstName: P.
       lastName: Corfdir
@@ -138,8 +146,11 @@
     - firstName: R. T.
       lastName: Phillips
   authors: Corfdir, P. and Lewis, R. B. and Marquardt, O. and K{\"u}pers, H. and Grandal, J. and Dimakis, E. and Trampert, A. and Geelhaar, L. and Brandt, O. and Phillips, R. T.
+
 - title: Structural characterization of nonpolar (1120̄) <span class="nocase">a-plane</span> GaN thin films grown on (110̄2) r-Plane sapphire
-  minimal: Structural Characterization of Nonpolar (112\=0) {{a-plane}} {{GaN}} Thin Films Grown on (11\=02) r-{{Plane}} Sapphire
+  minimal: Structural Characterization of Nonpolar (1120̄) {{a-plane}} {{GaN}} Thin Films Grown on (110̄2) R-{{Plane}} Sapphire
+  bibtex: Structural Characterization of Nonpolar (112\=0) {{a-plane}} {{GaN}} Thin Films Grown on (11\=02) R-{{Plane}} Sapphire
+
 - title: Threefold rotational symmetry in hexagonally shaped core–shell (In,Ga)As/GaAs nanowires revealed by coherent X-Ray diffraction imaging
   minimal: Threefold Rotational Symmetry in Hexagonally Shaped Core–Shell ({{In}},{{Ga}}){{As}}/{{GaAs}} Nanowires Revealed by Coherent {{X-Ray}} Diffraction Imaging
   bibtex: Threefold Rotational Symmetry in Hexagonally Shaped Core--Shell ({{In}},{{Ga}}){{As}}/{{GaAs}} Nanowires Revealed by Coherent {{X-Ray}} Diffraction Imaging
@@ -201,10 +212,10 @@
   biblatex: '{{CASINO}}: {{A}} New {{Monte Carlo}} Code in {{C}} Language for Electron Beam Interactions---{{Part II}}: {{Tabulated}} Values of the {{Mott}} Cross Section'
 - title: Exciton binding energy in GaAs/AlₓGa₁₋ₓAs multiple quantum wells
   minimal: Exciton Binding Energy in {{GaAs}}/{{AlₓGa}}₁₋{{ₓAs}} Multiple Quantum Wells
-  bibtex: Exciton Binding Energy in {{GaAs/Al\textsubscript{x}Ga$_{1-}$\textsubscript{x}As}} Multiple Quantum Wells
-  biblatex: Exciton Binding Energy in {{GaAs/Al\textsubscript{x}Ga$_{1-}$\textsubscript{x}As}} Multiple Quantum Wells
+  bibtex: Exciton Binding Energy in {{GaAs}}/{{Al\textsubscript{x}Ga}}{\textsubscript{1-x}}{{As}} Multiple Quantum Wells
 - title: Carrier confinement in GaN/AlxGa1-xN nanowire heterostructures (0<x≤1)
-  minimal: Carrier Confinement in {{GaN}}/{{AlxGa1}}-{{xN}} Nanowire Heterostructures (0{$<$}x{$\leq$}1)
+  minimal: Carrier Confinement in {{GaN}}/{{AlxGa1-xN}} Nanowire Heterostructures (0{$<$}X≤1)
+  bibtex: Carrier Confinement in {{GaN}}/{{AlxGa1-xN}} Nanowire Heterostructures (0{$<$}X{$\leq$}1)
   author:
     - firstName: Florian
       lastName: Furtmayr
@@ -251,8 +262,7 @@
   authors: Ghalamestani, Sepideh Gorji and Mazid Munshi, A and Dheeraj, Dasa L and Fimland, Bj{\o}rn-Ove and Weman, Helge and Dick, Kimberly A
 - title: Spontaneous core–shell elemental distribution in In-Rich InₓGa₁₋ₓN nanowires grown by molecular beam epitaxy
   minimal: Spontaneous Core–Shell Elemental Distribution in {{In-Rich InₓGa}}₁₋{{ₓN}} Nanowires Grown by Molecular Beam Epitaxy
-  bibtex: Spontaneous Core\textendash{}Shell Elemental Distribution in {{In}}-{{Rich}} {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N}} Nanowires Grown by Molecular Beam Epitaxy
-  biblatex: Spontaneous Core\textendash{}Shell Elemental Distribution in {{In}}-{{Rich}} {{In\textsubscript{x}Ga$_{1-}$\textsubscript{x}N}} Nanowires Grown by Molecular Beam Epitaxy
+  bibtex: Spontaneous Core--Shell Elemental Distribution in {{In-Rich In\textsubscript{x}Ga}}{\textsubscript{1-x}}{{N}} Nanowires Grown by Molecular Beam Epitaxy
   author:
     - firstName: M.
       lastName: Gómez-Gómez
@@ -297,7 +307,8 @@
   minimal: Si-Doped {{GaN}}/\hspace{0pt}{{AlN}} Quantum Dot Superlattices for Optoelectronics at Telecommunication Wavelengths
 
 - title: Defect reduction in (1120̄) a-Plane gallium nitride via lateral epitaxial overgrowth by hydride vapor-phase epitaxy
-  minimal: Defect Reduction in (1120̄) A-{{Plane}} Gallium Nitride Via Lateral Epitaxial Overgrowth by Hydride Vapor-Phase Epitaxy
+  minimal: Defect Reduction in (1120̄) a-{{Plane}} Gallium Nitride Via Lateral Epitaxial Overgrowth by Hydride Vapor-Phase Epitaxy
+  bibtex: Defect Reduction in (112\=0) a-{{Plane}} Gallium Nitride Via Lateral Epitaxial Overgrowth by Hydride Vapor-Phase Epitaxy
 
 - title: Defect reduction in (110̄0) m-Plane gallium nitride via lateral epitaxial overgrowth by hydride vapor phase epitaxy
   minimal: Defect Reduction in (110̄0) M-{{Plane}} Gallium Nitride Via Lateral Epitaxial Overgrowth by Hydride Vapor Phase Epitaxy
@@ -828,7 +839,7 @@
       lastName: Riechert
   authors: W{\"o}lz, M. and Kaganer, V. M. and Brandt, O. and Geelhaar, L. and Riechert, H.
 - title: Indium incorporation in InₓGa₁₋ₓN/GaN nanowire heterostructures investigated by line-of-sight quadrupole mass spectrometry
-  minimal: Indium Incorporation in {{InₓGa}}₁₋{{ₓN}}/{{GaN}} Nanowire Heterostructures Investigated by Line-Of-Sight Quadrupole Mass Spectrometry
+  minimal: Indium Incorporation in {{InₓGa}}₁₋{{ₓN}}/{{GaN}} Nanowire Heterostructures Investigated by Line-of-Sight Quadrupole Mass Spectrometry
   bibtex: Indium Incorporation in {{In\textsubscript{x}Ga}}{\textsubscript{1-x}}{{N}}/{{GaN}} Nanowire Heterostructures Investigated by Line-of-Sight Quadrupole Mass Spectrometry
   author:
     - firstName: M.

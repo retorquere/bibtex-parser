@@ -1708,6 +1708,10 @@ fn title_case_word(token: &SentenceToken, text: &str, start: bool, end: bool, se
   if token.subtype == SentenceTokenSubtype::Acronym {
     return text.to_string();
   }
+  // Keep the ordinal suffix lowercase
+  if token.subtype == SentenceTokenSubtype::Ordinal {
+    return text.to_string();
+  }
   if token.subtype == SentenceTokenSubtype::Preposition {
     return title_case_preposition(text, start, end, sentence_start);
   }
