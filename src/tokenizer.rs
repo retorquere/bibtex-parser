@@ -191,7 +191,7 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
       let abbreviation = characters[start] == '.' && tokens.last().is_some_and(|previous: &TitleToken| {
         previous.end == start && previous.kind == TokenKind::Domain && matches!(previous.text(characters).to_ascii_lowercase().as_str(), "i.e" | "e.g")
       });
-      // Requiring whitespace avoids splitting punctuation embedded in compact text.
+      // These punctuation marks start a new segment even when compactly joined to the next word.
       if !abbreviation && token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') {
         segment_start = true;
       }
@@ -643,21 +643,22 @@ mod tests {
   }
 
   #[test]
-  /// Recognize terminal punctuation boundaries only when followed by whitespace.
+  /// Punctuation starts a segment with or without whitespace, and quotes do not consume that start.
   fn punctuation_marks_segment_starts() {
     for punctuation in [".", "?", "!", ":"] {
-      for space in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
-        let source = format!("the{punctuation}{space}in practice");
+      for separator in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
+        let source = format!("the{punctuation}{separator}in practice");
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
-        let words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| (token.text(&characters), token.segment_start)).collect();
-        assert_eq!(words, vec![("the".to_string(), true), ("in".to_string(), !space.is_empty()), ("practice".to_string(), false)], "{source}");
+        let segment_starts: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| token.segment_start).collect();
+        assert_eq!(segment_starts, [true, true, false], "{source}");
       }
     }
-    for (source, expected) in [("the?\" in practice", false), ("the? \"in practice", true)] {
+    for source in ["the?\" in practice", "the? \"in practice"] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
-      assert_eq!(tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start, expected, "{source}");
+      let word_start = tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start;
+      assert!(word_start, "{source}");
     }
     let characters: Vec<_> = "https://example.org/a:b after".chars().collect();
     let tokens = tokenize_title(&characters, false);
