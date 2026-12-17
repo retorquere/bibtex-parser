@@ -1,5 +1,6 @@
 //! Unicode-to-LaTeX conversion using mappings compiled from the shared configuration.
 
+use crate::canonical_order::ordered_nfd;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::Deserialize;
@@ -226,24 +227,6 @@ pub fn replace_control_sequence_spacers(latex: &str) -> String {
   let grouped = BEFORE_WHITESPACE.get_or_init(|| Regex::new(r"\x00(\s)").expect("whitespace spacer pattern is valid")).replace_all(latex, "{}$1");
   let separated = BEFORE_TEXT.get_or_init(|| Regex::new(r"\x00([^;.,!?${}_^\\/])").expect("text spacer pattern is valid")).replace_all(&grouped, " $1");
   REMAINING.get_or_init(|| Regex::new(r"\x00").expect("spacer pattern is valid")).replace_all(&separated, "").into_owned()
-}
-
-/// Match just-permutations' recursive insertion order, including repeated marks.
-fn permutations(characters: &[char]) -> Vec<Vec<char>> {
-  match characters {
-    [] => Vec::new(),
-    [single] => vec![vec![*single]],
-    [first, rest @ ..] => permutations(rest)
-      .into_iter()
-      .flat_map(|partial| {
-        (0..=partial.len()).map(move |index| {
-          let mut permutation = partial.clone();
-          permutation.insert(index, *first);
-          permutation
-        })
-      })
-      .collect(),
-  }
 }
 
 /// One input chunk translated as a whole, classified by the rule that matched it.
@@ -560,7 +543,7 @@ impl Transform {
       // Store custom entries under both normalization forms used by conversion.
       for (unicode, entry) in custom {
         map.insert(unicode.nfc().collect(), entry.clone());
-        map.insert(unicode.nfd().collect(), entry);
+        map.insert(ordered_nfd(&unicode), entry);
       }
     }
     let mut math_scripts = IndexMap::new();
@@ -728,7 +711,7 @@ impl Translation<'_> {
     let mut script = ScriptRun::default();
     // ccc = combining character code(s)
     // Capture either the special tie sequence, a base plus combining character codes, or one character.
-    for unit in Chars(&text.nfd().collect::<String>()) {
+    for unit in Chars(&ordered_nfd(text)) {
       let matched = unit.matched();
       let mapped = match unit {
         Char::Single(single) => self.transform.map.get(single).cloned(),
@@ -744,21 +727,19 @@ impl Translation<'_> {
             Some(entry.clone())
           }
           else {
-            // For an unmapped base-plus-marks sequence, try mark orderings and partial combinations.
-            // CCCs are the captured combining-mark characters; permutations handle order-sensitive recipes.
             let marks: Vec<char> = marks.chars().collect();
             let base_entry = self.transform.map.get(base_char).cloned().unwrap_or_else(|| TeX {
               text: Some(base_char.into()),
               math: Some(base_char.into()),
               ..TeX::default()
             });
-            // Consume the longest prefix that can be mapped, leaving remaining marks for sequential application.
-            let permutations = permutations(&marks);
-            let resolved = (0..=marks.len())
-              .rev()
-              .find_map(|length| permutations.iter().find_map(|order| self.transform.apply(&base_entry, &order[..length].iter().collect::<String>()).map(|entry| (entry, order[length..].to_vec()))));
-            let (entry, remaining) = resolved.unwrap_or((base_entry, marks));
-            remaining.into_iter().try_fold(entry, |entry, mark| self.transform.apply(&entry, &mark.to_string()))
+            // Deterministic CCC order matches generated keys; prefer the longest exact recipe prefix.
+            let resolved = (0..=marks.len()).rev().find_map(|length| {
+              let prefix = marks[..length].iter().collect::<String>();
+              self.transform.apply(&base_entry, &prefix).map(|entry| (entry, length))
+            });
+            let (entry, consumed) = resolved.unwrap_or((base_entry, 0));
+            marks[consumed..].iter().try_fold(entry, |entry, mark| self.transform.apply(&entry, &mark.to_string()))
           }
         }
       };
@@ -859,7 +840,7 @@ mod tests {
     for (mode, input, expected) in [
       (ConversionMode::BibLaTeX, "££p", "\\pounds\\pounds p"),
       (ConversionMode::BibLaTeX, "K\u{0305}", "$\\overline K$"),
-      (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\'{\\u a}}ng"),
+      (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
       (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
       (ConversionMode::Minimal, "ñ", "ñ"),
@@ -885,6 +866,43 @@ mod tests {
     let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
     assert_eq!(full.tolatex("<strong>word</strong>"), "\\textbf{word}");
     assert_eq!(full.tolatex("<I>word</I>"), "\\emph{word}");
+  }
+
+  /// Resolve long mark runs after ordering their marks by CCC and code point.
+  #[test]
+  fn combining_marks_use_deterministic_order() {
+    let marks = "\u{0301}\u{0327}\u{0323}\u{0300}\u{0315}\u{0308}";
+    assert_eq!(ordered_nfd("x\u{0301}\u{0327}"), ordered_nfd("x\u{0327}\u{0301}"));
+    assert_eq!(ordered_nfd("x\u{0301}\u{0300}"), ordered_nfd("x\u{0300}\u{0301}"));
+    let charmap = [("x".into(), TeX::in_mode(Mode::Text, "B".into())), (format!("B{marks}"), TeX::in_mode(Mode::Text, "mapped".into()))].into_iter().collect();
+    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mut translated = transform.with_options(TranslateOptions::default());
+
+    assert_eq!(translated.tolatex(&format!("x{marks}")), "mapped");
+    assert_eq!(translated.tolatex("x\u{0327}\u{0301}\u{0323}\u{0300}\u{0315}\u{0308}"), "mapped");
+    assert_eq!(translated.tolatex("x\u{0327}\u{0323}\u{0301}\u{0308}\u{0300}\u{0315}"), "mapped");
+  }
+
+  /// Check that generated keys use deterministic mark order and remain binary-search sorted.
+  #[test]
+  fn generated_unicode_tables_are_ordered_and_sorted() {
+    let tables = load_unicode_tables();
+    for table in [&tables.minimal, &tables.bibtex, &tables.biblatex] {
+      for (key, _) in &table.default_map {
+        assert_eq!(ordered_nfd(key), *key, "misordered mapping key: {key:?}");
+      }
+      assert!(table.default_map.windows(2).all(|pair| pair[0].0 < pair[1].0));
+      for (_, map) in &table.package_overrides {
+        for (key, _) in map {
+          assert_eq!(ordered_nfd(key), *key, "misordered package mapping key: {key:?}");
+        }
+        assert!(map.windows(2).all(|pair| pair[0].0 < pair[1].0));
+      }
+    }
+    for (key, _, _) in &tables.combining_marks {
+      assert_eq!(ordered_nfd(key), *key, "misordered combining recipe key: {key:?}");
+    }
+    assert!(tables.combining_marks.windows(2).all(|pair| pair[0].0 < pair[1].0));
   }
 
   /// Ensure both public APIs use the same HTML renderer and preserve the caller's transform.

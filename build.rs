@@ -13,6 +13,8 @@ mod unicode_mapping_generator;
 mod unicode_tables;
 #[path = "build/unicode_to_latex.rs"]
 mod unicode_to_latex_generator;
+#[path = "shared/canonical_order.rs"]
+mod canonical_order;
 use unicode_tables::UnicodeMapping;
 
 /// Regenerate parser data before embedding it alongside the Unicode tables.
@@ -23,6 +25,7 @@ fn main() {
   println!("cargo:rerun-if-changed={}/build/crossref.rs", manifest.display());
   println!("cargo:rerun-if-changed={}/build/unicode_mapping_generator.rs", manifest.display());
   println!("cargo:rerun-if-changed={}/build/unicode_to_latex.rs", manifest.display());
+  println!("cargo:rerun-if-changed={}/shared/canonical_order.rs", manifest.display());
 
   // Track shared schema to ensure rebuild when the serialization format changes
   println!("cargo:rerun-if-changed={}/shared/unicode_mapping.rs", manifest.display());

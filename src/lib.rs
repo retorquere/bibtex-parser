@@ -15,6 +15,8 @@ mod tex;
 mod prepositions;
 mod tokenizer;
 mod html_to_latex;
+#[path = "../shared/canonical_order.rs"]
+mod canonical_order;
 /// Source-spanned HTML fragment tokenizer, parser and serializer.
 pub mod html5parser;
 /// Unicode-to-LaTeX conversion and mapping configuration.

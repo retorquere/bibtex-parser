@@ -1,11 +1,12 @@
+use crate::canonical_order::ordered_nfd;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{error::Error, fs, path::Path};
+use std::{collections::BTreeMap, error::Error, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// A serializable Unicode-to-TeX value.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeX {
   pub text: Option<String>,
   pub math: Option<String>,
@@ -51,11 +52,19 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
         *target = (base, packages);
       }
       "combining" => {
+        let mut entries = BTreeMap::new();
         for (unicode, recipe) in table["tolatex"].as_object().unwrap() {
           let mode = if recipe["mode"] == "text" { "Text" } else { "Math" };
-          let control_sequence_name = recipe["control_sequence"].as_str().unwrap().to_string();
-          unicode_tables.combining.push((unicode.clone(), mode.to_string(), control_sequence_name));
+          let entry = (mode.to_string(), recipe["control_sequence"].as_str().unwrap().to_string());
+          let key = ordered_nfd(unicode);
+          if let Some(previous) = entries.insert(key.clone(), entry.clone()) {
+            // Equivalent ordered keys must agree rather than depend on source iteration order.
+            if previous != entry {
+              return Err(format!("conflicting combining recipes after deterministic ordering for {key:?}").into());
+            }
+          }
         }
+        unicode_tables.combining = entries.into_iter().map(|(unicode, (mode, control_sequence))| (unicode, mode, control_sequence)).collect();
       }
       _ => {}
     }
@@ -72,7 +81,7 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
 
 /// Extract character mappings from a JSON object.
 fn extract_character_map(map: &Value) -> Result<CharacterMap> {
-  let mut entries = Vec::new();
+  let mut entries = BTreeMap::new();
   for (unicode, entry) in map.as_object().unwrap() {
     let tex = TeX {
       text: entry["text"].as_str().map(String::from),
@@ -85,9 +94,15 @@ fn extract_character_map(map: &Value) -> Result<CharacterMap> {
         (!packages.is_empty()).then_some(packages)
       }),
     };
-    entries.push((unicode.clone(), tex));
+    let key = ordered_nfd(unicode);
+    if let Some(previous) = entries.insert(key.clone(), tex.clone()) {
+      // Equivalent ordered keys must agree rather than silently overwrite one another.
+      if previous != tex {
+        return Err(format!("conflicting Unicode mappings after deterministic ordering for {key:?}").into());
+      }
+    }
   }
-  Ok(entries)
+  Ok(entries.into_iter().collect())
 }
 
 /// Extract package-specific character maps.
