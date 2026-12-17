@@ -8,7 +8,7 @@
 //! Raw script and math-pre content bypass text conversion; text transforms collect packages.
 
 use crate::html5parser::{self, Node, ParseOptions, Tag};
-use crate::unicode_to_latex::{ConversionMode, MapOptions, Transform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_control_sequence_spacers};
+use crate::unicode_to_latex::{ConversionMode, MapOptions, Markup, Transform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_control_sequence_spacers};
 use indexmap::IndexSet;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
@@ -159,6 +159,7 @@ struct Builder<'a> {
 struct Renderer<'a, 'b> {
   builder: &'a Builder<'a>,
   translation: Translation<'b>,
+  bracemath: bool,
   title: Vec<char>,
   latex: String,
   embraced: bool,
@@ -190,54 +191,87 @@ impl HtmlConverter {
   /// Convert an HTML fragment and return its LaTeX and package hints.
   pub fn tolatex(&self, source: &str, options: HtmlConverterOptions) -> Result<LatexOutput, String> {
     let source = replace_quotes(source, &self.preferences.quotes)?;
-    let parse_options = ParseOptions { minimal_html: !options.html, ..ParseOptions::default() };
-    let dom = html5parser::parse_with_options(&source, parse_options).map_err(|error| format!("HTML parsing failed: {error}"))?;
     let transform = if options.creator { &self.creator } else { &self.text };
-    let mut builder = Builder {
-      preferences: &self.preferences,
-      options: &options,
-      transform,
-      source: &source,
-      title: String::new(),
-      title_start: true,
-    };
-    // Collect the complete title and hoist nocase during the tree walk; render only
-    // after title casing and wrapper order are known.
-    // Hoisting case protection can leave multiple fragments at the root.
-    let mut root = Element { discard: true, ..Element::default() };
-    for node in &dom {
-      root.children.extend(builder.fragment(node, false, true));
-    }
-    let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
-    let translation = transform.with_options(TranslateOptions {
-      bracemath: true,
-      preservecontrolsequencespacers: true,
-      ..TranslateOptions::default()
-    });
-    let mut renderer = Renderer {
-      builder: &builder,
-      translation,
-      title: title.chars().collect(),
-      latex: String::new(),
-      embraced: false,
-    };
-    renderer.walk(&Fragment::Element(root), false);
-    // Callers joining multiple results can defer spacer resolution until after joining.
-    let latex = if options.control_sequence_spacers { renderer.latex } else { replace_control_sequence_spacers(&renderer.latex) };
-    // Normalize paragraph and line-break control sequences after all fragments have been joined.
-    // Line-break control sequences immediately before a paragraph break are redundant.
-    let latex = LINE_BREAKS.replace_all(&latex, "\n\n");
-    // Three or more consecutive newlines are equivalent to a paragraph break.
-    let latex = NEWLINES.replace_all(&latex, "\n\n");
-    let latex = PARAGRAPHS.replace_all(&latex, "\\par\n");
-    let latex = TRAILING_PAR.replace_all(&latex, "");
-    let latex = LEADING_PAR.replace_all(&latex, "").into_owned();
-    Ok(LatexOutput {
-      latex,
-      raw: false,
-      packages: renderer.translation.packages.into_iter().collect(),
-    })
+    convert(&source, &self.preferences, &options, transform, true)
   }
+}
+
+/// Adapt a caller-owned Unicode transform to the shared HTML rendering pipeline.
+///
+/// Keeping this boundary avoids rebuilding the transform, which would discard its configured maps,
+/// while leaving parsing and tag rendering solely in [`convert`].
+pub(crate) fn translate_markup(
+  source: &str,
+  transform: &Transform,
+  markup: Markup,
+  bracemath: bool,
+  control_sequence_spacers: bool,
+) -> Result<LatexOutput, String> {
+  let preferences = HtmlConverterPreferences {
+    mode: transform.conversion_mode(),
+    bibtex: transform.bibtex_markup(),
+    ..HtmlConverterPreferences::default()
+  };
+  let options = HtmlConverterOptions {
+    html: markup == Markup::Full,
+    title_case: false,
+    control_sequence_spacers,
+    ..HtmlConverterOptions::default()
+  };
+  convert(source, &preferences, &options, transform, bracemath)
+}
+
+/// Parse, render and normalize markup for both public HTML conversion entry points.
+fn convert(
+  source: &str,
+  preferences: &HtmlConverterPreferences,
+  options: &HtmlConverterOptions,
+  transform: &Transform,
+  bracemath: bool,
+) -> Result<LatexOutput, String> {
+  let parse_options = ParseOptions { minimal_html: !options.html, ..ParseOptions::default() };
+  let dom = html5parser::parse_with_options(source, parse_options).map_err(|error| format!("HTML parsing failed: {error}"))?;
+  let mut builder = Builder {
+    preferences,
+    options,
+    transform,
+    source,
+    title: String::new(),
+    title_start: true,
+  };
+  // Collect the complete title and hoist nocase before rendering wrappers and text.
+  let mut root = Element { discard: true, ..Element::default() };
+  for node in &dom {
+    root.children.extend(builder.fragment(node, false, true));
+  }
+  let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
+  let translation = transform.with_options(TranslateOptions {
+    bracemath,
+    preservecontrolsequencespacers: true,
+    ..TranslateOptions::default()
+  });
+  let mut renderer = Renderer {
+    builder: &builder,
+    translation,
+    bracemath,
+    title: title.chars().collect(),
+    latex: String::new(),
+    embraced: false,
+  };
+  renderer.walk(&Fragment::Element(root), false);
+  // Resolve boundary markers only after adjacent fragments have been joined.
+  let latex = if options.control_sequence_spacers { renderer.latex } else { replace_control_sequence_spacers(&renderer.latex) };
+  // Normalize redundant line and paragraph breaks after all fragments have been joined.
+  let latex = LINE_BREAKS.replace_all(&latex, "\n\n");
+  let latex = NEWLINES.replace_all(&latex, "\n\n");
+  let latex = PARAGRAPHS.replace_all(&latex, "\\par\n");
+  let latex = TRAILING_PAR.replace_all(&latex, "");
+  let latex = LEADING_PAR.replace_all(&latex, "").into_owned();
+  Ok(LatexOutput {
+    latex,
+    raw: false,
+    packages: renderer.translation.packages.into_iter().collect(),
+  })
 }
 
 /// Replace configured literal quote pairs before parsing, preserving pair order.
@@ -544,7 +578,7 @@ impl Renderer<'_, '_> {
         // text has already been decoded when building these fragments.
         // Math braces are redundant inside a case-protected fragment.
         let mut translation = self.translation.transform.with_options(TranslateOptions {
-          bracemath: !protected,
+          bracemath: self.bracemath && !protected,
           preservecontrolsequencespacers: true,
           ..TranslateOptions::default()
         });

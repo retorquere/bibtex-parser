@@ -1,6 +1,5 @@
 //! Unicode-to-LaTeX conversion using mappings compiled from the shared configuration.
 
-use crate::html5parser::{self, Node, ParseOptions, Tag};
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::Deserialize;
@@ -34,8 +33,6 @@ pub enum Markup {
   Minimal,
   Full,
 }
-
-use std::borrow::Cow;
 
 /// Unicode-to-TeX map stored in key order for binary search.
 type UnicodeToTeXMap = Vec<(String, TeX)>;
@@ -588,6 +585,16 @@ impl Transform {
     Translation { transform: self, options, packages: IndexSet::new() }
   }
 
+  /// Return the conversion mode selected when this transform was built.
+  pub(crate) fn conversion_mode(&self) -> ConversionMode {
+    self.mode
+  }
+
+  /// Whether this transform uses BibTeX formatting commands during markup conversion.
+  pub(crate) fn bibtex_markup(&self) -> bool {
+    self.mode != ConversionMode::BibLaTeX
+  }
+
   /// Identify simple Unicode script mappings for grouping before HTML title-case inference.
   ///
   /// Minimal output, ASCII overrides, control sequences and mappings requiring packages retain normal conversion.
@@ -682,95 +689,22 @@ impl Transform {
 }
 
 impl Translation<'_> {
-  /// Convert parsed HTML and its text nodes to LaTeX.
-  fn html_to_latex(&mut self, html: &str) -> String {
-    let options = ParseOptions { minimal_html: self.options.markup == Markup::Minimal, ..ParseOptions::default() };
-    let dom = html5parser::parse_with_options(html, options).expect("invalid HTML in Unicode-to-LaTeX conversion");
-    let mut latex = String::new();
-    for node in &dom {
-      self.traverse(node, &mut latex);
-    }
-    latex
-  }
-
-  /// Append a DOM node's translation to the shared output.
-  fn traverse(&mut self, node: &Node, latex: &mut String) {
-    match node {
-      Node::Tag(tag) if matches!(tag.name.as_str(), "!" | "!--" | "" | "!doctype") => {}
-      Node::Tag(tag) => self.tag(tag, latex),
-      Node::Text(text) => latex.push_str(&self.text_to_latex(&text.value)),
-    }
-  }
-
-  /// Append a tag and its children using the selected bibliography style.
-  fn tag(&mut self, tag: &Tag, latex: &mut String) {
-    // Empty tags and comments do not change the preceding line-break state.
-    let needs_break = !latex.is_empty() && !latex.ends_with('\n');
-    // Full markup historically preserves tag-name case; minimal markup is case-insensitive.
-    let name = if self.options.markup == Markup::Minimal { &tag.name } else { &tag.raw_name };
-    let (prefix, suffix) = self.tag_full(tag, needs_break, name);
-
-    latex.push_str(&prefix);
-    for child in tag.children() {
-      self.traverse(child, latex);
-    }
-    latex.push_str(&suffix);
-  }
-
-  /// Return the LaTeX prefix and suffix for a tag using the full HTML-to-LaTeX mappings.
-  fn tag_full(&mut self, tag: &Tag, needs_break: bool, name: &str) -> (Cow<'static, str>, Cow<'static, str>) {
-    // Numbered headings map to section control sequences before matching fixed tag names.
-    if let Some(level) = name.strip_prefix('h').filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())).and_then(|rest| rest.parse::<usize>().ok()) {
-      let subs = "sub".repeat(level.saturating_sub(1));
-      return (Cow::Owned(format!("\n\n\\{subs}section{{")), Cow::Owned("}\n\n".into()));
-    }
-
-    match name {
-      "i" | "em" | "italic" | "emphasis" => {
-        if self.transform.mode == ConversionMode::BibLaTeX { (r"\mkbibemph{".into(), "}".into()) } else { (r"\emph{".into(), "}".into()) }
-      }
-      "b" | "strong" => (r"\textbf{".into(), "}".into()),
-      "tt" | "code" => (r"\texttt{".into(), "}".into()),
-      "a" => {
-        let href = tag.attributes.iter().find(|attr| attr.name.value == "href")
-          .and_then(|attr| attr.value.as_ref()).map(|value| value.value.as_str()).filter(|value| !value.is_empty());
-        if let Some(href) = href {
-          let escaped = href
-            .replace(['{', '}'], "")
-            .replace('\\', r"\\")
-            .replace('%', r"\%")
-            .replace('#', r"\#");
-          (Cow::Owned(format!(r"\href{{{escaped}}}{{")), "}".into())
-        }
-        else {
-          (Cow::Borrowed(""), Cow::Borrowed(""))
-        }
-      }
-      "sup" => (r"\textsuperscript{".into(), "}".into()),
-      "sub" => (r"\textsubscript{".into(), "}".into()),
-      "br" => {
-        // Avoid emitting a TeX line break when the preceding output is empty or already a newline.
-        (if needs_break { "\\\\" } else { "" }.into(), "\n".into())
-      }
-      "p" | "div" | "table" | "tr" => ("\n\\par\n".into(), "\n\\par\n".into()),
-      "td" | "th" => (String::new().into(), String::new().into()),
-      "ol" => ("\n\n\\begin{enumerate}\n".into(), "\n\n\\end{enumerate}\n".into()),
-      "ul" => ("\n\n\\begin{itemize}\n".into(), "\n\n\\end{itemize}\n".into()),
-      "li" => ("\n\\item ".into(), "".into()),
-      "span" | "sc" | "nc" | "address" | "header" | "section" | "#comment" | "#document" | "#document-fragment" | "tbody" | "html" | "head" | "body" => {
-        (String::new().into(), String::new().into())
-      }
-      _ => {
-        eprintln!("unexpected tag '{name}'");
-        (String::new().into(), String::new().into())
-      }
-    }
-  }
-
   /// Convert text or markup to NFC LaTeX, accumulating package suggestions across calls.
   pub fn tolatex(&mut self, text: &str) -> String {
     match self.options.markup {
-      Markup::Full | Markup::Minimal => self.html_to_latex(text),
+      Markup::Full | Markup::Minimal => {
+        // Markup conversion shares the HTML renderer while retaining this transform's maps and options.
+        let output = crate::html_to_latex::translate_markup(
+          text,
+          self.transform,
+          self.options.markup,
+          self.options.bracemath,
+          self.options.preservecontrolsequencespacers,
+        )
+        .expect("invalid HTML in Unicode-to-LaTeX conversion");
+        self.packages.extend(output.packages);
+        output.latex
+      }
       Markup::None => {
         // Plain text must bypass HTML escaping to avoid translating entity spellings.
         return self.text_to_latex(text);
@@ -950,7 +884,46 @@ mod tests {
 
     let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
     assert_eq!(full.tolatex("<strong>word</strong>"), "\\textbf{word}");
-    assert_eq!(full.tolatex("<I>word</I>"), "word");
+    assert_eq!(full.tolatex("<I>word</I>"), "\\emph{word}");
+  }
+
+  /// Ensure both public APIs use the same HTML renderer and preserve the caller's transform.
+  #[test]
+  fn shared_html_markup_renderer() {
+    let source = "<A HREF='https://example.test/a'>link</A><TD>left</TD><TD>right</TD>";
+    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let mut translated = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
+    let actual = translated.tolatex(source);
+
+    let converter = crate::html_to_latex::HtmlConverter::new(crate::html_to_latex::HtmlConverterPreferences {
+      mode: ConversionMode::BibTeX,
+      bibtex: true,
+      ..crate::html_to_latex::HtmlConverterPreferences::default()
+    })
+    .unwrap();
+    let expected = converter
+      .tolatex(source, crate::html_to_latex::HtmlConverterOptions { html: true, ..crate::html_to_latex::HtmlConverterOptions::default() })
+      .unwrap()
+      .latex;
+    assert_eq!(actual, expected);
+    assert_eq!(actual, "\\href{https://example.test/a}{link} left  right ");
+
+    let charmap = [(
+      "Ω".into(),
+      TeX {
+        math: Some("\\Omega".into()),
+        alt: Some(vec!["custom-package".into()]),
+        ..TeX::default()
+      },
+    )]
+    .into_iter()
+    .collect();
+    let mapped = Transform::new(ConversionMode::BibTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mut translated = mapped.with_options(TranslateOptions { markup: Markup::Full, bracemath: true, ..TranslateOptions::default() });
+    assert_eq!(translated.tolatex("<b>Ω</b>"), "\\textbf{{$\\Omega$}}");
+    assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["custom-package"]);
+    let mut translated = mapped.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
+    assert_eq!(translated.tolatex("<b>Ω</b>"), "\\textbf{$\\Omega$}");
   }
 
   /// Preserve line-break decisions across nested and empty HTML nodes.
