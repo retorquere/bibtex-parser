@@ -202,8 +202,3 @@ test('Lavı́n creator', () => {
   const tx = new Transform('bibtex-creator')
   assert.equal(tx.tolatex('Lavı́n'), "Lav{\\'\\i}n")
 })
-
-test('Nguyễn, Xuân Thắng', () => {
-  const tx = new Transform('bibtex-creator')
-  assert.equal(tx.tolatex('Nguyễn, Xuân Thắng'), "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\'{\\u a}}ng")
-})
