@@ -2687,6 +2687,8 @@ mod tests {
     }
     assert_eq!(super::tex::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? A review");
     assert_eq!(super::tex::sentence_case_with_options("A title? <i>A</i> review", false, false), "A title? <i>A</i> review");
+    assert_eq!(super::tex::sentence_case_with_options("A title?\" A review", false, false), "A title?\" a review");
+    assert_eq!(super::tex::sentence_case_with_options("A title? \"A review", false, false), "A title? \"A review");
   }
 
   #[test]

@@ -192,7 +192,7 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
         previous.end == start && previous.kind == TokenKind::Domain && matches!(previous.text(characters).to_ascii_lowercase().as_str(), "i.e" | "e.g")
       });
       // Requiring whitespace avoids splitting punctuation embedded in compact text.
-      if !abbreviation && token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') && characters.get(end).is_some_and(|character| character.is_whitespace()) {
+      if !abbreviation && token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') {
         segment_start = true;
       }
     }
@@ -653,6 +653,11 @@ mod tests {
         let words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| (token.text(&characters), token.segment_start)).collect();
         assert_eq!(words, vec![("the".to_string(), true), ("in".to_string(), !space.is_empty()), ("practice".to_string(), false)], "{source}");
       }
+    }
+    for (source, expected) in [("the?\" in practice", false), ("the? \"in practice", true)] {
+      let characters: Vec<_> = source.chars().collect();
+      let tokens = tokenize_title(&characters, false);
+      assert_eq!(tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start, expected, "{source}");
     }
     let characters: Vec<_> = "https://example.org/a:b after".chars().collect();
     let tokens = tokenize_title(&characters, false);

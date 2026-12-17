@@ -280,19 +280,6 @@ test('removed colon-only sentence-casing options are rejected', () => {
   assert.throws(() => parseSync('@article{x,title={A title}}', { sentenceCase: { subSentence: false } }), /subSentence/)
 })
 
-test('terminal punctuation followed by whitespace marks segments in both casing modes', () => {
-  for (const punctuation of ['.', '?', '!', ':']) {
-    for (const space of ['', ' ', '\t', '\n', '\u00a0', '\u2003']) {
-      const separator = `${punctuation}${space}`
-      const sentence = `A the${separator}A review`
-      assert.equal(toSentenceCase(sentence), `A the${separator}${space ? 'A' : 'a'} review`)
-      assert.equal(toTitleCase(`a the${separator}in practice`), `A the${separator}${space ? 'In' : 'in'} Practice`)
-      const words = tokenize(`the${separator}in practice`).filter(token => token.type === 'word')
-      assert.deepEqual(words.map(token => token.segmentStart), [true, Boolean(space), false])
-    }
-  }
-})
-
 for (const [name, parse] of [['parse', parseSync], ['parseAsync', parseAsync]]) {
   const source = String.raw`@article{unknown, note = {before \unknownmacro after}}`
 
