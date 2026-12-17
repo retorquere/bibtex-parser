@@ -128,6 +128,14 @@ fn main() -> Result<(), String> {
 independent, fixed translation options. Package suggestions accumulate in the context
 across calls; cloning a context copies its current suggestions.
 
+`ConversionMode::BibTeXMinimal` and `ConversionMode::BibLaTeXMinimal` preserve
+Unicode letters, marks, numbers, punctuation and the ASCII symbols `+`, `<`, `=`,
+`>`, backtick and `|`, using the corresponding mapping table for other characters.
+The legacy `ConversionMode::Minimal` retains its original mapping table and behavior.
+Passed-through text in the new modes retains its normalization; explicit ASCII and
+character-map overrides can map normally preserved characters.
+TeX-special punctuation such as `&`, `%`, `_`, and braces is not escaped by default.
+
 For HTML or restricted pseudo-HTML input, `HtmlConverter` provides formatting,
 case protection, title casing, configured quotation delimiters, and per-call
 package suggestions:

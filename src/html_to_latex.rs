@@ -103,6 +103,8 @@ impl JsHtmlConverter {
   pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, mappings: JsValue) -> Result<JsHtmlConverter, JsError> {
     let mode = match mode {
       "minimal" => ConversionMode::Minimal,
+      "bibtex-minimal" => ConversionMode::BibTeXMinimal,
+      "biblatex-minimal" => ConversionMode::BibLaTeXMinimal,
       "bibtex" => ConversionMode::BibTeX,
       "biblatex" => ConversionMode::BibLaTeX,
       _ => return Err(JsError::new(&format!("unknown HTML converter mode: {mode}"))),
@@ -554,9 +556,10 @@ impl Builder<'_> {
     }
   }
 
-  /// Expand ligatures and append text, recording its scalar offset in the title.
+  /// Append text with its title offset, expanding ligatures except in category-minimal modes.
   fn plain(&mut self, children: &mut Vec<Fragment>, text: &str, title_case: bool) {
-    let text = expand_compatibility_ligatures(text);
+    // Category-minimal modes retain letter characters instead of expanding ligatures.
+    let text = if self.transform.conversion_mode().is_category_minimal() { text.to_owned() } else { expand_compatibility_ligatures(text) };
     let offset = self.title.chars().count();
     self.title.push_str(&text);
     if let Some(Fragment::Text { value, .. }) = children.last_mut() {

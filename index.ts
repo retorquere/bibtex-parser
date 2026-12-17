@@ -405,10 +405,12 @@ export interface TeXMap {
 /**
  * Unicode-to-LaTeX conversion styles.
  *
- * `minimal` preserves unmapped Unicode, `biblatex` and `bibtex` use their respective
- * mapping tables, and `bibtex-creator` adds grouping for creator names.
+ * `bibtex-minimal` and `biblatex-minimal` preserve Unicode letters, marks, numbers,
+ * punctuation and the ASCII symbols `+`, `<`, `=`, `>`, backtick and `|`, mapping
+ * other characters using their respective tables. `minimal` uses the legacy minimal
+ * table; `bibtex-creator` adds grouping for creator names.
  */
-export type TranslationMode = 'minimal' | 'biblatex' | 'bibtex' | 'bibtex-creator'
+export type TranslationMode = 'minimal' | 'bibtex-minimal' | 'biblatex-minimal' | 'biblatex' | 'bibtex' | 'bibtex-creator'
 /** TeX output context selected for a character mapping. */
 export type OutputMode = 'text' | 'math'
 
@@ -506,8 +508,8 @@ export class Transform {
 
 /** Persistent settings for HTML-to-LaTeX conversion. */
 export interface HTMLConverterPreferences {
-  mode?: 'minimal' | 'bibtex' | 'biblatex'
-  /** Select BibTeX rather than BibLaTeX markup control sequences; defaults to true only in bibtex mode. */
+  mode?: 'minimal' | 'bibtex-minimal' | 'biblatex-minimal' | 'bibtex' | 'biblatex'
+  /** Select BibTeX rather than BibLaTeX markup control sequences; defaults to true in BibTeX modes. */
   bibtex?: boolean
   braceProtection?: boolean
   quotes?: string
@@ -538,7 +540,7 @@ export class HTMLConverter {
   /** Configure the output mode, mappings, case protection, and quotation delimiters. */
   constructor(preferences: HTMLConverterPreferences = {}) {
     const mode = preferences.mode ?? 'biblatex'
-    this.#converter = new JsHtmlConverter(mode, preferences.bibtex ?? (mode === 'bibtex'), preferences.braceProtection ?? false, preferences.quotes ?? '', preferences.mappings ?? {})
+    this.#converter = new JsHtmlConverter(mode, preferences.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-minimal'), preferences.braceProtection ?? false, preferences.quotes ?? '', preferences.mappings ?? {})
   }
 
   /** Convert one fragment, returning the LaTeX and package hints for that call. */

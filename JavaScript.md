@@ -85,13 +85,21 @@ console.log(biblatex.base['→'])  // Output: \rightarrow
 
 `Transform` accepts these `TranslationMode` values:
 
-- `'minimal'` – Apply the minimal mapping set, leaving unmapped characters as Unicode.
+- `'bibtex-minimal'` – Preserve Unicode letters, marks, numbers, punctuation and the
+  ASCII symbols `+`, `<`, `=`, `>`, backtick and `|`; use BibTeX mappings for other characters.
+- `'biblatex-minimal'` – Preserve the same Unicode classes; use BibLaTeX mappings for other characters.
+- `'minimal'` – Apply the original minimal mapping set, leaving unmapped characters as Unicode.
 - `'biblatex'` – Use BibLaTeX mappings.
 - `'bibtex'` – Use classic BibTeX mappings.
 - `'bibtex-creator'` – Use BibTeX mappings with additional grouping for creator names.
 
 The mode is selected in the constructor, not on each `tolatex` call. `MapOptions` can
 provide package preferences and custom text, math, ASCII, or character mappings.
+Explicit `ascii` and `charmap` overrides can also map characters normally preserved
+by the new minimal modes. Unmapped characters pass through. The new minimal modes
+preserve the original normalization of passed-through text.
+Because punctuation passes through, these modes do not escape TeX-special punctuation
+such as `&`, `%`, `_`, and braces unless explicitly overridden.
 `TranslateOptions` supports bracing math output with `bracemath` and collecting required
 package names into a supplied `Set` with `packages`.
 
@@ -130,7 +138,7 @@ protection enabled.
 
 For `HTMLConverter` in minimal mode, set `bibtex: true` to use BibTeX markup control
 sequences while retaining minimal Unicode mappings. The default is `bibtex: false`
-(BibLaTeX markup).
+(BibLaTeX markup). The new minimal modes default to the markup style named by the mode.
 
 ```js
 const converter = new HTMLConverter({ mode: 'minimal', bibtex: true })
@@ -145,7 +153,7 @@ The package exports the following functions and types:
 - `Transform` – Unicode-to-LaTeX converter class
   - `new Transform(mode: TranslationMode, options?: MapOptions): Transform`
   - `tolatex(text: string, options?: TranslateOptions): string` – Convert to LaTeX
-- `TranslationMode` – `'minimal'`, `'biblatex'`, `'bibtex'`, or `'bibtex-creator'`
+- `TranslationMode` – `'minimal'`, `'bibtex-minimal'`, `'biblatex-minimal'`, `'biblatex'`, `'bibtex'`, or `'bibtex-creator'`
 - `Options` – Parser configuration class
 - `MapOptions` – Converter mapping options
 - `TranslateOptions` – Converter translation options

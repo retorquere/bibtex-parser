@@ -6,7 +6,9 @@ use regex::Regex;
 use serde::Deserialize;
 #[cfg(target_arch = "wasm32")]
 use serde::Serialize;
+use std::borrow::Cow;
 use std::sync::OnceLock;
+use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use wasm_bindgen::prelude::*;
 
@@ -441,8 +443,38 @@ pub enum ConversionMode {
   BibTeXCreator,
   /// Use the BibLaTeX mapping table.
   BibLaTeX,
-  /// Pass unmapped Unicode through unchanged.
+  /// Use the legacy minimal mapping table.
   Minimal,
+  /// Preserve letters, marks, numbers, punctuation, and selected ASCII symbols;
+  /// map other characters as BibTeX.
+  BibTeXMinimal,
+  /// Preserve letters, marks, numbers, punctuation, and selected ASCII symbols;
+  /// map other characters as BibLaTeX.
+  BibLaTeXMinimal,
+}
+
+impl ConversionMode {
+  /// Whether this mode preserves the specified Unicode categories.
+  pub(crate) fn is_category_minimal(self) -> bool {
+    matches!(self, Self::BibTeXMinimal | Self::BibLaTeXMinimal)
+  }
+}
+
+/// Identify Unicode categories and selected ASCII symbols passed through by minimal modes.
+fn minimal_passthrough(character: char) -> bool {
+  // Keep these common ASCII symbols literal despite their Unicode symbol categories.
+  if matches!(character, '+' | '<' | '=' | '>' | '`' | '|') {
+    return true;
+  }
+  use GeneralCategory::*;
+  matches!(
+    get_general_category(character),
+    UppercaseLetter | LowercaseLetter | TitlecaseLetter | ModifierLetter | OtherLetter
+      | NonspacingMark | SpacingMark | EnclosingMark
+      | DecimalNumber | LetterNumber | OtherNumber
+      | ConnectorPunctuation | DashPunctuation | OpenPunctuation | ClosePunctuation
+      | InitialPunctuation | FinalPunctuation | OtherPunctuation
+  )
 }
 
 /// A Unicode-to-TeX map with its selected conversion policy.
@@ -483,6 +515,7 @@ pub enum ConversionMode {
 /// from a following ASCII letter, preventing e.g. `\alpha` plus `b` becoming `\alphab`.
 pub struct Transform {
   map: CharMap,
+  overrides: IndexSet<String>,
   math_script: IndexMap<String, ScriptMapping>,
   text_script: IndexMap<String, ScriptMapping>,
   mode: ConversionMode,
@@ -503,8 +536,8 @@ impl Transform {
     let tables = load_unicode_tables();
     // Creator mode uses the bibtex table, then applies creator-specific grouping below.
     let selected_table = match mode {
-      ConversionMode::BibTeX | ConversionMode::BibTeXCreator => &tables.bibtex,
-      ConversionMode::BibLaTeX => &tables.biblatex,
+      ConversionMode::BibTeX | ConversionMode::BibTeXCreator | ConversionMode::BibTeXMinimal => &tables.bibtex,
+      ConversionMode::BibLaTeX | ConversionMode::BibLaTeXMinimal => &tables.biblatex,
       ConversionMode::Minimal => &tables.minimal,
     };
     // Work on a deep copy so per-instance adjustments do not mutate shared table data.
@@ -533,9 +566,11 @@ impl Transform {
       }
     }
     // ASCII overrides restore default BibTeX mappings even when another table was selected.
+    let mut overrides = IndexSet::new();
     for character in options.ascii.unwrap_or_default().chars() {
       let key = character.to_string();
       if let Ok(index) = tables.bibtex.default_map.binary_search_by_key(&key.as_str(), |(key, _)| key.as_str()) {
+        overrides.insert(ordered_nfd(&key));
         map.insert(key, tables.bibtex.default_map[index].1.clone());
       }
     }
@@ -543,7 +578,9 @@ impl Transform {
       // Store custom entries under both normalization forms used by conversion.
       for (unicode, entry) in custom {
         map.insert(unicode.nfc().collect(), entry.clone());
-        map.insert(ordered_nfd(&unicode), entry);
+        let key = ordered_nfd(&unicode);
+        overrides.insert(key.clone());
+        map.insert(key, entry);
       }
     }
     let mut math_scripts = IndexMap::new();
@@ -560,7 +597,7 @@ impl Transform {
         entry.controlsequencespacer = true;
       }
     }
-    Ok(Self { map, math_script: math_scripts, text_script, mode })
+    Ok(Self { map, overrides, math_script: math_scripts, text_script, mode })
   }
 
   /// Create a translation context that borrows this map and owns its options.
@@ -575,14 +612,17 @@ impl Transform {
 
   /// Whether this transform uses BibTeX formatting commands during markup conversion.
   pub(crate) fn bibtex_markup(&self) -> bool {
-    self.mode != ConversionMode::BibLaTeX
+    !matches!(self.mode, ConversionMode::BibLaTeX | ConversionMode::BibLaTeXMinimal)
   }
 
   /// Identify simple Unicode script mappings for grouping before HTML title-case inference.
   ///
-  /// Minimal output, ASCII overrides, control sequences and mappings requiring packages retain normal conversion.
+  /// Passthrough characters, ASCII, control sequences and mappings requiring packages retain normal conversion.
   pub(crate) fn script_mapping(&self, character: char) -> Option<(&'static str, &str)> {
-    if self.mode == ConversionMode::Minimal || character.is_ascii() {
+    if self.mode == ConversionMode::Minimal
+      || character.is_ascii()
+      || (self.mode.is_category_minimal() && minimal_passthrough(character) && !self.overrides.contains(&ordered_nfd(&character.to_string())))
+    {
       return None;
     }
     let key = character.to_string();
@@ -709,12 +749,24 @@ impl Translation<'_> {
     };
     let mut latex = String::new();
     let mut script = ScriptRun::default();
-    // ccc = combining character code(s)
-    // Capture either the special tie sequence, a base plus combining character codes, or one character.
-    for unit in Chars(&ordered_nfd(text)) {
+    // Category-minimal modes inspect original scalars so a symbol's decomposition cannot
+    // be mistaken for a letter or mark, and permitted decomposed text stays verbatim.
+    let normalized = if self.transform.mode.is_category_minimal() { String::new() } else { ordered_nfd(text) };
+    let units: Box<dyn Iterator<Item = Char<'_>>> = if self.transform.mode.is_category_minimal() {
+      Box::new(text.char_indices().map(|(index, character)| Char::Single(&text[index..index + character.len_utf8()])))
+    } else {
+      Box::new(Chars(&normalized))
+    };
+    for unit in units {
       let matched = unit.matched();
+      let key = if self.transform.mode.is_category_minimal() { Cow::Owned(ordered_nfd(matched)) } else { Cow::Borrowed(matched) };
       let mapped = match unit {
-        Char::Single(single) => self.transform.map.get(single).cloned(),
+        Char::Single(single) => {
+          let preserve = self.transform.mode.is_category_minimal()
+            && single.chars().all(minimal_passthrough)
+            && !self.transform.overrides.contains(key.as_ref());
+          if preserve { None } else { self.transform.map.get(key.as_ref()).cloned() }
+        }
         Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
         Char::Tie(tie) => {
           // The tie sequence has a readable fallback when no explicit tie mapping exists.
@@ -744,6 +796,7 @@ impl Translation<'_> {
         }
       };
 
+      let was_mapped = mapped.is_some();
       // Preserve unsupported characters verbatim rather than dropping them.
       let mapped = mapped.unwrap_or_else(|| TeX::in_mode(Mode::Text, matched.into()));
       // in and out of math mode
@@ -759,9 +812,13 @@ impl Translation<'_> {
       let Some(text) = mapped.get(mode) else {
         continue;
       };
-      let script_mapping = match mode {
-        Mode::Math => self.transform.math_script.get(matched),
-        Mode::Text => self.transform.text_script.get(matched),
+      let script_mapping = if was_mapped || !self.transform.mode.is_category_minimal() {
+        match mode {
+          Mode::Math => self.transform.math_script.get(key.as_ref()),
+          Mode::Text => self.transform.text_script.get(key.as_ref()),
+        }
+      } else {
+        None
       };
       if let Some(script_mapping) = script_mapping {
         script.append(&mut latex, self.transform, mode, script_mapping, mapped.controlsequencespacer);
@@ -783,7 +840,7 @@ impl Translation<'_> {
     if !self.options.preservecontrolsequencespacers {
       latex = replace_control_sequence_spacers(&latex);
     }
-    latex.nfc().collect()
+    if self.transform.mode.is_category_minimal() { latex } else { latex.nfc().collect() }
   }
 }
 
@@ -811,6 +868,8 @@ impl JsTransform {
       "bibtex-creator" => ConversionMode::BibTeXCreator,
       "biblatex" => ConversionMode::BibLaTeX,
       "minimal" => ConversionMode::Minimal,
+      "bibtex-minimal" => ConversionMode::BibTeXMinimal,
+      "biblatex-minimal" => ConversionMode::BibLaTeXMinimal,
       _ => return Err(JsError::new(&format!("unknown translation mode: {mode}"))),
     };
     Ok(Self(Transform::new(mode, options).map_err(|error| JsError::new(&error))?))
@@ -844,6 +903,8 @@ mod tests {
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
       (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
       (ConversionMode::Minimal, "ñ", "ñ"),
+      (ConversionMode::BibTeXMinimal, "+<=>`|", "+<=>`|"),
+      (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+<=>`|"),
       (ConversionMode::BibLaTeX, "\u{1d43}\u{1d47}", "\\textsuperscript{ab}"),
       (ConversionMode::BibLaTeX, "\u{2093}\u{2091}", "\\textsubscript{xe}"),
       (ConversionMode::BibLaTeX, "O\u{2087}\u{208b}\u{2093}", "O$_{7-x}$"),

@@ -47,6 +47,10 @@ function expectedForMode(entry, mode) {
 }
 
 function updateModeExpectations(entry, actual) {
+  if (entry.transform) {
+    Object.assign(entry, actual)
+    return
+  }
   const expected = Object.fromEntries(modes.map(mode => [mode, actual[mode] ?? expectedForMode(entry, mode)]))
   for (const mode of modes) {
     if (Object.hasOwn(entry, mode) || expectedForMode(entry, mode) !== expected[mode]) entry[mode] = expected[mode]
@@ -139,7 +143,6 @@ for (const fixture of fixtures) {
 
   for (const [index, entry] of expected.entries()) {
     assert.ok(entry && typeof entry === 'object', `Expected an object in ${expectedPath} at entry ${index}`)
-    assert.ok(Object.hasOwn(entry, 'minimal'), `Missing minimal match in ${expectedPath} at entry ${index}`)
     assert.ok(!Object.hasOwn(entry, 'titlecase') || typeof entry.titlecase === 'boolean', `Expected a titlecase boolean in ${expectedPath} at entry ${index}`)
     assert.ok(!Object.hasOwn(entry, 'caseprotection') || typeof entry.caseprotection === 'boolean', `Expected a caseprotection boolean in ${expectedPath} at entry ${index}`)
     if (Object.hasOwn(entry, 'author')) {
@@ -169,6 +172,11 @@ for (const fixture of fixtures) {
     else {
       assert.ok(!Object.hasOwn(entry, 'authors'), `Authors without author in ${expectedPath} at entry ${index}`)
     }
+    if (entry.title === undefined) {
+      assert.ok(Object.hasOwn(entry, 'author'), `Expected a title or author in ${expectedPath} at entry ${index}`)
+      continue
+    }
+    assert.ok(Object.hasOwn(entry, 'minimal'), `Missing minimal match in ${expectedPath} at entry ${index}`)
     assert.equal(typeof entry.title, 'string', `Expected a title string in ${expectedPath} at entry ${index}`)
     // --
     const input = {
@@ -176,8 +184,10 @@ for (const fixture of fixtures) {
       author: entry.author ?? null,
       titlecase: titleCaseFor(entry),
       caseprotection: caseProtectionFor(entry),
+      transform: !!entry.transform,
+      mappings: entry.mappings ?? null,
     }
-    const inputKey = JSON.stringify([input.title, input.titlecase, input.caseprotection])
+    const inputKey = JSON.stringify([input.title, input.titlecase, input.caseprotection, input.transform, input.mappings])
     const priorInputs = seenInputs.get(inputKey) ?? []
     const firstOccurrence = priorInputs.find(prior => isDeepStrictEqual(prior.author, input.author))
     if (firstOccurrence) {
@@ -190,14 +200,25 @@ for (const fixture of fixtures) {
       seenInputs.set(inputKey, priorInputs)
     }
     // --
-    for (const mode of modes) {
-      const match = expectedForMode(entry, mode)
+    const entryModes = entry.transform ? modes.filter(mode => Object.hasOwn(entry, mode)) : modes
+    for (const mode of entryModes) {
+      const match = entry.transform ? entry[mode] : expectedForMode(entry, mode)
       assert.equal(typeof match, 'string', `Expected a ${mode} string in ${expectedPath} at entry ${index}`)
       cases++
       test(`${fixture}: ${index} (${mode})`, () => {
-        if (!converters.has(mode)) converters.set(mode, new HTMLConverter({ mode, bibtex: mode !== 'biblatex', braceProtection: true }))
-        const converter = converters.get(mode)
-        const actual = converter.tolatex(entry.title, { applyCaseProtection: caseProtectionFor(entry), applyTitleCase: titleCaseFor(entry) }).latex
+        const conversionMode = mode === 'minimal' ? 'bibtex-minimal' : mode
+        let actual
+        if (entry.transform) {
+          const converter = new Transform(conversionMode, entry.mappings)
+          const packages = new Set()
+          actual = converter.tolatex(entry.title, { packages })
+          if (entry.packages?.[mode]) assert.deepEqual([...packages], entry.packages[mode])
+        }
+        else {
+          if (!converters.has(mode)) converters.set(mode, new HTMLConverter({ mode: conversionMode, braceProtection: true }))
+          const converter = converters.get(mode)
+          actual = converter.tolatex(entry.title, { applyCaseProtection: caseProtectionFor(entry), applyTitleCase: titleCaseFor(entry) }).latex
+        }
         if (args.snap && args.force) {
           if (!actualModes.has(entry)) actualModes.set(entry, {})
           actualModes.get(entry)[mode] = actual
