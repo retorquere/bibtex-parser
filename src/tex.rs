@@ -1486,7 +1486,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, preserve_quote
 
 /// Apply English title casing to visible text while preserving markup and protected spans.
 ///
-/// Initials of the title and segments following terminal punctuation are capitalized,
+/// Initials of the title and segments following terminal punctuation and whitespace are capitalized,
 /// including small words.
 /// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
 /// beginning or end of the title. Other words are capitalized, with recognized dotted acronyms and

@@ -56,8 +56,8 @@ let library = parse_verbatim(source, Options::default());
 
 Both `parse` and `parse_verbatim` accept `Options` to control behavior:
 
-Terminal punctuation always starts a new title segment; the former `sub_sentence` option is no
-longer supported.
+Terminal punctuation followed by whitespace starts a new title segment; the former `sub_sentence`
+option is no longer supported.
 
 ```rust
 use bibtex_parser::Options;

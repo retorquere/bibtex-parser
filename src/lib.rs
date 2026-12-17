@@ -1945,7 +1945,7 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 ///
 /// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
 /// lowercase except at the beginning or end of the title, or at the start of a segment following
-/// terminal punctuation. Greek letters, recognized dotted acronyms,
+/// terminal punctuation followed by whitespace. Greek letters, recognized dotted acronyms,
 /// and mixed-case words otherwise retain their source spelling.
 pub fn to_title_case(input: &str) -> String {
   tex::title_case(input)
@@ -2674,13 +2674,15 @@ mod tests {
   /// Preserve the source case of an article starting a segment after punctuation.
   fn sentence_case_preserves_article_after_segment_boundary() {
     for punctuation in [".", "?", "!", ":"] {
-      for space in ["", " "] {
+      for space in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
         let source = format!("A the{punctuation}{space}A review");
-        assert_eq!(super::tex::sentence_case_with_options(&source, false, false), source);
+        let expected = format!("A the{punctuation}{space}{} review", if space.is_empty() { "a" } else { "A" });
+        assert_eq!(super::tex::sentence_case_with_options(&source, false, false), expected);
         let lowercase = format!("A the{punctuation}{space}a review");
         assert_eq!(super::tex::sentence_case_with_options(&lowercase, false, false), lowercase);
         let title = format!("a the{punctuation}{space}in practice");
-        assert_eq!(super::to_title_case(&title), format!("A the{punctuation}{space}In Practice"));
+        let initial = if space.is_empty() { "in" } else { "In" };
+        assert_eq!(super::to_title_case(&title), format!("A the{punctuation}{space}{initial} Practice"));
       }
     }
     assert_eq!(super::tex::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? A review");
@@ -2721,7 +2723,7 @@ mod tests {
       ("A ΡΑΔΙΟ SYSTEM", "A ΡΑΔΙΟ System"),
       ("a <i>χ</i> descriptor", "A <i>χ</i> Descriptor"),
       ("Bayesian network models in cyber security: a systematic review", "Bayesian Network Models in Cyber Security: A Systematic Review"),
-      ("a title:according to the rules", "A Title:According to the Rules"),
+      ("a title:according to the rules", "A Title:according to the Rules"),
       ("a title: <i>in</i> the garden", "A Title: <i>In</i> the Garden"),
       ("a title: <nocase>iPhone</nocase> and apps", "A Title: <nocase>iPhone</nocase> and Apps"),
       ("eCommerce and apps: iPhone accessories", "ECommerce and Apps: IPhone Accessories"),

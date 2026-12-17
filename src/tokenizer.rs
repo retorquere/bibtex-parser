@@ -163,7 +163,8 @@ impl TitleToken {
 /// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
 /// distinguish prepositions, contractions, acronyms, domains, URLs, handles, tags, numbers, and ordinals.
 /// Rule order protects these forms from being split by general word recognition. A segment begins
-/// at the start of the title or after terminal punctuation. Word-like tokens consume pending starts.
+/// at the start of the title or after terminal punctuation followed by whitespace. Word-like tokens
+/// consume pending starts.
 pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec<TitleToken> {
   let (mut position, mut segment_start) = (0, true);
   let source: String = characters.iter().collect();
@@ -190,7 +191,8 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
       let abbreviation = characters[start] == '.' && tokens.last().is_some_and(|previous: &TitleToken| {
         previous.end == start && previous.kind == TokenKind::Domain && matches!(previous.text(characters).to_ascii_lowercase().as_str(), "i.e" | "e.g")
       });
-      if !abbreviation && token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') {
+      // Requiring whitespace avoids splitting punctuation embedded in compact text.
+      if !abbreviation && token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') && characters.get(end).is_some_and(|character| character.is_whitespace()) {
         segment_start = true;
       }
     }
@@ -641,15 +643,15 @@ mod tests {
   }
 
   #[test]
-  /// Recognize the same terminal punctuation boundaries with or without whitespace.
+  /// Recognize terminal punctuation boundaries only when followed by whitespace.
   fn punctuation_marks_segment_starts() {
     for punctuation in [".", "?", "!", ":"] {
-      for space in ["", " "] {
+      for space in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
         let source = format!("the{punctuation}{space}in practice");
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
         let words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| (token.text(&characters), token.segment_start)).collect();
-        assert_eq!(words, vec![("the".to_string(), true), ("in".to_string(), true), ("practice".to_string(), false)], "{source}");
+        assert_eq!(words, vec![("the".to_string(), true), ("in".to_string(), !space.is_empty()), ("practice".to_string(), false)], "{source}");
       }
     }
     let characters: Vec<_> = "https://example.org/a:b after".chars().collect();

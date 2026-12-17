@@ -367,7 +367,7 @@ export function toSentenceCase(input: string, options: { preserveQuoted?: boolea
 
 /**
  * Converts a title to English title case while preserving no-case spans.
- * The first word of the title and of segments after terminal punctuation is capitalized.
+ * The first word of the title and of segments after terminal punctuation followed by whitespace is capitalized.
  * Greek letters retain their original case.
  */
 export function toTitleCase(input: string): string {
