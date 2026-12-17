@@ -596,6 +596,12 @@ mod tests {
       ("vs. Results", "vs.", Word, Subtype::Acronym),
       ("vs.", "vs", Word, Subtype::Word),
       ("VS. Results", "VS", Word, Subtype::Word),
+      ("i.e. Results", "i.e", Domain, Subtype::Word),
+      ("e.g. Results", "e.g", Domain, Subtype::Word),
+      ("i.e.\tResults", "i.e", Domain, Subtype::Word),
+      ("i.e.", "i.e", Domain, Subtype::Word),
+      ("i.e., Results", "i.e", Domain, Subtype::Word),
+      ("i.e.example", "i.e.example", Domain, Subtype::Word),
       ("21st Results", "21st", Word, Subtype::Ordinal),
       ("21ST Results", "21ST", Word, Subtype::Word),
       ("v2.1 Results", "v2", Word, Subtype::Word),
@@ -664,5 +670,23 @@ mod tests {
     let tokens = tokenize_title(&characters, false);
     assert_eq!(tokens[0].kind, TokenKind::Website);
     assert!(!tokens.iter().find(|token| token.text(&characters) == "after").unwrap().segment_start);
+    for source in ["one,in practice", "one, in practice"] {
+      let characters: Vec<_> = source.chars().collect();
+      let tokens = tokenize_title(&characters, false);
+      assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start, "{source}");
+    }
+  }
+
+  #[test]
+  /// Example abbreviations do not start a new segment, including before a comma.
+  fn example_abbreviations_preserve_segment() {
+    for abbreviation in ["i.e.", "e.g.", "I.E.", "E.G."] {
+      for separator in [" ", ", "] {
+        let source = format!("examples {abbreviation}{separator}in practice");
+        let characters: Vec<_> = source.chars().collect();
+        let tokens = tokenize_title(&characters, false);
+        assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start, "{source}");
+      }
+    }
   }
 }

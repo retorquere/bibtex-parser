@@ -230,18 +230,17 @@ impl Tasks {
     run(Command::new("node").current_dir(&self.root).arg("--test").args(files))
   }
 
-  /// Run native and JavaScript tests against an existing build.
+  /// Run native and JavaScript tests, including Unicode-to-LaTeX fixtures, against an existing build.
   fn test_release(&self) -> io::Result<()> {
     self.test_rust()?;
     self.test_node(&["test/run.js"])?;
-    self.test_node(&["test/unicode2latex.js", "test/unicode2latex-api.js"])
+    self.test_node(&["test/unicode2latex.js", "test/unicode2latex-api.js", "test/unicode2latex-fixtures.js"])
   }
 
-  /// Build and run release tests followed by Unicode-to-LaTeX fixture tests.
+  /// Build and run all release tests.
   fn test(&self) -> io::Result<()> {
     self.build()?;
-    self.test_release()?;
-    self.test_node(&["test/unicode2latex-fixtures.js"])
+    self.test_release()
   }
 }
 
@@ -275,7 +274,7 @@ fn main() -> io::Result<()> {
       tasks.test_release()
     }
     "preversion" => {
-      tasks.abbr()?;
+      tasks.build()?;
       tasks.test_release()
     }
     _ => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("unknown xtask command: {task}"))),

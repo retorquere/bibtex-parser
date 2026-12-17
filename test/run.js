@@ -273,6 +273,13 @@ test('Rust tokenizer exports the requested token fields', () => {
   assert.deepEqual(Object.keys(tokens[0]).sort(), ['segmentStart', 'shape', 'text', 'type'])
   const words = tokenize('a title: in practice. next part').filter(token => token.type === 'word')
   assert.deepEqual(words.map(({ segmentStart }) => segmentStart), [true, false, true, false, true, false])
+  assert.equal(tokenize('one, in practice').find(token => token.text === 'in').segmentStart, false)
+  for (const abbreviation of ['i.e.', 'e.g.']) {
+    for (const separator of [' ', ', ']) {
+      const tokens = tokenize(`examples ${abbreviation}${separator}in practice`)
+      assert.equal(tokens.find(token => token.text === 'in').segmentStart, false)
+    }
+  }
 })
 
 test('removed colon-only sentence-casing options are rejected', () => {

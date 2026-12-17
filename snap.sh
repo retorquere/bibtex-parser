@@ -10,3 +10,4 @@ for sc in on+guess on off; do
     done
   done
 done
+npm run test:unicode2latex -- --snap --force

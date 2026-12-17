@@ -16,6 +16,11 @@ Choose the guide that matches your use case:
 - **[JavaScript.md](./JavaScript.md)** – Installation and usage for JavaScript/TypeScript projects
 - **[Rust.md](./Rust.md)** – Installation and usage for Rust projects
 
+## Updating Unicode-to-LaTeX fixtures
+
+Run `npm run test:unicode2latex -- --snap --force` to regenerate existing fixture expectations.
+Review the resulting changes before committing them.
+
 ## About This Project
 
 Originally written in JavaScript as part of Zotero Better BibTeX, the parser has been ported to Rust. The Rust version is now the canonical implementation and is compiled to WebAssembly to serve as the parser for Zotero Better BibTeX, while also being available as a standalone Rust crate for other projects.

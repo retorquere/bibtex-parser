@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { before, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import { globSync } from 'glob'
+import minimist from 'minimist'
 import * as yaml from 'js-yaml'
 
 import init, { HTMLConverter, Transform } from '@retorquere/bibtex-parser'
@@ -35,6 +36,7 @@ test('HTML converter exposes formatting, options, and package hints', () => {
 const expectedRoot = fileURLToPath(new URL('./unicode2latex-expected/', import.meta.url))
 const fixtures = globSync('**/*.{bib,bibtex,biblatex}.yaml', { cwd: expectedRoot, nodir: true }).sort()
 const modes = ['minimal', 'bibtex', 'biblatex']
+const args = minimist(process.argv.slice(2))
 const converters = new Map()
 const seenInputs = new Map()
 let creatorConverter
@@ -42,6 +44,13 @@ let cases = 0
 
 function expectedForMode(entry, mode) {
   return entry[mode] ?? (mode === 'biblatex' ? entry.bibtex : undefined) ?? entry.minimal
+}
+
+function updateModeExpectations(entry, actual) {
+  const expected = Object.fromEntries(modes.map(mode => [mode, actual[mode] ?? expectedForMode(entry, mode)]))
+  for (const mode of modes) {
+    if (Object.hasOwn(entry, mode) || expectedForMode(entry, mode) !== expected[mode]) entry[mode] = expected[mode]
+  }
 }
 
 function caseProtectionFor(entry) {
@@ -70,6 +79,12 @@ test('mode expectations fall back from biblatex to bibtex to minimal', () => {
   assert.equal(expectedForMode({ minimal: 'base', biblatex: 'override' }, 'bibtex'), 'base')
   assert.equal(expectedForMode({ minimal: 'base' }, 'bibtex'), 'base')
   assert.equal(expectedForMode({ minimal: 'base' }, 'biblatex'), 'base')
+})
+
+test('updating mode expectations preserves fallback and unselected modes', () => {
+  const entry = { minimal: 'old' }
+  updateModeExpectations(entry, { minimal: 'new', biblatex: 'new' })
+  assert.deepEqual(entry, { minimal: 'new', bibtex: 'old', biblatex: 'new' })
 })
 
 test('minimal Unicode mapping supports both markup styles', () => {
@@ -109,6 +124,18 @@ for (const fixture of fixtures) {
   const expectedPath = path.join(expectedRoot, fixture)
   const expected = yaml.load(readFileSync(expectedPath, 'utf8'))
   assert.ok(Array.isArray(expected), `Expected an array in ${expectedPath}`)
+  const actualModes = new Map()
+  let changed = false
+
+  if (args.snap && args.force) {
+    after(() => {
+      for (const [entry, actual] of actualModes) updateModeExpectations(entry, actual)
+      if (changed) {
+        writeFileSync(expectedPath, yaml.dump(expected, { lineWidth: -1 }))
+        console.log(`Created snapshot: ${expectedPath}`)
+      }
+    })
+  }
 
   for (const [index, entry] of expected.entries()) {
     assert.ok(entry && typeof entry === 'object', `Expected an object in ${expectedPath} at entry ${index}`)
@@ -127,7 +154,16 @@ for (const fixture of fixtures) {
       }
       test(`${fixture}: ${index} (bibtex-creator)`, () => {
         creatorConverter ??= new Transform('bibtex-creator')
-        assert.equal(creatorToLatex(entry.author, creatorConverter), entry.authors, expectedPath)
+        const actual = creatorToLatex(entry.author, creatorConverter)
+        if (args.snap && args.force) {
+          if (entry.authors !== actual) {
+            entry.authors = actual
+            changed = true
+          }
+        }
+        else {
+          assert.equal(actual, entry.authors, expectedPath)
+        }
       })
     }
     else {
@@ -162,7 +198,14 @@ for (const fixture of fixtures) {
         if (!converters.has(mode)) converters.set(mode, new HTMLConverter({ mode, bibtex: mode !== 'biblatex', braceProtection: true }))
         const converter = converters.get(mode)
         const actual = converter.tolatex(entry.title, { applyCaseProtection: caseProtectionFor(entry), applyTitleCase: titleCaseFor(entry) }).latex
-        assert.equal(actual, match, expectedPath)
+        if (args.snap && args.force) {
+          if (!actualModes.has(entry)) actualModes.set(entry, {})
+          actualModes.get(entry)[mode] = actual
+          if (actual !== match) changed = true
+        }
+        else {
+          assert.equal(actual, match, expectedPath)
+        }
       })
     }
   }

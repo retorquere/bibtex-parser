@@ -1,11 +1,11 @@
 - title: åı and íTitle string a string b string c
-  minimal: åı and {{íTitle}} String a String B String C
-  bibtex: \aa\i{} and {{\'iTitle}} String a String B String C
-  biblatex: \aa\i{} and {{\'iTitle}} String a String B String C
+  minimal: Åı and {{íTitle}} String a String B String C
+  bibtex: \AA\i{} and {{\'iTitle}} String a String B String C
+  biblatex: \AA\i{} and {{\'iTitle}} String a String B String C
 - title: ı
-  minimal: ı
-  bibtex: \i
-  biblatex: \i
+  minimal: I
+  bibtex: I
+  biblatex: I
 - title: Stability Analysis and <i>optimization</i>
   minimal: Stability {{Analysis}} and {\emph{Optimization}}
   biblatex: Stability {{Analysis}} and {\mkbibemph{Optimization}}
@@ -15,6 +15,6 @@
     - name: Bausch and Lomb
   authors: Bausch and Lomb and {Bausch and Lomb}
 - title: ½ and ⁿ⁄₂
-  minimal: ½ and ⁿ⁄₂
-  bibtex: '{$\frac{1}{2}$} and {$^n$}\textfractionsolidus{$_{2}$}'
-  biblatex: '{$\frac{1}{2}$} and {$^n$}\textfractionsolidus{$_{2}$}'
+  minimal: ½ And ⁿ⁄₂
+  bibtex: '{$\frac{1}{2}$} And {$^n$}\textfractionsolidus{$_{2}$}'
+  biblatex: '{$\frac{1}{2}$} And {$^n$}\textfractionsolidus{$_{2}$}'
