@@ -1948,7 +1948,7 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 /// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
 /// lowercase except at the beginning or end of the title, or at the start of a segment following
 /// terminal punctuation followed by whitespace. Greek letters, recognized dotted acronyms,
-/// and mixed-case words otherwise retain their source spelling.
+/// standalone lowercase `v`, and mixed-case words otherwise retain their source spelling.
 pub fn to_title_case(input: &str) -> String {
   tex::title_case(input)
 }
@@ -2802,6 +2802,25 @@ mod tests {
   /// Keeps the lowercase suffix of a recognized ordinal during title casing.
   fn title_case_preserves_ordinal_suffix() {
     assert_eq!(super::to_title_case("Volume 2nd edition"), "Volume 2nd Edition");
+  }
+
+  #[test]
+  /// Preserve standalone lowercase `v` without changing uppercase or compound words.
+  fn title_case_preserves_versus_abbreviation() {
+    for (source, expected) in [
+      ("v", "v"),
+      ("smith v jones", "Smith v Jones"),
+      ("smith v. jones", "Smith v. Jones"),
+      ("v smith", "v Smith"),
+      ("smith v", "Smith v"),
+      ("smith: v jones", "Smith: v Jones"),
+      ("smith <i>v</i> jones", "Smith <i>v</i> Jones"),
+      ("smith V jones", "Smith V Jones"),
+      ("v-plane and plane-v", "V-Plane and Plane-V"),
+      ("v2 engine", "V2 Engine"),
+    ] {
+      assert_eq!(super::to_title_case(source), expected, "{source}");
+    }
   }
 
   #[test]

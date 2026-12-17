@@ -204,6 +204,21 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     tokens.push(token);
     position = end.max(position + 1);
   }
+
+  // A `v` in a hyphenated word is a component, not the versus abbreviation.
+  let mut index = 0;
+  while index < tokens.len() {
+    if let Some(run) = hyphenated_run(&tokens, characters, index) {
+      for token in &mut tokens[run.clone()] {
+        if token.subtype == TokenSubtype::Acronym && token.text(characters) == "v" {
+          token.subtype = TokenSubtype::Word;
+        }
+      }
+      index = run.end;
+    } else {
+      index += 1;
+    }
+  }
   tokens
 }
 
@@ -413,10 +428,10 @@ fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option
   (!remaining.chars().next().is_some_and(is_word_character)).then_some(&source[..source.len() - remaining.len()])
 }
 
-/// Recognize dotted initialisms and lowercase `v.` or `vs.` before whitespace.
+/// Recognize dotted initialisms and lowercase versus abbreviations.
 ///
-/// The aliases are deliberately lowercase and require following whitespace, so forms such as
-/// `VS.` or a terminal `vs.` are handled by the ordinary word and punctuation rules.
+/// Dotted `v.` and `vs.` require following whitespace; standalone `v` may end at any word
+/// boundary. Uppercase aliases and a terminal `vs.` follow ordinary word and punctuation rules.
 fn acronym(source: &str) -> Option<&str> {
   for abbreviation in ["vs.", "v."] {
     if let Some(remainder) = source.strip_prefix(abbreviation)
@@ -424,6 +439,9 @@ fn acronym(source: &str) -> Option<&str> {
     {
       return Some(&source[..abbreviation.len()]);
     }
+  }
+  if source.starts_with('v') && word(source).is_some_and(|(text, kind, _)| text == "v" && kind == TokenKind::Word) {
+    return Some(&source[..1]);
   }
   bounded(source, initialism(source))
 }
@@ -594,6 +612,12 @@ mod tests {
       ("U.S.A. Results", "U.S.A.", Word, Subtype::Acronym),
       ("\u{24b6}.\u{24b6}.", "\u{24b6}.\u{24b6}.", Word, Subtype::Acronym),
       ("vs. Results", "vs.", Word, Subtype::Acronym),
+      ("v. Results", "v.", Word, Subtype::Acronym),
+      ("v Results", "v", Word, Subtype::Acronym),
+      ("v", "v", Word, Subtype::Acronym),
+      ("v-shaped", "v", Word, Subtype::Word),
+      ("v.example", "v.example", Domain, Subtype::Word),
+      ("V Results", "V", Word, Subtype::Word),
       ("vs.", "vs", Word, Subtype::Word),
       ("VS. Results", "VS", Word, Subtype::Word),
       ("i.e. Results", "i.e", Domain, Subtype::Word),
@@ -624,6 +648,9 @@ mod tests {
       let token = &tokens[0];
       assert_eq!((token.text(&characters), token.kind, token.subtype), (text.to_owned(), kind, subtype), "{source:?}",);
     }
+    let characters: Vec<_> = "plane-v".chars().collect();
+    let tokens = tokenize_title(&characters, true);
+    assert_eq!(tokens[2].subtype, Subtype::Word);
   }
 
   #[test]

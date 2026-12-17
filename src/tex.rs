@@ -1509,8 +1509,9 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
 /// including small words.
 /// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
 /// beginning or end of the title. Other words are capitalized, with recognized dotted acronyms and
-/// existing mixed-case words and Greek letters preserved. Tags are restored through the same token
-/// edit maps used by other casing operations. Handles and tags count as title boundaries but are never cased.
+/// existing mixed-case words and Greek letters preserved. A standalone lowercase `v` remains
+/// lowercase as a likely abbreviation for versus. Tags are restored through the same token edit
+/// maps used by other casing operations. Handles and tags count as title boundaries but are never cased.
 pub(crate) fn title_case(text: &str) -> String {
   let view = strip_markup(text);
   let tokens = tokenize_title(&view.characters, false);
