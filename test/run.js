@@ -205,12 +205,12 @@ test('snapshot mismatch reports the first field path and values', () => {
 })
 
 test('title case preserves small words, acronyms, and markup', () => {
-  assert.equal(toTitleCase('the lord of the rings'), 'the Lord of the Rings')
+  assert.equal(toTitleCase('the lord of the rings'), 'The Lord of the Rings')
   assert.equal(toTitleCase('The lord of the rings'), 'The Lord of the Rings')
-  assert.equal(toTitleCase('a TALE OF TWO CITIES'), 'a Tale of Two Cities')
-  assert.equal(toTitleCase('a study of DNA in cells'), 'a Study of DNA in Cells')
+  assert.equal(toTitleCase('a TALE OF TWO CITIES'), 'A Tale of Two Cities')
+  assert.equal(toTitleCase('a study of DNA in cells'), 'A Study of DNA in Cells')
   assert.equal(toTitleCase('The <i>lord</i> of <nocase>nASA</nocase>'), 'The <i>Lord</i> of <nocase>nASA</nocase>')
-  assert.equal(toTitleCase('The start. the second sentence.'), 'The Start. the Second Sentence.')
+  assert.equal(toTitleCase('The start. the second part.'), 'The Start. The Second Part.')
 })
 
 let tested = 0
@@ -252,7 +252,7 @@ function sentenceCase(input, name, snapshot) {
   const data = JSON.parse(source)
   if (!data.items) return
   test(name, () => {
-    const result = data.items.map(item => toSentenceCase(item.title, { subSentenceCapitalization: false }))
+    const result = data.items.map(item => toSentenceCase(item.title))
     matchSnapshot(result, snapshot)
   })
 }
@@ -268,10 +268,29 @@ test('Rust tokenizer exports the requested token fields', () => {
     type: 'word',
     text: 'é',
     shape: 'x',
-    sentenceStart: true,
-    subSentenceStart: false,
+    segmentStart: true,
   })
-  assert.deepEqual(Object.keys(tokens[0]).sort(), ['sentenceStart', 'shape', 'subSentenceStart', 'text', 'type'])
+  assert.deepEqual(Object.keys(tokens[0]).sort(), ['segmentStart', 'shape', 'text', 'type'])
+  const words = tokenize('a title: in practice. next part').filter(token => token.type === 'word')
+  assert.deepEqual(words.map(({ segmentStart }) => segmentStart), [true, false, true, false, true, false])
+})
+
+test('removed colon-only sentence-casing options are rejected', () => {
+  assert.throws(() => toSentenceCase('A title: A review', { subSentenceCapitalization: false }), /subSentenceCapitalization/)
+  assert.throws(() => parseSync('@article{x,title={A title}}', { sentenceCase: { subSentence: false } }), /subSentence/)
+})
+
+test('terminal punctuation marks segments in both casing modes', () => {
+  for (const punctuation of ['.', '?', '!', ':']) {
+    for (const space of ['', ' ']) {
+      const separator = `${punctuation}${space}`
+      const sentence = `A the${separator}A review`
+      assert.equal(toSentenceCase(sentence), sentence)
+      assert.equal(toTitleCase(`a the${separator}in practice`), `A the${separator}In Practice`)
+      const words = tokenize(`the${separator}in practice`).filter(token => token.type === 'word')
+      assert.deepEqual(words.map(token => token.segmentStart), [true, true, false])
+    }
+  }
 })
 
 for (const [name, parse] of [['parse', parseSync], ['parseAsync', parseAsync]]) {
@@ -359,7 +378,6 @@ for (const bibfile of testcases) {
       sentenceCase: {
         preserveQuoted: config.preserveQuoted,
         guess: config.sentenceCase.endsWith('guess'),
-        subSentence: true,
       },
       caseProtection: config.caseProtection,
       unabbreviations: unabbreviate && unabbreviations,

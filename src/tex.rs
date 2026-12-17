@@ -3,7 +3,7 @@
 //! owns Unicode conversion, supported markup, and unsupported-control sequence policy. Title casing runs
 //! afterward, using temporary root-group markers to restore author-supplied case protection.
 
-use crate::tokenizer::{SentenceToken, SentenceTokenKind, SentenceTokenSubtype, hyphenated_run, is_case_whitespace, sentence_tokens, token_text};
+use crate::tokenizer::{TitleToken, TokenKind, TokenSubtype, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
 use std::{
   collections::{HashMap, HashSet},
   sync::LazyLock,
@@ -1217,11 +1217,11 @@ fn needs_case_protection(text: &str) -> bool {
     }
   }
   let characters = tokenized;
-  let tokens = sentence_tokens(&characters, true, false);
+  let tokens = tokenize_title(&characters, false);
   let mut index = 0;
   while index < tokens.len() {
     let run = hyphenated_run(&tokens, &characters, index).unwrap_or(index..index + 1);
-    let shape = tokens[run.clone()].iter().map(|token| if token.kind == SentenceTokenKind::Other { token_text(token, &characters) } else { token.shape.clone() }).collect::<String>();
+    let shape = tokens[run.clone()].iter().map(|token| if token.kind == TokenKind::Other { token_text(token, &characters) } else { token.shape.clone() }).collect::<String>();
     if shape.contains('x') && !shape.contains('X') {
       return true;
     }
@@ -1398,8 +1398,8 @@ fn apply_casing_edits(characters: &[char], edits: &[CasingEdit]) -> String {
 /// 5. Reinsert each tag at its translated position. Protected and quoted text was never edited, so
 ///    it passes through with its original casing.
 ///
-/// Tokenizer and title-case tests cover casing, markup placement, and protected ranges.
-pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: bool, preserve_quoted: bool) -> String {
+/// Tokenizer and sentence-case tests cover casing, markup placement, and protected ranges.
+pub(crate) fn sentence_case_with_options(text: &str, guess: bool, preserve_quoted: bool) -> String {
   // Classify the title from visible characters only; markup must not affect all-caps detection.
   let view = strip_markup(text);
   let visible: String = view.characters.iter().collect();
@@ -1416,7 +1416,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
 
   let source: Vec<char> = text.chars().collect();
   // Token offsets now refer to visible text, so translate original protected ranges once here.
-  let tokens = sentence_tokens(&view.characters, sub_sentence, false);
+  let tokens = tokenize_title(&view.characters, false);
   let mut preserved: Vec<_> = nocase_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
   if preserve_quoted {
     preserved.extend(quoted_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]));
@@ -1427,7 +1427,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
     if let Some(run) = hyphenated_run(&tokens, &view.characters, index) {
       let run_tokens = &tokens[run.clone()];
       // Use the combined shape for casing; protected text is restored after all edits.
-      let grouped_shape = run_tokens.iter().map(|token| if token.kind == SentenceTokenKind::Other {
+      let grouped_shape = run_tokens.iter().map(|token| if token.kind == TokenKind::Other {
         token_text(token, &view.characters)
       }
       else {
@@ -1437,7 +1437,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
       if !grouped_shape.starts_with('x') {
         let mut rendered = String::new();
         for token in run_tokens {
-          if token.kind == SentenceTokenKind::Word {
+          if token.kind == TokenKind::Word {
             rendered.push_str(&sentence_word(token, &view.characters, all_caps, true));
           }
           else {
@@ -1463,7 +1463,7 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
 
     let token = &tokens[index];
     // Case every visible token first; protected source spans are overlaid after all edits.
-    if token.kind == SentenceTokenKind::Word || token.kind == SentenceTokenKind::Domain {
+    if token.kind == TokenKind::Word || token.kind == TokenKind::Domain {
       let rendered = sentence_word(token, &view.characters, all_caps, false);
       let original = token.text(&view.characters);
       if rendered != original {
@@ -1486,21 +1486,21 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, sub_sentence: 
 
 /// Apply English title casing to visible text while preserving markup and protected spans.
 ///
-/// Input is assumed to be sentence-cased, so each sentence's first word retains its exact source
-/// spelling. A lowercase sentence-initial word may be intentional and is not promoted to uppercase.
+/// Initials of the title and segments following terminal punctuation are capitalized,
+/// including small words.
 /// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
 /// beginning or end of the title. Other words are capitalized, with recognized dotted acronyms and
 /// existing mixed-case words and Greek letters preserved. Tags are restored through the same token
-/// edit maps as sentence casing. Handles and tags count as title boundaries but are never cased.
+/// edit maps used by other casing operations. Handles and tags count as title boundaries but are never cased.
 pub(crate) fn title_case(text: &str) -> String {
   let view = strip_markup(text);
-  let tokens = sentence_tokens(&view.characters, true, false);
-  let cased_words: Vec<_> = tokens.iter().filter(|token| token.kind == SentenceTokenKind::Word && token.subtype != SentenceTokenSubtype::Preposition).collect();
+  let tokens = tokenize_title(&view.characters, false);
+  let cased_words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word && token.subtype != TokenSubtype::Preposition).collect();
   let all_caps = !cased_words.is_empty() && cased_words.iter().all(|token| !token.shape.contains('x'));
   let word_token_indices: Vec<_> = tokens
     .iter()
     .enumerate()
-    .filter(|(_, token)| matches!(token.kind, SentenceTokenKind::Word | SentenceTokenKind::Domain | SentenceTokenKind::Handle | SentenceTokenKind::Tag))
+    .filter(|(_, token)| matches!(token.kind, TokenKind::Word | TokenKind::Domain | TokenKind::Handle | TokenKind::Tag))
     .map(|(index, _)| index)
     .collect();
   let first_word_index = word_token_indices.first().copied();
@@ -1510,13 +1510,13 @@ pub(crate) fn title_case(text: &str) -> String {
   let mut edits = Vec::new();
 
   for (index, token) in tokens.iter().enumerate() {
-    if token.kind != SentenceTokenKind::Word {
+    if token.kind != TokenKind::Word {
       continue;
     }
     let start = first_word_index == Some(index);
     let end = last_word_index == Some(index);
     let original = token.text(&view.characters);
-    let rendered = title_case_word(token, &original, start, end, token.sentence_start, all_caps);
+    let rendered = title_case_word(token, &original, start, end, token.segment_start, all_caps);
     if rendered != original {
       edits.push(CasingEdit {
         start: token.start,
@@ -1550,8 +1550,8 @@ fn has_inner_capital(shape: &str) -> bool {
 /// The renderer marks eligible AST root groups before casing. Strict mode restores every marked
 /// span; as-needed restores a span when casing changed it or its original words need protection.
 /// Off mode emits no markers.
-pub(crate) fn sentence_case_title(text: &str, guess: bool, sub_sentence: bool, preserve_quoted: bool, case_protection: CaseProtection) -> String {
-  let cased = sentence_case_with_options(text, guess, sub_sentence, preserve_quoted);
+pub(crate) fn sentence_case_title(text: &str, guess: bool, preserve_quoted: bool, case_protection: CaseProtection) -> String {
+  let cased = sentence_case_with_options(text, guess, preserve_quoted);
   let open = "<case-protection>";
   let close = "</case-protection>";
   let mut source_position = 0;
@@ -1619,14 +1619,14 @@ pub(crate) fn sentence_case_title(text: &str, guess: bool, sub_sentence: bool, p
 fn looks_sentence_cased(text: &str) -> bool {
   let visible = visible_case_text(text, true);
   let characters: Vec<char> = visible.chars().collect();
-  let tokens = sentence_tokens(&characters, true, false);
+  let tokens = tokenize_title(&characters, false);
   let (mut index, mut sentence_case, mut other_case) = (0, 0, 0);
   while index < tokens.len() {
     let run = hyphenated_run(&tokens, &characters, index).unwrap_or(index..index + 1);
     let token = &tokens[index];
-    let shape = tokens[run.clone()].iter().map(|part| if part.kind == SentenceTokenKind::Other { token_text(part, &characters) } else { part.shape.clone() }).collect::<String>();
+    let shape = tokens[run.clone()].iter().map(|part| if part.kind == TokenKind::Other { token_text(part, &characters) } else { part.shape.clone() }).collect::<String>();
     let text_length = if run.len() == 1 { token.text_len(&characters) } else { characters[token.start..tokens[run.end - 1].end].iter().map(|character| character.len_utf16()).sum() };
-    if token.kind != SentenceTokenKind::Word || text_length <= 1 || matches!(token.subtype, SentenceTokenSubtype::Preposition | SentenceTokenSubtype::Acronym | SentenceTokenSubtype::Ordinal) || (index != 0 && tokens[index - 1].kind != SentenceTokenKind::Whitespace) {
+    if token.kind != TokenKind::Word || text_length <= 1 || matches!(token.subtype, TokenSubtype::Preposition | TokenSubtype::Acronym | TokenSubtype::Ordinal) || (index != 0 && tokens[index - 1].kind != TokenKind::Whitespace) {
       // Guessing counts only leading words longer than one character, excluding special token classes.
       index = run.end;
       continue;
@@ -1650,34 +1650,30 @@ fn looks_sentence_cased(text: &str) -> bool {
 /// lets one-letter components lowercase instead of being treated as standalone initials.
 /// Non-word types pass through, while domains lowercase and ordinary words follow the decision
 /// order below.
-fn sentence_word(token: &SentenceToken, characters: &[char], all_caps: bool, in_hyphenated_run: bool) -> String {
+fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyphenated_run: bool) -> String {
   let text = token.text(characters);
   // Domains are case-insensitive, so their labels are always lowercased.
-  if token.kind == SentenceTokenKind::Domain {
+  if token.kind == TokenKind::Domain {
     return text.chars().flat_map(char::to_lowercase).collect();
   }
   // Punctuation, websites, and other non-word token types are left untouched; URLs may be case-sensitive.
-  if token.kind != SentenceTokenKind::Word {
+  if token.kind != TokenKind::Word {
     return text;
   }
   // Preserve the conventional capitalization of contractions such as `I'll` and `I'm`.
   if text.starts_with("I'") {
     return lowercase_after_first(&text);
   }
-  // A single `a` at the start of a sub-sentence is lowercased even at a colon boundary.
-  if token.sub_sentence_start && text.eq_ignore_ascii_case("a") {
-    return "a".to_string();
-  }
-  // Sentence starts retain their first word; in all-caps titles, normalize it to title case.
-  if token.sentence_start || token.sub_sentence_start {
+  // Segment starts retain their first word; in all-caps titles, normalize it to title case.
+  if token.segment_start {
     return if all_caps { lowercase_after_first(&text) } else { lower_connected_inner_words(&text) };
   }
   // Prepositions are normally already lowercase, but normalize them defensively.
-  if token.subtype == SentenceTokenSubtype::Preposition {
+  if token.subtype == TokenSubtype::Preposition {
     return text.chars().flat_map(char::to_lowercase).collect();
   }
   // Acronyms keep the spelling supplied by the source.
-  if token.subtype == SentenceTokenSubtype::Acronym {
+  if token.subtype == TokenSubtype::Acronym {
     return text;
   }
   // Lowercase article A; preserve other one-letter capitals only when they stand alone.
@@ -1703,22 +1699,20 @@ fn sentence_word(token: &SentenceToken, characters: &[char], all_caps: bool, in_
   text.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// Case one title token, preserving sentence-initial source casing and applying small-word exceptions.
-fn title_case_word(token: &SentenceToken, text: &str, start: bool, end: bool, sentence_start: bool, all_caps: bool) -> String {
-  if token.subtype == SentenceTokenSubtype::Acronym {
+/// Case one title token, capitalizing segment initials and applying small-word exceptions.
+fn title_case_word(token: &TitleToken, text: &str, start: bool, end: bool, segment_start: bool, all_caps: bool) -> String {
+  if token.subtype == TokenSubtype::Acronym {
     return text.to_string();
   }
   // Keep the ordinal suffix lowercase
-  if token.subtype == SentenceTokenSubtype::Ordinal {
+  if token.subtype == TokenSubtype::Ordinal {
     return text.to_string();
   }
-  if token.subtype == SentenceTokenSubtype::Preposition {
-    return title_case_preposition(text, start, end, sentence_start);
+  if token.subtype == TokenSubtype::Preposition {
+    return title_case_preposition(text, start, end, segment_start);
   }
-  if sentence_start {
-    // Sentence-cased input may intentionally begin a sentence with a lowercase word; keep its
-    // exact spelling instead of forcing the usual title-case initial.
-    return text.to_string();
+  if segment_start {
+    return capitalize_initial(text);
   }
 
   let shape = token.shape.chars().filter(|character| matches!(character, 'X' | 'x' | 'd')).collect::<String>();
@@ -1732,8 +1726,8 @@ fn title_case_word(token: &SentenceToken, text: &str, start: bool, end: bool, se
 }
 
 /// Case a tokenizer-classified preposition token, which may contain one word or a multiword phrase
-/// such as `according to`; each component still follows sentence-start and title-boundary rules.
-fn title_case_preposition(text: &str, start: bool, end: bool, sentence_start: bool) -> String {
+/// such as `according to`; each component follows title-segment and title-boundary rules.
+fn title_case_preposition(text: &str, start: bool, end: bool, segment_start: bool) -> String {
   let mut output = String::new();
   let mut word_start = 0;
   let mut word_index = 0;
@@ -1741,8 +1735,8 @@ fn title_case_preposition(text: &str, start: bool, end: bool, sentence_start: bo
   let component_count = words.len() + 1;
   for (separator_start, separator) in words {
     let component = &text[word_start..separator_start];
-    output.push_str(&if sentence_start && word_index == 0 {
-      component.to_string()
+    output.push_str(&if segment_start && word_index == 0 {
+      capitalize_initial(component)
     }
     else if (start && word_index == 0) || (end && word_index + 1 == component_count) {
       capitalize_word(component)
@@ -1755,8 +1749,8 @@ fn title_case_preposition(text: &str, start: bool, end: bool, sentence_start: bo
     word_index += 1;
   }
   let component = &text[word_start..];
-  output.push_str(&if sentence_start && word_index == 0 {
-    component.to_string()
+  output.push_str(&if segment_start && word_index == 0 {
+    capitalize_initial(component)
   }
   else if (start && word_index == 0) || (end && word_index + 1 == component_count) {
     capitalize_word(component)
@@ -1767,9 +1761,31 @@ fn title_case_preposition(text: &str, start: bool, end: bool, sentence_start: bo
   output
 }
 
+static GREEK: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\p{Greek}$").expect("Greek script pattern is valid"));
+
+/// Uppercase the first cased character without changing the rest or case-sensitive Greek symbols.
+fn capitalize_initial(text: &str) -> String {
+  let mut output = String::new();
+  let mut characters = text.chars();
+  for character in characters.by_ref() {
+    if character.is_lowercase() || character.is_uppercase() {
+      // Greek initials can be mathematical symbols whose case must remain unchanged.
+      if GREEK.is_match(character.encode_utf8(&mut [0; 4])) {
+        output.push(character);
+      }
+      else {
+        output.extend(character.to_uppercase());
+      }
+      break;
+    }
+    output.push(character);
+  }
+  output.extend(characters);
+  output
+}
+
 /// Uppercase the first cased character and lowercase subsequent ones, preserving Greek letters.
 fn capitalize_word(text: &str) -> String {
-  static GREEK: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\p{Greek}$").expect("Greek script pattern is valid"));
   let mut capitalized = false;
   let mut output = String::new();
   for character in text.chars() {

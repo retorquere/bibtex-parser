@@ -212,7 +212,6 @@ export interface Library {
 /** Options used for sentence casing during BibTeX field normalization. */
 export interface SentenceCaseOptions {
   guess?: boolean
-  subSentence?: boolean
   preserveQuoted?: boolean
 }
 
@@ -223,8 +222,8 @@ export interface Token {
   type: TokenType
   text: string
   shape: string
-  sentenceStart: boolean
-  subSentenceStart: boolean
+  /** True for the first word of the title and for words beginning later segments. */
+  segmentStart: boolean
 }
 
 /** Options for normalized BibTeX parsing. */
@@ -293,6 +292,9 @@ export interface VerbatimLibrary {
 export const english: string[] = englishDefaults
 
 function prepare(input: string, options: Options | ParserOptions = {}): { input: string; options: Record<string, unknown> } {
+  if ('sentenceCase' in options && options.sentenceCase && 'subSentence' in options.sentenceCase) {
+    throw new TypeError('sentenceCase.subSentence is no longer supported')
+  }
   const parserOptions: Record<string, unknown> = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined))
   if (typeof parserOptions.strings === 'string') {
     input = `${parserOptions.strings}\n${input}`
@@ -359,13 +361,13 @@ export async function parseAsync(input: string, options: Options = {}): Promise<
 }
 
 /** Converts a title to sentence case using heuristic token classification. */
-export function toSentenceCase(input: string, options: { preserveQuoted?: boolean; subSentenceCapitalization?: boolean; guess?: boolean } = {}): string {
+export function toSentenceCase(input: string, options: { preserveQuoted?: boolean; guess?: boolean } = {}): string {
   return toSentenceCaseWasm(input, options)
 }
 
 /**
- * Converts sentence-cased text to English title case while preserving no-case spans.
- * The first word of each sentence retains its exact casing, including a deliberate lowercase initial.
+ * Converts a title to English title case while preserving no-case spans.
+ * The first word of the title and of segments after terminal punctuation is capitalized.
  * Greek letters retain their original case.
  */
 export function toTitleCase(input: string): string {

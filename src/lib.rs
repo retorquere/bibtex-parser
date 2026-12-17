@@ -345,7 +345,7 @@ pub struct Options {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 /// Sentence-case controls used while normalizing English title fields.
 pub struct SentenceCaseOptions {
   /// Skip sentence casing when the parser guesses a title is already sentence-cased.
@@ -354,12 +354,6 @@ pub struct SentenceCaseOptions {
   /// a title with enough sentence-case words that are not prepositions, acronyms, or ordinals is
   /// returned unchanged.
   pub guess: bool,
-  /// Preserve capitalization after sentence-like separators such as colons.
-  ///
-  /// For `Structured Interviewing For OCB: Construct Validity, Faking, And The Effects Of
-  /// Question Type`, `true` yields `Structured interviewing for OCB: Construct validity,
-  /// faking, and the effects of question type`; `false` lowercases after the colon as well.
-  pub sub_sentence: bool,
   /// Retain capitalization inside quoted portions of a title.
   ///
   /// When enabled, quoted titles are preserved as entered while other title text is
@@ -368,9 +362,9 @@ pub struct SentenceCaseOptions {
 }
 
 impl Default for SentenceCaseOptions {
-  /// Enable guessing, colon-start capitalization, and quoted-text preservation by default.
+  /// Enable guessing and quoted-text preservation by default.
   fn default() -> Self {
-    Self { guess: true, sub_sentence: true, preserve_quoted: true }
+    Self { guess: true, preserve_quoted: true }
   }
 }
 
@@ -1815,7 +1809,7 @@ where
         if protect_title {
           // Sentence casing runs after TeX rendering, with original groups restored
           // according to the configured `as-needed`, `strict`, or `off` mode.
-          value = tex::sentence_case_title(&value, options.sentence_case.guess, options.sentence_case.sub_sentence, options.sentence_case.preserve_quoted, case_protection);
+          value = tex::sentence_case_title(&value, options.sentence_case.guess, options.sentence_case.preserve_quoted, case_protection);
         }
       }
       let parsed = match current_mode.as_str() {
@@ -1950,10 +1944,9 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 /// Apply English title casing to text while preserving inline markup and no-case spans.
 ///
 /// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
-/// lowercase except at the beginning or end of the title. Input is assumed to be sentence-cased:
-/// each sentence's first word retains its exact source spelling, including a deliberately
-/// lowercase first word. Greek letters, recognized dotted acronyms, and mixed-case words also retain
-/// their source spelling.
+/// lowercase except at the beginning or end of the title, or at the start of a segment following
+/// terminal punctuation. Greek letters, recognized dotted acronyms,
+/// and mixed-case words otherwise retain their source spelling.
 pub fn to_title_case(input: &str) -> String {
   tex::title_case(input)
 }
@@ -1993,18 +1986,17 @@ mod wasm_bindings {
 
   use super::{
     Options, Parser, parse, parse_verbatim, reparse_with_yield,
-    tokenizer::{SentenceTokenKind, sentence_tokens},
+    tokenizer::{TokenKind, tokenize_title},
   };
 
   #[derive(Serialize)]
   #[serde(rename_all = "camelCase")]
   struct Token {
     #[serde(rename = "type")]
-    kind: SentenceTokenKind,
+    kind: TokenKind,
     text: String,
     shape: String,
-    sentence_start: bool,
-    sub_sentence_start: bool,
+    segment_start: bool,
   }
 
   /// Install the browser-console panic hook once when the WASM module is initialized.
@@ -2033,14 +2025,13 @@ mod wasm_bindings {
   #[wasm_bindgen(js_name = tokenize)]
   pub fn tokenize_js(input: &str) -> Result<JsValue, JsValue> {
     let characters: Vec<_> = input.chars().collect();
-    let tokens: Vec<_> = sentence_tokens(&characters, true, false)
+    let tokens: Vec<_> = tokenize_title(&characters, false)
       .into_iter()
       .map(|token| Token {
         kind: token.kind,
         text: token.text(&characters),
         shape: token.shape,
-        sentence_start: token.sentence_start,
-        sub_sentence_start: token.sub_sentence_start,
+        segment_start: token.segment_start,
       })
       .collect();
     encode_result(&tokens)
@@ -2077,14 +2068,18 @@ mod wasm_bindings {
     encode_result(&library)
   }
 
-  /// Apply sentence casing using optional `guess`, `subSentenceCapitalization`, and `preserveQuoted` flags.
+  /// Apply sentence casing using optional `guess` and `preserveQuoted` flags.
+  ///
+  /// Reject removed sub-sentence options rather than silently ignoring them.
   #[wasm_bindgen(js_name = toSentenceCase)]
   pub fn to_sentence_case_js(input: &str, options: Option<JsValue>) -> Result<String, JsValue> {
     let options = options.map(|value| serde_wasm_bindgen::from_value::<HashMap<String, bool>>(value).map_err(|error| JsValue::from_str(&error.to_string()))).transpose()?.unwrap_or_default();
+    if options.contains_key("subSentenceCapitalization") {
+      return Err(JsValue::from_str("subSentenceCapitalization is no longer supported"));
+    }
     Ok(super::tex::sentence_case_with_options(
       input,
       options.get("guess").copied().unwrap_or(false),
-      options.get("subSentenceCapitalization").copied().unwrap_or(true),
       options.get("preserveQuoted").copied().unwrap_or(true),
     ))
   }
@@ -2540,7 +2535,7 @@ mod tests {
     assert_eq!(cased.entries[0].fields["title"], FieldValue::Text("<i>The</i> <i>Title</i>".into()));
 
     let marked = "<case-protection><i>The</i></case-protection> <case-protection><i>Title</i></case-protection>";
-    let restored = super::tex::sentence_case_title(marked, false, true, true, super::tex::CaseProtection::Off);
+    let restored = super::tex::sentence_case_title(marked, false, true, super::tex::CaseProtection::Off);
     assert_eq!(restored, "<i>The</i> <i>Title</i>");
     assert_eq!(super::tex::collapse_markup(&restored), "<i>The Title</i>");
   }
@@ -2570,11 +2565,11 @@ mod tests {
     assert_eq!(super::tex::finalize_markup(internal, false), expected);
     assert_eq!(super::tex::collapse_markup("<nocase><smallcaps>A</smallcaps></nocase> <nocase><smallcaps>B</smallcaps></nocase>"), "<nocase><smallcaps>A B</smallcaps></nocase>");
     assert_eq!(
-      super::tex::sentence_case_with_options("A <nocase>nASA <smallcaps>NAME</smallcaps> TAIL</nocase> Title", false, false, false,),
+      super::tex::sentence_case_with_options("A <nocase>nASA <smallcaps>NAME</smallcaps> TAIL</nocase> Title", false, false,),
       "A <nocase>nASA <smallcaps>NAME</smallcaps> TAIL</nocase> title"
     );
     assert_eq!(
-      super::tex::sentence_case_with_options("A <span class=\"nocase\">nASA <span style=\"font-variant:small-caps;\">NAME</span> TAIL</span> Title", false, false, false,),
+      super::tex::sentence_case_with_options("A <span class=\"nocase\">nASA <span style=\"font-variant:small-caps;\">NAME</span> TAIL</span> Title", false, false,),
       "A <span class=\"nocase\">nASA <span style=\"font-variant:small-caps;\">NAME</span> TAIL</span> title"
     );
     for collapse_markup in [false, true] {
@@ -2611,7 +2606,6 @@ mod tests {
         "<case-protection>Astrophysical</case-protection> <case-protection>→</case-protection> <case-protection>Reactions</case-protection>",
         false,
         true,
-        true,
         super::tex::CaseProtection::Strict,
       ),
       "<nocase>Astrophysical</nocase> <nocase>→</nocase> <nocase>Reactions</nocase>"
@@ -2621,12 +2615,12 @@ mod tests {
       "<case-protection>𝜇</case-protection> <case-protection>J</case-protection>"
     );
     assert_eq!(
-      super::tex::sentence_case_title("<case-protection>𝜇</case-protection> <case-protection>J</case-protection>", false, true, true, super::tex::CaseProtection::Strict,),
+      super::tex::sentence_case_title("<case-protection>𝜇</case-protection> <case-protection>J</case-protection>", false, true, super::tex::CaseProtection::Strict,),
       "<nocase>𝜇</nocase> <nocase>J</nocase>"
     );
     assert_eq!(diagnostics.render_with_case_protection(r"A\hspace{1em}B", "title", super::tex::CaseProtection::Strict,), "A B");
     assert_eq!(
-      super::tex::sentence_case_title("<case-protection>Generating Bayesian</case-protection> networks", false, true, true, super::tex::CaseProtection::Off,),
+      super::tex::sentence_case_title("<case-protection>Generating Bayesian</case-protection> networks", false, true, super::tex::CaseProtection::Off,),
       "Generating Bayesian networks"
     );
     let href = parse(
@@ -2660,50 +2654,91 @@ mod tests {
   #[test]
   /// Ensures compound initials lowercase while standalone and sentence-initial capitals remain.
   fn sentence_case_lowercases_capitals_inside_hyphenated_words() {
-    assert_eq!(super::tex::sentence_case_with_options("A K-Cap'01", false, false, true), "A k-cap'01");
-    assert_eq!(super::tex::sentence_case_with_options("A K Barker", false, false, true), "A K barker");
-    assert_eq!(super::tex::sentence_case_with_options("K-Cap Proceedings", false, false, true), "K-cap proceedings");
+    assert_eq!(super::tex::sentence_case_with_options("A K-Cap'01", false, true), "A k-cap'01");
+    assert_eq!(super::tex::sentence_case_with_options("A K Barker", false, true), "A K barker");
+    assert_eq!(super::tex::sentence_case_with_options("K-Cap Proceedings", false, true), "K-cap proceedings");
   }
 
   #[test]
   /// Checks sentence-case delegation while preserving markup and protected text.
   fn sentence_case_delegates_to_core() {
-    assert_eq!(super::tex::sentence_case_with_options("A TITLE: AN EXPLANATION", false, false, true), "A title: an explanation");
-    assert_eq!(super::tex::sentence_case_with_options("A TITLE: AN EXPLANATION", false, true, true), "A title: An explanation");
-    assert_eq!(super::tex::sentence_case_with_options("An <i>ex</i>ample Title", false, false, false), "An <i>ex</i>ample title");
-    assert_eq!(super::tex::sentence_case_with_options("An Ex<i>ample</i>", false, false, false), "An ex<i>ample</i>");
-    assert_eq!(super::tex::sentence_case_with_options("A İ<i>X</i>", false, false, false), "A i\u{0307}<i>x</i>");
-    assert_eq!(super::tex::sentence_case_with_options("A Study of \"DNA SEQUENCING\" in Cells", false, false, true,), "A study of \"DNA SEQUENCING\" in cells");
-    assert_eq!(super::tex::sentence_case_with_options("A Title <span class=\"nocase\">nASA Name</span> of Cells", false, false, false,), "A title <span class=\"nocase\">nASA Name</span> of cells");
+    assert_eq!(super::tex::sentence_case_with_options("A TITLE: AN EXPLANATION", false, true), "A title: An explanation");
+    assert_eq!(super::tex::sentence_case_with_options("An <i>ex</i>ample Title", false, false), "An <i>ex</i>ample title");
+    assert_eq!(super::tex::sentence_case_with_options("An Ex<i>ample</i>", false, false), "An ex<i>ample</i>");
+    assert_eq!(super::tex::sentence_case_with_options("A İ<i>X</i>", false, false), "A i\u{0307}<i>x</i>");
+    assert_eq!(super::tex::sentence_case_with_options("A Study of \"DNA SEQUENCING\" in Cells", false, true,), "A study of \"DNA SEQUENCING\" in cells");
+    assert_eq!(super::tex::sentence_case_with_options("A Title <span class=\"nocase\">nASA Name</span> of Cells", false, false,), "A title <span class=\"nocase\">nASA Name</span> of cells");
+  }
+
+  #[test]
+  /// Preserve the source case of an article starting a segment after punctuation.
+  fn sentence_case_preserves_article_after_segment_boundary() {
+    for punctuation in [".", "?", "!", ":"] {
+      for space in ["", " "] {
+        let source = format!("A the{punctuation}{space}A review");
+        assert_eq!(super::tex::sentence_case_with_options(&source, false, false), source);
+        let lowercase = format!("A the{punctuation}{space}a review");
+        assert_eq!(super::tex::sentence_case_with_options(&lowercase, false, false), lowercase);
+        let title = format!("a the{punctuation}{space}in practice");
+        assert_eq!(super::to_title_case(&title), format!("A the{punctuation}{space}In Practice"));
+      }
+    }
+    assert_eq!(super::tex::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? A review");
+    assert_eq!(super::tex::sentence_case_with_options("A title? <i>A</i> review", false, false), "A title? <i>A</i> review");
+  }
+
+  #[test]
+  /// Reject the removed colon-specific setting when decoding parser options.
+  fn sentence_case_rejects_removed_sub_sentence_option() {
+    assert!(serde_json::from_value::<super::SentenceCaseOptions>(serde_json::json!({"subSentence": false})).is_err());
   }
 
   #[test]
   /// Ensures sentence casing changes unprotected text within a token but restores protected text.
   fn sentence_case_restores_protected_subranges_after_casing() {
-    assert_eq!(super::tex::sentence_case_with_options("A Mm<case-protection>²</case-protection> Size", false, false, false,), "A mm<case-protection>²</case-protection> size");
-    assert_eq!(super::tex::sentence_case_with_options("A MM<case-protection>X</case-protection> SIZE", false, false, false,), "A mm<case-protection>X</case-protection> size");
+    assert_eq!(super::tex::sentence_case_with_options("A Mm<case-protection>²</case-protection> Size", false, false,), "A mm<case-protection>²</case-protection> size");
+    assert_eq!(super::tex::sentence_case_with_options("A MM<case-protection>X</case-protection> SIZE", false, false,), "A mm<case-protection>X</case-protection> size");
   }
 
   #[test]
   /// Checks fixture-compatible hyphen casing, small-word exceptions, acronyms, and markup.
-  fn title_case_uses_sentence_caser_infrastructure() {
+  fn title_case_handles_word_rules_and_markup() {
     for (source, expected) in [
-      ("the lord of the rings", "the Lord of the Rings"),
+      ("the lord of the rings", "The Lord of the Rings"),
       ("The lord of the rings", "The Lord of the Rings"),
-      ("a TALE OF TWO CITIES", "a Tale of Two Cities"),
-      ("war and peace", "war and Peace"),
-      ("a study of DNA in cells", "a Study of DNA in Cells"),
-      ("according to the rules", "according to the Rules"),
-      ("birds according to", "birds according To"),
+      ("a TALE OF TWO CITIES", "A Tale of Two Cities"),
+      ("war and peace", "War and Peace"),
+      ("a study of DNA in cells", "A Study of DNA in Cells"),
+      ("according to the rules", "According to the Rules"),
+      ("birds according to", "Birds according To"),
       ("Growth on r-Plane sapphire", "Growth on R-Plane Sapphire"),
       ("The rise of e-Commerce", "The Rise of E-Commerce"),
       ("NASA", "NASA"),
       ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <nocase>nASA</nocase>"),
-      ("The start. the second sentence.", "The Start. the Second Sentence."),
-      ("the χ and Σ descriptors in café", "the χ and Σ Descriptors in Café"),
-      ("the άλφα and ῷ symbols", "the άλφα and ῷ Symbols"),
+      ("The start. the second part.", "The Start. The Second Part."),
+      ("the χ and Σ descriptors in café", "The χ and Σ Descriptors in Café"),
+      ("the άλφα and ῷ symbols", "The άλφα and ῷ Symbols"),
       ("A ΡΑΔΙΟ SYSTEM", "A ΡΑΔΙΟ System"),
-      ("a <i>χ</i> descriptor", "a <i>χ</i> Descriptor"),
+      ("a <i>χ</i> descriptor", "A <i>χ</i> Descriptor"),
+      ("Bayesian network models in cyber security: a systematic review", "Bayesian Network Models in Cyber Security: A Systematic Review"),
+      ("a title:according to the rules", "A Title:According to the Rules"),
+      ("a title: <i>in</i> the garden", "A Title: <i>In</i> the Garden"),
+      ("a title: <nocase>iPhone</nocase> and apps", "A Title: <nocase>iPhone</nocase> and Apps"),
+      ("eCommerce and apps: iPhone accessories", "ECommerce and Apps: IPhone Accessories"),
+      ("integers (i.e. in practice)", "Integers (i.e. in Practice)"),
+    ] {
+      assert_eq!(super::to_title_case(source), expected, "{source}");
+    }
+  }
+
+  #[test]
+  /// Preserves Greek letter case at title-segment boundaries and within mixed-script words.
+  fn title_case_never_capitalizes_greek_letters() {
+    for (source, expected) in [
+      ("α and β: γ rays", "α and β: γ Rays"),
+      ("a title. δ waves: <i>ε</i> particles", "A Title. δ Waves: <i>ε</i> Particles"),
+      ("aα and αa with Σ and σ", "Aα and αa with Σ and σ"),
+      ("α\u{301} and άλφα", "α\u{301} and άλφα"),
     ] {
       assert_eq!(super::to_title_case(source), expected, "{source}");
     }

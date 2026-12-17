@@ -151,7 +151,7 @@ struct Builder<'a> {
   transform: &'a Transform,
   // Title-case the text as a whole; each fragment's offset locates its cased text.
   title: String,
-  sentence_start: bool,
+  title_start: bool,
 }
 
 /// State required while rendering the intermediate tree.
@@ -198,7 +198,7 @@ impl HtmlConverter {
       options: &options,
       transform,
       title: String::new(),
-      sentence_start: true,
+      title_start: true,
     };
     // Collect the complete title and hoist nocase during the tree walk; render only
     // after title casing and wrapper order are known.
@@ -502,24 +502,24 @@ impl Builder<'_> {
     }
     while !text.is_empty() {
       let first = text.chars().next().unwrap();
-      // Leading whitespace, colons and question marks do not consume sentence-start state.
+      // Leading whitespace, colons and question marks do not consume title-start state.
       if matches!(first, ' ' | '\t' | '\n' | '\r' | '\u{a0}' | ':' | '?') {
         self.plain(children, &text[..first.len_utf8()], title_case);
         text = &text[first.len_utf8()..];
         continue;
       }
-      // The initial capital of an ordinary sentence is not evidence that the
+      // The initial capital of a title is not evidence that the
       // first word needs case protection.
-      if self.sentence_start {
+      if self.title_start {
         let padded = format!("{text} ");
         if let Some(found) = LEADING_WORD.captures(&padded).and_then(|captures| captures.get(1)).map(|capture| capture.as_str().to_string()) {
-          self.sentence_start = false;
+          self.title_start = false;
           self.plain(children, &found, title_case);
           text = &text[found.len()..];
           continue;
         }
       }
-      self.sentence_start = false;
+      self.title_start = false;
       // Protect mixed-case text when enabled, and URLs regardless of that preference.
       let matched = if self.preferences.brace_protection { MIXED_CASE.find(text) } else { None }.or_else(|| URL.find(text));
       if let Some(found) = matched {
@@ -709,13 +709,13 @@ mod tests {
       case_protection: true,
       ..HtmlConverterOptions::default()
     };
-    assert_eq!(converter.tolatex("the lord of the rings", options).unwrap().latex, "the Lord of the Rings");
+    assert_eq!(converter.tolatex("the lord of the rings", options).unwrap().latex, "The Lord of the Rings");
     let options = HtmlConverterOptions {
       case_protection: true,
       ..HtmlConverterOptions::default()
     };
-    assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "growth on R-{{Plane}} Sapphire");
-    assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "growth on E-{{Commerce}} Sites");
+    assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "Growth on R-{{Plane}} Sapphire");
+    assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "Growth on E-{{Commerce}} Sites");
   }
 
   /// Protect a BibLaTeX formatting command even when it begins the title.
@@ -756,6 +756,8 @@ mod tests {
       let converter = HtmlConverter::new(HtmlConverterPreferences { mode, ..HtmlConverterPreferences::default() }).unwrap();
       assert_eq!(converter.tolatex(title, options.clone()).unwrap().latex, expected);
     }
+    let converter = HtmlConverter::new(HtmlConverterPreferences { mode: ConversionMode::Minimal, ..HtmlConverterPreferences::default() }).unwrap();
+    assert_eq!(converter.tolatex("α particles: β rays", options).unwrap().latex, "α Particles: β Rays");
   }
 
   /// Preserve literal less-than signs before protected markup, including at the end of input.

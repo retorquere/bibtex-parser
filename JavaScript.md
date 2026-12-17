@@ -46,6 +46,9 @@ const library = parse_verbatim(source, new Options())
 
 The `Options` object controls parser behavior:
 
+Terminal punctuation always starts a new title segment. The former `subSentence` and
+`subSentenceCapitalization` options are no longer supported.
+
 ```js
 const options = new Options()
 // Apply cross-references and resolve strings

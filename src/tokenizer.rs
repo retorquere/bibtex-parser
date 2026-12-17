@@ -1,5 +1,5 @@
 //! Split title text into tokens without changing its source. Rule priority determines token
-//! categories and the sentence-casing decisions made by `tex`. Each recognizer matches a prefix,
+//! categories used by sentence casing and title casing in `tex`. Each recognizer matches a prefix,
 //! and the first matching rule wins so special forms are not split by more general rules.
 //! Unicode character classes share predicates, while UTF-8 byte offsets are converted to Unicode
 //! scalar indices for token ranges.
@@ -106,7 +106,7 @@ fn bounded<'source>(source: &'source str, text: Option<&'source str>) -> Option<
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum SentenceTokenKind {
+pub(crate) enum TokenKind {
   Word,
   Domain,
   Whitespace,
@@ -121,7 +121,7 @@ pub(crate) enum SentenceTokenKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum SentenceTokenSubtype {
+pub(crate) enum TokenSubtype {
   Word,
   Preposition,
   Acronym,
@@ -130,17 +130,17 @@ pub(crate) enum SentenceTokenSubtype {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct SentenceToken {
+pub(crate) struct TitleToken {
   pub(crate) start: usize,
   pub(crate) end: usize,
-  pub(crate) kind: SentenceTokenKind,
-  pub(crate) subtype: SentenceTokenSubtype,
+  pub(crate) kind: TokenKind,
+  pub(crate) subtype: TokenSubtype,
   pub(crate) shape: String,
-  pub(crate) sentence_start: bool,
-  pub(crate) sub_sentence_start: bool,
+  /// This word begins the title or a segment following recognized punctuation.
+  pub(crate) segment_start: bool,
 }
 
-impl SentenceToken {
+impl TitleToken {
   /// Recover this token's text from its half-open Unicode scalar range.
   ///
   /// Collecting only the selected characters preserves the original spelling and leaves adjacent
@@ -157,16 +157,15 @@ impl SentenceToken {
   }
 }
 
-/// Tokenize title text and mark words that begin sentences or colon-introduced phrases.
+/// Tokenize title text and mark words at title-segment boundaries.
 ///
 /// `characters` contains the rendered field as Unicode scalar values. Keeping markup, whitespace,
 /// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
 /// distinguish prepositions, contractions, acronyms, domains, URLs, handles, tags, numbers, and ordinals.
-/// Rule order protects these forms from being split by general word recognition. Sentence-start
-/// state resets only at terminal punctuation, and the optional sub-sentence state is set by a colon
-/// followed by whitespace. Word-like tokens consume pending starts; other tokens leave them pending.
-pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, recognize_markup: bool) -> Vec<SentenceToken> {
-  let (mut position, mut sentence_start, mut sub_sentence_start) = (0, true, false);
+/// Rule order protects these forms from being split by general word recognition. A segment begins
+/// at the start of the title or after terminal punctuation. Word-like tokens consume pending starts.
+pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec<TitleToken> {
+  let (mut position, mut segment_start) = (0, true);
   let source: String = characters.iter().collect();
   let mut remaining = source.as_str();
   let mut tokens = Vec::new();
@@ -177,30 +176,28 @@ pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, 
     let end = start + text.chars().count();
     remaining = &remaining[text.len()..];
 
-    let token = SentenceToken {
+    let token = TitleToken {
       start,
       end,
       kind,
       subtype,
       shape: token_shape(&characters[start..end]),
-      sentence_start: kind == SentenceTokenKind::Word && sentence_start,
-      sub_sentence_start: kind == SentenceTokenKind::Word && sub_sentence_start,
+      segment_start: kind == TokenKind::Word && segment_start,
     };
     let token_text = token.text(characters);
-    if kind == SentenceTokenKind::Other {
-      // Punctuation inside a token or before another character is not a sentence boundary.
-      if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?') && (end == characters.len() || is_case_whitespace(characters[end])) {
-        sentence_start = true;
-      }
-      else if preserve_sub_sentence && characters[start] == ':' && end < characters.len() && is_case_whitespace(characters[end]) {
-        sub_sentence_start = true;
+    if kind == TokenKind::Other {
+      // These abbreviations introduce examples, not new title segments.
+      let abbreviation = characters[start] == '.' && tokens.last().is_some_and(|previous: &TitleToken| {
+        previous.end == start && previous.kind == TokenKind::Domain && matches!(previous.text(characters).to_ascii_lowercase().as_str(), "i.e" | "e.g")
+      });
+      if !abbreviation && token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') {
+        segment_start = true;
       }
     }
     // Only word-like tokens identify the next phrase's first word; punctuation and spacing can
     // appear between a boundary and that word, so they do not consume the pending state.
-    if matches!(kind, SentenceTokenKind::Word | SentenceTokenKind::Number | SentenceTokenKind::Email | SentenceTokenKind::Handle | SentenceTokenKind::Tag | SentenceTokenKind::Domain | SentenceTokenKind::Website) {
-      sentence_start = false;
-      sub_sentence_start = false;
+    if matches!(kind, TokenKind::Word | TokenKind::Number | TokenKind::Email | TokenKind::Handle | TokenKind::Tag | TokenKind::Domain | TokenKind::Website) {
+      segment_start = false;
     }
     tokens.push(token);
     position = end.max(position + 1);
@@ -212,9 +209,9 @@ pub(crate) fn sentence_tokens(characters: &[char], preserve_sub_sentence: bool, 
 ///
 /// `position` is a scalar offset into `characters`; `source` is the corresponding UTF-8 suffix.
 /// The final fallback consumes one character (or an ellipsis) so progress is guaranteed.
-fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, SentenceTokenKind, SentenceTokenSubtype) {
-  use SentenceTokenKind as Kind;
-  use SentenceTokenSubtype as Subtype;
+fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, TokenKind, TokenSubtype) {
+  use TokenKind as Kind;
+  use TokenSubtype as Subtype;
 
   // Keep markup and layout intact before text-oriented recognizers can absorb their contents.
   if recognize_markup && let Some(text) = markup(source) {
@@ -267,27 +264,27 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
 ///
 /// Requiring a letter rejects runs made only of digits or marks. Domain labels must also contain a
 /// letter, and a domain keeps the subtype of its initial word.
-fn word(source: &str) -> Option<(&str, SentenceTokenKind, SentenceTokenSubtype)> {
+fn word(source: &str) -> Option<(&str, TokenKind, TokenSubtype)> {
   let text = word_run(source)?;
   if !text.chars().any(is_unicode_letter) {
     return None;
   }
   let mut end = text.len();
-  let mut subtype = SentenceTokenSubtype::Word;
+  let mut subtype = TokenSubtype::Word;
   if let Some(quote @ ('\'' | '\u{2019}')) = source[end..].chars().next()
     && let Some(contraction) = word_run(&source[end + quote.len_utf8()..])
   {
     // Treat any following word run as the contraction suffix, including a numeric-only suffix.
     end += quote.len_utf8() + contraction.len();
-    subtype = SentenceTokenSubtype::Contraction;
+    subtype = TokenSubtype::Contraction;
   }
-  let mut kind = SentenceTokenKind::Word;
+  let mut kind = TokenKind::Word;
   while let Some(suffix) = source[end..].strip_prefix('.')
     && let Some(label) = word_run(suffix)
     && label.chars().any(is_unicode_letter)
   {
     end += 1 + label.len();
-    kind = SentenceTokenKind::Domain;
+    kind = TokenKind::Domain;
   }
   Some((&source[..end], kind, subtype))
 }
@@ -325,19 +322,19 @@ fn inside_markup(characters: &[char], start: usize) -> bool {
 /// and the complete run must be followed by a boundary.
 ///
 /// # Arguments
-/// * `tokens` — Ordered sentence tokens.
+/// * `tokens` — Ordered title tokens.
 /// * `characters` — Source characters used to recover separator text.
 /// * `start` — Index of the first token to check.
-pub(crate) fn hyphenated_run(tokens: &[SentenceToken], characters: &[char], start: usize) -> Option<std::ops::Range<usize>> {
-  if tokens.get(start)?.kind != SentenceTokenKind::Word {
+pub(crate) fn hyphenated_run(tokens: &[TitleToken], characters: &[char], start: usize) -> Option<std::ops::Range<usize>> {
+  if tokens.get(start)?.kind != TokenKind::Word {
     return None;
   }
   let mut end = start;
-  while end + 2 < tokens.len() && tokens[end + 1].kind == SentenceTokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}") && tokens[end + 2].kind == SentenceTokenKind::Word {
+  while end + 2 < tokens.len() && tokens[end + 1].kind == TokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}") && tokens[end + 2].kind == TokenKind::Word {
     end += 2;
   }
   // Reject a prefix when another word or supported dash could continue the same compound.
-  let boundary = end + 1 == tokens.len() || (tokens[end + 1].kind != SentenceTokenKind::Word && !(tokens[end + 1].kind == SentenceTokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}")));
+  let boundary = end + 1 == tokens.len() || (tokens[end + 1].kind != TokenKind::Word && !(tokens[end + 1].kind == TokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}")));
   (end > start && boundary).then_some(start..end + 1)
 }
 
@@ -370,7 +367,7 @@ fn token_shape(characters: &[char]) -> String {
 }
 
 /// Recover a token's original text using its half-open Unicode scalar range.
-pub(crate) fn token_text(token: &SentenceToken, characters: &[char]) -> String {
+pub(crate) fn token_text(token: &TitleToken, characters: &[char]) -> String {
   token.text(characters)
 }
 
@@ -519,7 +516,7 @@ pub(crate) fn is_case_whitespace(character: char) -> bool {
 ///
 /// Only lowercase `http://` and `https://` prefixes are accepted. Requiring nonempty,
 /// letter-bearing labels prevents malformed hosts from swallowing following text. The token ends
-/// at whitespace, with terminal sentence punctuation left for separate tokenization.
+/// at whitespace, with terminal punctuation left for separate tokenization.
 fn website(source: &str) -> Option<&str> {
   let rest = source.strip_prefix("https://").or_else(|| source.strip_prefix("http://"))?;
   let host_end = rest.find(|character| !is_word_character(character) && character != '.').unwrap_or(rest.len());
@@ -558,7 +555,7 @@ mod tests {
       .map(|source| source.chars().collect())
       .collect();
     let started = Instant::now();
-    black_box(sentence_tokens(black_box(&inputs[0]), true, true));
+    black_box(tokenize_title(black_box(&inputs[0]), true));
     println!("first tokenization: {:?}", started.elapsed());
 
     let iterations = std::env::var("TOKENIZER_BENCH_ITERATIONS").map(|value| value.parse::<usize>().expect("benchmark iterations must be an integer")).unwrap_or(2_000);
@@ -568,7 +565,7 @@ mod tests {
       for iteration in 0..iterations {
         for offset in 0..inputs.len() {
           let index = if (trial + iteration) % 2 == 0 { offset } else { inputs.len() - offset - 1 };
-          black_box(sentence_tokens(black_box(&inputs[index]), true, true));
+          black_box(tokenize_title(black_box(&inputs[index]), true));
         }
       }
       trials.push(started.elapsed());
@@ -580,8 +577,8 @@ mod tests {
   #[test]
   /// Verify token-rule priority, boundary rejection, and handling of Unicode edge cases.
   fn recognition_priority_and_boundaries() {
-    use SentenceTokenKind::*;
-    use SentenceTokenSubtype as Subtype;
+    use TokenKind::*;
+    use TokenSubtype as Subtype;
 
     for (source, text, kind, subtype) in [
       ("according\tto Results", "according\tto", Word, Subtype::Preposition),
@@ -615,7 +612,7 @@ mod tests {
       ("... Results", "...", Other, Subtype::Word),
     ] {
       let characters: Vec<char> = source.chars().collect();
-      let tokens = sentence_tokens(&characters, true, true);
+      let tokens = tokenize_title(&characters, true);
       let token = &tokens[0];
       assert_eq!((token.text(&characters), token.kind, token.subtype), (text.to_owned(), kind, subtype), "{source:?}",);
     }
@@ -625,21 +622,39 @@ mod tests {
   /// Verify hyphenated runs return a half-open range that can be sliced or consumed.
   fn hyphenated_runs_return_token_ranges() {
     let characters: Vec<char> = "r-Plane title".chars().collect();
-    let tokens = sentence_tokens(&characters, true, false);
+    let tokens = tokenize_title(&characters, false);
 
     let run = hyphenated_run(&tokens, &characters, 0).unwrap();
     assert_eq!(run, 0..3);
     assert_eq!(run.len(), 3);
-    assert_eq!(tokens[run].iter().map(|token| token.kind).collect::<Vec<_>>(), vec![SentenceTokenKind::Word, SentenceTokenKind::Other, SentenceTokenKind::Word]);
+    assert_eq!(tokens[run].iter().map(|token| token.kind).collect::<Vec<_>>(), vec![TokenKind::Word, TokenKind::Other, TokenKind::Word]);
     assert!(hyphenated_run(&tokens, &characters, 3).is_none());
   }
 
   #[test]
-  /// Verify scalar offsets and pending sentence/colon starts around markup and astral characters.
+  /// Verify scalar offsets and pending segment starts around markup and astral characters.
   fn scalar_offsets_markup_and_pending_starts() {
     let characters: Vec<char> = "\u{1f600} <i>Inside</i>: Next. Final".chars().collect();
-    let tokens = sentence_tokens(&characters, true, true);
-    let words: Vec<_> = tokens.iter().filter(|token| token.kind == SentenceTokenKind::Word).map(|token| (token.start, token.end, token.subtype, token.sentence_start, token.sub_sentence_start)).collect();
-    assert_eq!(words, vec![(5, 11, SentenceTokenSubtype::Word, true, false), (17, 21, SentenceTokenSubtype::Word, false, true), (23, 28, SentenceTokenSubtype::Word, true, false),]);
+    let tokens = tokenize_title(&characters, true);
+    let words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| (token.start, token.end, token.subtype, token.segment_start)).collect();
+    assert_eq!(words, vec![(5, 11, TokenSubtype::Word, true), (17, 21, TokenSubtype::Word, true), (23, 28, TokenSubtype::Word, true),]);
+  }
+
+  #[test]
+  /// Recognize the same terminal punctuation boundaries with or without whitespace.
+  fn punctuation_marks_segment_starts() {
+    for punctuation in [".", "?", "!", ":"] {
+      for space in ["", " "] {
+        let source = format!("the{punctuation}{space}in practice");
+        let characters: Vec<_> = source.chars().collect();
+        let tokens = tokenize_title(&characters, false);
+        let words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| (token.text(&characters), token.segment_start)).collect();
+        assert_eq!(words, vec![("the".to_string(), true), ("in".to_string(), true), ("practice".to_string(), false)], "{source}");
+      }
+    }
+    let characters: Vec<_> = "https://example.org/a:b after".chars().collect();
+    let tokens = tokenize_title(&characters, false);
+    assert_eq!(tokens[0].kind, TokenKind::Website);
+    assert!(!tokens.iter().find(|token| token.text(&characters) == "after").unwrap().segment_start);
   }
 }
