@@ -15,6 +15,8 @@ mod tex;
 mod prepositions;
 mod tokenizer;
 mod html_to_latex;
+/// Source-spanned HTML fragment tokenizer, parser and serializer.
+pub mod html5parser;
 /// Unicode-to-LaTeX conversion and mapping configuration.
 pub mod unicode_to_latex;
 
@@ -2572,6 +2574,18 @@ mod tests {
       super::tex::sentence_case_with_options("A <span class=\"nocase\">nASA <span style=\"font-variant:small-caps;\">NAME</span> TAIL</span> Title", false, false,),
       "A <span class=\"nocase\">nASA <span style=\"font-variant:small-caps;\">NAME</span> TAIL</span> title"
     );
+    assert_eq!(
+      super::tex::sentence_case_with_options("A <nc>nASA <nc>NAME</nc> TAIL</nc> Title", false, false,),
+      "A <nc>nASA <nc>NAME</nc> TAIL</nc> title"
+    );
+    assert_eq!(
+      super::tex::sentence_case_with_options("A <nc>First Second Third</nc> many Study", true, false,),
+      "A <nc>First Second Third</nc> many Study"
+    );
+    assert_eq!(
+      super::tex::sentence_case_with_options("A <span class=\"nocase\">First Second Third</span> many Study", true, false,),
+      "A <span class=\"nocase\">First Second Third</span> many Study"
+    );
     for collapse_markup in [false, true] {
       let parsed = parse(
         r"@article{test,title={A {{\textsc{B}}} {\textsc{c}} {D}}}",
@@ -2652,6 +2666,19 @@ mod tests {
   }
 
   #[test]
+  /// Preserve a literal less-than sign from math in a sentence-cased title.
+  fn math_prefix_preserves_literal_less_than() {
+    let parsed = parse(
+      r"@online{x, title={{$<\backslash$}input {{Wiki}} .:. {{goLaTeX}} - {{Mein LaTeX}}-{{Forum}}}}",
+      Options::default(),
+    );
+    assert_eq!(
+      parsed.entries[0].fields["title"],
+      FieldValue::Text("<\\input Wiki .:. goLaTeX - Mein LaTeX-Forum".into()),
+    );
+  }
+
+  #[test]
   /// Ensures compound initials lowercase while standalone and sentence-initial capitals remain.
   fn sentence_case_lowercases_capitals_inside_hyphenated_words() {
     assert_eq!(super::tex::sentence_case_with_options("A K-Cap'01", false, true), "A k-cap'01");
@@ -2668,6 +2695,29 @@ mod tests {
     assert_eq!(super::tex::sentence_case_with_options("A İ<i>X</i>", false, false), "A i\u{0307}<i>x</i>");
     assert_eq!(super::tex::sentence_case_with_options("A Study of \"DNA SEQUENCING\" in Cells", false, true,), "A study of \"DNA SEQUENCING\" in cells");
     assert_eq!(super::tex::sentence_case_with_options("A Title <span class=\"nocase\">nASA Name</span> of Cells", false, false,), "A title <span class=\"nocase\">nASA Name</span> of cells");
+  }
+
+  #[test]
+  /// Parse nocase attributes and nested elements while preserving exact source markup and Unicode.
+  fn casing_parses_nocase_elements() {
+    for (source, expected) in [
+      ("É <span id='x' class='other nocase'>MiXeD Word</span> Title", "É <span id='x' class='other nocase'>MiXeD Word</span> title"),
+      ("A <span class=nocase data-x='>'>MiXeD <b>Word</b></span> Title", "A <span class=nocase data-x='>'>MiXeD <b>Word</b></span> title"),
+      ("A <nc>MiXeD <span>Word</span> Tail</nc> Title", "A <nc>MiXeD <span>Word</span> Tail</nc> title"),
+      ("A <SPAN CLASS='x nocase'>MiXeD Word</SPAN> Title", "A <SPAN CLASS='x nocase'>MiXeD Word</SPAN> title"),
+      ("A <span class='no&#99;ase'><nc>MiXeD Word</nc> Tail</span> Title", "A <span class='no&#99;ase'><nc>MiXeD Word</nc> Tail</span> title"),
+      ("A <span class='not-nocase'>MiXeD Title</span> Word", "A <span class='not-nocase'>MiXeD title</span> word"),
+    ] {
+      assert_eq!(super::tex::sentence_case_with_options(source, false, false), expected, "{source}");
+    }
+    assert_eq!(
+      super::to_title_case("a <span id='x' class='other nocase'>mixed words</span> and more"),
+      "A <span id='x' class='other nocase'>mixed words</span> and More"
+    );
+    assert_eq!(
+      super::tex::sentence_case_with_options("A <span id='x' class='other nocase'>First Second Third</span> many Study", true, false),
+      "A <span id='x' class='other nocase'>First Second Third</span> many Study"
+    );
   }
 
   #[test]
@@ -2697,10 +2747,11 @@ mod tests {
   }
 
   #[test]
-  /// Ensures sentence casing changes unprotected text within a token but restores protected text.
-  fn sentence_case_restores_protected_subranges_after_casing() {
+  /// Confirms removed protection markers do not protect caller-supplied text during casing.
+  fn sentence_case_does_not_treat_internal_markers_as_input_protection() {
     assert_eq!(super::tex::sentence_case_with_options("A Mm<case-protection>²</case-protection> Size", false, false,), "A mm<case-protection>²</case-protection> size");
-    assert_eq!(super::tex::sentence_case_with_options("A MM<case-protection>X</case-protection> SIZE", false, false,), "A mm<case-protection>X</case-protection> size");
+    assert_eq!(super::tex::sentence_case_with_options("A MM<case-protection>X</case-protection> SIZE", false, false,), "A mm<case-protection>x</case-protection> size");
+    assert_eq!(super::tex::sentence_case_with_options("A <nocase>First</nocase> Title", false, false,), "A <nocase>first</nocase> title");
   }
 
   #[test]
@@ -2726,7 +2777,7 @@ mod tests {
       ("Bayesian network models in cyber security: a systematic review", "Bayesian Network Models in Cyber Security: A Systematic Review"),
       ("a title:according to the rules", "A Title:According to the Rules"),
       ("a title: <i>in</i> the garden", "A Title: <i>In</i> the Garden"),
-      ("a title: <nocase>iPhone</nocase> and apps", "A Title: <nocase>iPhone</nocase> and Apps"),
+      ("a title: <nocase>iPhone</nocase> and apps", "A Title: <nocase>IPhone</nocase> and Apps"),
       ("eCommerce and apps: iPhone accessories", "ECommerce and Apps: IPhone Accessories"),
       ("integers (i.e. in practice)", "Integers (i.e. in Practice)"),
     ] {

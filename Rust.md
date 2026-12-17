@@ -13,6 +13,35 @@ bbt-bibtex-parser = "14.0.5"
 
 Requires Rust 1.99 or newer.
 
+### HTML fragment parser
+
+`bibtex_parser::html5parser` provides a standalone tokenizer, fragment parser, AST walker,
+and serializer, ported from `html5parser`. Text nodes and tokens include UTF-8 byte offsets
+(`byte_start`, `byte_end`) and Unicode scalar offsets (`char_start`, `char_end`). The parser
+preserves the original library's lightweight recovery behavior; it is not a browser HTML tree
+builder. Each tag's `open` and optional `close` contain half-open ranges including the tag
+delimiters; an incomplete closing tag has no `close`. Serialization does not escape or sanitize values.
+Incomplete opening tags are serialized verbatim from their original source. Tokenization is
+infallible; parsing returns an error if the token stream cannot be interpreted.
+
+```rust
+use bibtex_parser::html5parser::{parse, stringify};
+
+let nodes = parse("<b>hello</b>")?;
+assert_eq!(stringify(&nodes), "<b>hello</b>");
+# Ok::<(), bibtex_parser::html5parser::ParseError>(())
+```
+
+For `<nc>....</nc>`, the `Tag` stores `open.byte_start = 0`, `open.byte_end = 4`, and
+`close = Some(Text { byte_start: 8, byte_end: 13, ... })`. Both ranges include their angle brackets
+and have exclusive end offsets.
+
+Set `ParseOptions { minimal_html: true, ..Default::default() }` with `parse_with_options`
+to recognize only `pre`, `emphasis`, `span`, `nc`, `sc`, `i`, `b`, `sup`, `sub`, and
+`script` as tags. Other markup and character references remain verbatim text. The same
+option is available through `tokenize_with_options`. In the converter, `script` encloses
+raw LaTeX; scripts are never executed.
+
 ## Usage
 
 ### Basic Parsing
@@ -113,7 +142,7 @@ assert_eq!(result.latex, r"\mkbibemph{word}");
 ```
 
 Set `html` on `HtmlConverterOptions` for full HTML; its default accepts the
-restricted pseudo-HTML subset. The existing `tl` parser is used; HTML5
+restricted pseudo-HTML subset. The bespoke HTML parser is used; browser HTML5
 misnested-tag recovery is not provided. Preferences select BibTeX, BibLaTeX, or minimal
 Unicode mappings, character overrides, quote pairs, and inferred brace
 protection. Per-call options select creator handling, case protection, title

@@ -43,7 +43,6 @@ regex = {
   features = ["std", "unicode-gencat", "unicode-perl", "unicode-case", "unicode-script"]
 }
 serde = { version = "1", features = ["derive"] }
-tl = "0.7.8"
 unicode-general-category = "1.1"
 unicode-normalization = "0.1"
 wasm-bindgen = "0.2"

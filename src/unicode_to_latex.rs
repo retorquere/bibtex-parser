@@ -1,5 +1,6 @@
 //! Unicode-to-LaTeX conversion using mappings compiled from the shared configuration.
 
+use crate::html5parser::{self, Node, ParseOptions, Tag};
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::Deserialize;
@@ -8,7 +9,6 @@ use serde::Serialize;
 use std::sync::OnceLock;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use wasm_bindgen::prelude::*;
-use tl::{parse, HTMLTag, Node, NodeHandle, Parser, ParserOptions};
 
 /// The two TeX output modes; conversion starts in text mode.
 #[derive(Clone, Copy, PartialEq)]
@@ -36,31 +36,6 @@ pub enum Markup {
 }
 
 use std::borrow::Cow;
-const MINIMAL_MARKUP_TAGS: &[&str] = &["pre", "emphasis", "span", "nc", "sc", "i", "b", "sup", "sub", "script"];
-
-/// Split a tag's raw source into its opening tag and any closing tag.
-pub(crate) fn raw_tag_parts(raw: &str) -> (&str, &str) {
-  let mut quote = None;
-  let opening_end = raw.bytes().enumerate().find_map(|(index, byte)| {
-    match (quote, byte) {
-      (Some(delimiter), byte) if delimiter == byte => quote = None,
-      (None, b'\'' | b'"') => quote = Some(byte),
-      (None, b'>') => return Some(index + 1),
-      _ => {}
-    }
-    None
-  });
-  let Some(opening_end) = opening_end else {
-    return (raw, "");
-  };
-  let opening = &raw[..opening_end];
-  let rest = &raw[opening_end..];
-  let Some(closing_start) = rest.rfind("</") else {
-    return (opening, "");
-  };
-  let closing = &rest[closing_start..];
-  if closing.ends_with('>') { (opening, closing) } else { (opening, "") }
-}
 
 /// Unicode-to-TeX map stored in key order for binary search.
 type UnicodeToTeXMap = Vec<(String, TeX)>;
@@ -709,59 +684,41 @@ impl Transform {
 impl Translation<'_> {
   /// Convert parsed HTML and its text nodes to LaTeX.
   fn html_to_latex(&mut self, html: &str) -> String {
-    let dom = parse(html, ParserOptions::default()).unwrap();
-    let parser = dom.parser();
+    let options = ParseOptions { minimal_html: self.options.markup == Markup::Minimal, ..ParseOptions::default() };
+    let dom = html5parser::parse_with_options(html, options).expect("invalid HTML in Unicode-to-LaTeX conversion");
     let mut latex = String::new();
-    for handle in dom.children() {
-      self.traverse(handle, parser, &mut latex);
+    for node in &dom {
+      self.traverse(node, &mut latex);
     }
     latex
   }
 
   /// Append a DOM node's translation to the shared output.
-  fn traverse(&mut self, handle: &NodeHandle, parser: &Parser, latex: &mut String) {
-    let Some(node) = handle.get(parser) else { return };
+  fn traverse(&mut self, node: &Node, latex: &mut String) {
     match node {
-      Node::Tag(tag) => self.tag(tag, parser, latex),
-      Node::Raw(bytes) => latex.push_str(&self.text_to_latex(bytes.as_utf8_str().as_ref())),
-      Node::Comment(_) => {}
+      Node::Tag(tag) if matches!(tag.name.as_str(), "!" | "!--" | "" | "!doctype") => {}
+      Node::Tag(tag) => self.tag(tag, latex),
+      Node::Text(text) => latex.push_str(&self.text_to_latex(&text.value)),
     }
   }
 
   /// Append a tag and its children using the selected bibliography style.
-  fn tag(&mut self, tag: &HTMLTag, parser: &Parser, latex: &mut String) {
+  fn tag(&mut self, tag: &Tag, latex: &mut String) {
     // Empty tags and comments do not change the preceding line-break state.
     let needs_break = !latex.is_empty() && !latex.ends_with('\n');
-    let (prefix, suffix) = if self.options.markup == Markup::Minimal {
-      let name = tag.name().as_utf8_str().to_ascii_lowercase();
-      self.tag_minimal(tag, needs_break, &name)
-    }
-    else {
-      let name = tag.name().as_utf8_str();
-      self.tag_full(tag, needs_break, name.as_ref())
-    };
+    // Full markup historically preserves tag-name case; minimal markup is case-insensitive.
+    let name = if self.options.markup == Markup::Minimal { &tag.name } else { &tag.raw_name };
+    let (prefix, suffix) = self.tag_full(tag, needs_break, name);
 
     latex.push_str(&prefix);
-    for child in tag.children().top().iter() {
-      self.traverse(child, parser, latex);
+    for child in tag.children() {
+      self.traverse(child, latex);
     }
     latex.push_str(&suffix);
   }
 
-  /// Translate raw non-allowlisted tags as text; use normal tag mappings for the allowlist.
-  fn tag_minimal(&mut self, tag: &HTMLTag, needs_break: bool, name: &str) -> (Cow<'static, str>, Cow<'static, str>) {
-    if MINIMAL_MARKUP_TAGS.contains(&name) {
-      self.tag_full(tag, needs_break, name)
-    }
-    else {
-      let raw = tag.raw().as_utf8_str();
-      let (opening, closing) = raw_tag_parts(raw.as_ref());
-      (Cow::Owned(self.text_to_latex(opening)), Cow::Owned(self.text_to_latex(closing)))
-    }
-  }
-
   /// Return the LaTeX prefix and suffix for a tag using the full HTML-to-LaTeX mappings.
-  fn tag_full(&mut self, tag: &HTMLTag, needs_break: bool, name: &str) -> (Cow<'static, str>, Cow<'static, str>) {
+  fn tag_full(&mut self, tag: &Tag, needs_break: bool, name: &str) -> (Cow<'static, str>, Cow<'static, str>) {
     // Numbered headings map to section control sequences before matching fixed tag names.
     if let Some(level) = name.strip_prefix('h').filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())).and_then(|rest| rest.parse::<usize>().ok()) {
       let subs = "sub".repeat(level.saturating_sub(1));
@@ -775,12 +732,8 @@ impl Translation<'_> {
       "b" | "strong" => (r"\textbf{".into(), "}".into()),
       "tt" | "code" => (r"\texttt{".into(), "}".into()),
       "a" => {
-        let href = tag
-          .attributes()
-          .get("href")
-          .flatten()
-          .map(|bytes| bytes.as_utf8_str())
-          .filter(|value| !value.is_empty());
+        let href = tag.attributes.iter().find(|attr| attr.name.value == "href")
+          .and_then(|attr| attr.value.as_ref()).map(|value| value.value.as_str()).filter(|value| !value.is_empty());
         if let Some(href) = href {
           let escaped = href
             .replace(['{', '}'], "")
@@ -1031,12 +984,17 @@ mod tests {
     assert_eq!(minimal.tolatex("<em>word</em>"), format!("{opening}word{closing}"));
   }
 
-  /// Split complete, void, and unclosed source tags without mistaking quoted `>` for a boundary.
+  /// Ignore declarations in full markup and preserve non-allowlisted wrappers in minimal markup.
   #[test]
-  fn splits_raw_tag_parts() {
-    assert_eq!(raw_tag_parts("<widget title=\"a > b\">text</widget>"), ("<widget title=\"a > b\">", "</widget>"));
-    assert_eq!(raw_tag_parts("<br>"), ("<br>", ""));
-    assert_eq!(raw_tag_parts("<widget>"), ("<widget>", ""));
+  fn html_parser_recovery_and_literal_wrappers() {
+    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
+    assert_eq!(full.tolatex("<!doctype><b>word</b>"), "\\textbf{word}");
+    let mut minimal = transform.with_options(TranslateOptions { markup: Markup::Minimal, ..TranslateOptions::default() });
+    let mut plain = transform.with_options(TranslateOptions::default());
+    let opening = plain.tolatex("<widget title=\"a > b\">");
+    let closing = plain.tolatex("</widget>");
+    assert_eq!(minimal.tolatex("<widget title=\"a > b\"><b>x</b></widget>"), format!("{opening}\\textbf{{x}}{closing}"));
   }
 
   /// Ensure the converter and exported JSON agree on a real configured mapping.

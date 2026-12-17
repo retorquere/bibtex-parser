@@ -1201,22 +1201,11 @@ impl Markup {
 /// Detect lowercase-shaped words that need case protection in rendered title text.
 /// Mask tags with word joiners so formatting cannot introduce artificial word boundaries.
 fn needs_case_protection(text: &str) -> bool {
-  let characters: Vec<char> = text.chars().collect();
-  let mut tokenized = Vec::new();
-  let mut position = 0;
-  while position < characters.len() {
-    if characters[position] == '<'
-      && let Some(relative_end) = characters[position..].iter().position(|character| *character == '>')
-    {
-      tokenized.extend(std::iter::repeat_n('\u{2060}', relative_end + 1));
-      position += relative_end + 1;
-    }
-    else {
-      tokenized.push(characters[position]);
-      position += 1;
-    }
+  let mut characters: Vec<char> = text.chars().collect();
+  for tag in strip_markup(text).markup {
+    let end = tag.source_start + tag.text.chars().count();
+    characters[tag.source_start..end].fill('\u{2060}');
   }
-  let characters = tokenized;
   let tokens = tokenize_title(&characters, false);
   let mut index = 0;
   while index < tokens.len() {
@@ -1252,6 +1241,29 @@ struct CasingEdit {
   boundaries: Vec<usize>,
 }
 
+/// Extract complete markup ranges from the HTML tokenizer as Unicode-scalar offsets.
+fn markup_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+  use crate::html5parser::TokenKind;
+
+  let mut ranges = Vec::new();
+  let mut opening = None;
+  for token in crate::html5parser::tokenize(text) {
+    match token.kind {
+      TokenKind::OpenTag => opening = Some(token.char_start - 1),
+      TokenKind::OpenTagEnd => {
+        if let Some(start) = opening.take() {
+          ranges.push(start..token.char_end + 1);
+        }
+      }
+      TokenKind::CloseTag if text.as_bytes().get(token.byte_end) == Some(&b'>') => {
+        ranges.push(token.char_start - 2..token.char_end + 1);
+      }
+      _ => {}
+    }
+  }
+  ranges
+}
+
 /// Remove rendered tags without losing where they occurred between visible characters.
 ///
 /// `source_to_visible` maps every source character boundary, including boundaries inside a tag,
@@ -1262,9 +1274,10 @@ fn strip_markup(text: &str) -> MarkupView {
   let mut markup = Vec::new();
   let mut source_to_visible = vec![0; source.len() + 1];
   let mut position = 0;
+  let mut ranges = markup_ranges(text).into_iter().peekable();
   while position < source.len() {
-    if source[position] == '<' && let Some(relative_end) = source[position..].iter().position(|character| *character == '>') {
-      let end = position + relative_end + 1;
+    if ranges.peek().is_some_and(|range| range.start == position) {
+      let end = ranges.next().expect("peeked markup range").end;
       // Tags are zero-width to tokenization; every source boundary inside one maps here.
       markup.push(InlineMarkup {
         source_start: position,
@@ -1400,12 +1413,19 @@ fn apply_casing_edits(characters: &[char], edits: &[CasingEdit]) -> String {
 ///
 /// Tokenizer and sentence-case tests cover casing, markup placement, and protected ranges.
 pub(crate) fn sentence_case_with_options(text: &str, guess: bool, preserve_quoted: bool) -> String {
+  sentence_case_with_options_inner(text, guess, preserve_quoted, false)
+}
+
+/// Sentence-case rendered text while honoring root-group markers produced by the TeX renderer.
+fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bool, internal_case_protection: bool) -> String {
   // Classify the title from visible characters only; markup must not affect all-caps detection.
   let view = strip_markup(text);
   let visible: String = view.characters.iter().collect();
   let all_caps = visible.chars().flat_map(char::to_uppercase).collect::<String>() == visible;
   let all_lower = visible.chars().flat_map(char::to_lowercase).collect::<String>() == visible;
-  if guess && !all_caps && !all_lower && looks_sentence_cased(text) {
+  let protected = nocase_ranges(text, internal_case_protection);
+  let mut preserved: Vec<_> = protected.into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
+  if guess && !all_caps && !all_lower && looks_sentence_cased(&view.characters, &preserved) {
     // Guessing is a whole-title decision, so preserve the complete source including its tags.
     return text.to_string();
   }
@@ -1417,9 +1437,8 @@ pub(crate) fn sentence_case_with_options(text: &str, guess: bool, preserve_quote
   let source: Vec<char> = text.chars().collect();
   // Token offsets now refer to visible text, so translate original protected ranges once here.
   let tokens = tokenize_title(&view.characters, false);
-  let mut preserved: Vec<_> = nocase_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
   if preserve_quoted {
-    preserved.extend(quoted_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]));
+    preserved.extend(quoted_ranges(&source, &view.markup).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]));
   }
   let mut edits = Vec::new();
   let mut index = 0;
@@ -1505,8 +1524,7 @@ pub(crate) fn title_case(text: &str) -> String {
     .collect();
   let first_word_index = word_token_indices.first().copied();
   let last_word_index = word_token_indices.last().copied();
-  let source: Vec<char> = text.chars().collect();
-  let preserved: Vec<_> = nocase_ranges(&source).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
+  let preserved: Vec<_> = nocase_ranges(text, false).into_iter().map(|range| view.source_to_visible[range.start]..view.source_to_visible[range.end]).collect();
   let mut edits = Vec::new();
 
   for (index, token) in tokens.iter().enumerate() {
@@ -1551,7 +1569,7 @@ fn has_inner_capital(shape: &str) -> bool {
 /// span; as-needed restores a span when casing changed it or its original words need protection.
 /// Off mode emits no markers.
 pub(crate) fn sentence_case_title(text: &str, guess: bool, preserve_quoted: bool, case_protection: CaseProtection) -> String {
-  let cased = sentence_case_with_options(text, guess, preserve_quoted);
+  let cased = sentence_case_with_options_inner(text, guess, preserve_quoted, true);
   let open = "<case-protection>";
   let close = "</case-protection>";
   let mut source_position = 0;
@@ -1616,8 +1634,8 @@ pub(crate) fn sentence_case_title(text: &str, guess: bool, preserve_quoted: bool
 /// UTF-16 code unit count; prepositions, acronyms, and ordinals do not. If at least one counted
 /// word has lowercase shape and those words tie or outnumber the other counted words, the title is
 /// treated as already sentence-cased and left unchanged.
-fn looks_sentence_cased(text: &str) -> bool {
-  let visible = visible_case_text(text, true);
+fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>]) -> bool {
+  let visible = visible_case_text(characters, protected);
   let characters: Vec<char> = visible.chars().collect();
   let tokens = tokenize_title(&characters, false);
   let (mut index, mut sentence_case, mut other_case) = (0, 0, 0);
@@ -1863,99 +1881,99 @@ fn title_cased_word(text: &str) -> bool {
   characters.next().is_some_and(char::is_uppercase) && characters.all(char::is_lowercase)
 }
 
-/// Return visible text without tags, optionally omitting protected contents during case guessing.
-/// Omitted whitespace becomes one separator so unprotected neighboring words do not accidentally join.
-fn visible_case_text(text: &str, omit_nocase: bool) -> String {
-  let characters: Vec<char> = text.chars().collect();
-  let (mut index, mut preserve_depth, mut omitted_space) = (0, 0usize, false);
+/// Omit protected visible-character ranges during guessing, retaining one separator for whitespace.
+fn visible_case_text(characters: &[char], protected: &[std::ops::Range<usize>]) -> String {
+  let mut index = 0;
   let mut visible = String::new();
-  while index < characters.len() {
-    if characters[index] == '<'
-      && let Some(relative_end) = characters[index..].iter().position(|character| *character == '>')
-    {
-      let end = index + relative_end + 1;
-      let tag: String = characters[index..end].iter().collect();
-      if tag == "<case-protection>" || tag == "<nocase>" || tag.starts_with("<span class=\"nocase\"") {
-        // Begin hiding a protected range from guess-mode's visible text.
-        preserve_depth += 1;
-      }
-      else if preserve_depth > 0 && tag.starts_with("<span") {
-        // Count nested spans so their closing tags cannot end the outer protected range.
-        preserve_depth += 1;
-      }
-      else if preserve_depth > 0 && (tag.starts_with("</span") || tag == "</case-protection>" || tag == "</nocase>") {
-        preserve_depth -= 1;
-        if preserve_depth == 0 && omit_nocase && omitted_space {
-          // Replace omitted whitespace with one separator so neighboring words stay apart.
-          visible.push(' ');
-          omitted_space = false;
-        }
-      }
-      index = end;
-      continue;
+  for range in protected {
+    visible.extend(&characters[index..range.start]);
+    // A space within omitted content still separates the surrounding words.
+    if characters[range.clone()].iter().any(|character| is_case_whitespace(*character)) {
+      visible.push(' ');
     }
-    if preserve_depth == 0 || !omit_nocase {
-      // Keep ordinary text, and keep protected text when the caller only wants tags stripped.
-      visible.push(characters[index]);
-    }
-    else if is_case_whitespace(characters[index]) {
-      // Remember spacing inside omitted content without exposing its protected words.
-      omitted_space = true;
-    }
-    index += 1;
+    index = range.end;
   }
+  visible.extend(&characters[index..]);
   visible
 }
 
-/// Find protected ranges in internal tags or supplied HTML spans, balancing nested protection.
-fn nocase_ranges(characters: &[char]) -> Vec<std::ops::Range<usize>> {
+/// Find balanced protected element contents as half-open Unicode-scalar source ranges.
+///
+/// The HTML parser supplies Unicode-scalar offsets; nested protected elements are merged so callers
+/// can process the ranges once in source order. Unclosed elements do not protect following text.
+fn nocase_ranges(text: &str, internal_case_protection: bool) -> Vec<std::ops::Range<usize>> {
+  if !text.contains('<') {
+    return Vec::new();
+  }
+  let dom = crate::html5parser::parse(text).expect("invalid HTML while locating protected title text");
   let mut ranges = Vec::new();
-  let (mut index, mut depth, mut start) = (0, 0usize, None);
-  while index < characters.len() {
-    if characters[index] == '<'
-      && let Some(relative_end) = characters[index..].iter().position(|character| *character == '>')
-    {
-      let end = index + relative_end + 1;
-      let tag: String = characters[index..end].iter().collect();
-      if tag == "<case-protection>" || tag == "<nocase>" || tag.starts_with("<span class=\"nocase\"") {
-        // Record only the outer range; nested protection must not end it prematurely.
-        if depth == 0 {
-          start = Some(end);
-        }
-        depth += 1;
-      }
-      else if depth > 0 && tag.starts_with("<span") {
-        // Balance nested markup before accepting a closing tag as the range end.
-        depth += 1;
-      }
-      else if depth > 0 && (tag.starts_with("</span") || tag == "</case-protection>" || tag == "</nocase>") {
-        depth -= 1;
-        if depth == 0
-          && let Some(start) = start.take()
-        {
-          // Emit a range only when the outer protection wrapper has closed.
-          ranges.push(start..index);
-        }
-      }
-      index = end;
+  let mut pending: Vec<_> = dom.iter().collect();
+  while let Some(node) = pending.pop() {
+    let crate::html5parser::Node::Tag(tag) = node else { continue };
+    pending.extend(tag.children());
+    let nocase = tag.name == "nc"
+      || (internal_case_protection && tag.name == "case-protection")
+      || (tag.name == "span" && tag.attributes.iter().any(|attr| {
+        attr.name.value.eq_ignore_ascii_case("class")
+          && attr.value.as_ref().is_some_and(|value| htmlize::unescape_attribute(&value.value).split_ascii_whitespace().any(|class| class == "nocase"))
+      }));
+    if !nocase {
+      continue;
     }
-    else {
-      index += 1;
+    // Only the matching closing tag protects content; nested closes cannot close the wrapper.
+    let Some(close) = &tag.close else { continue };
+    ranges.push(tag.open.char_end..close.char_start);
+  }
+  ranges.sort_by_key(|range| (range.start, range.end));
+  let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+  for range in ranges {
+    if let Some(previous) = merged.last_mut() && range.start < previous.end {
+      previous.end = previous.end.max(range.end);
+    } else {
+      merged.push(range);
     }
   }
-  ranges
+  merged
 }
 
-/// Find balanced, line-local quoted ranges to preserve byte-for-byte.
-fn quoted_ranges(characters: &[char]) -> Vec<std::ops::Range<usize>> {
+#[cfg(test)]
+mod html_protection_tests {
+  use super::{nocase_ranges, strip_markup};
+
+  /// Locate protected Unicode text between the matching opening and closing tag boundaries.
+  #[test]
+  fn protection_uses_matching_html_ranges() {
+    let text = "é <span data-x='>' class='no&#99;ase'>One <b>MiXeD</b></span> TAIL";
+    let chars: Vec<char> = text.chars().collect();
+    let ranges = nocase_ranges(text, false);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(chars[ranges[0].clone()].iter().collect::<String>(), "One <b>MiXeD</b>");
+    assert!(nocase_ranges("é <nc>One <b>MiXeD</b>", false).is_empty());
+    let nested = "<nc>One <nc>MiXeD</nc> Tail</nc>";
+    let chars: Vec<char> = nested.chars().collect();
+    let ranges = nocase_ranges(nested, false);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(chars[ranges[0].clone()].iter().collect::<String>(), "One <nc>MiXeD</nc> Tail");
+  }
+
+  /// Use tokenizer ranges for markup while leaving invalid tag prefixes visible.
+  #[test]
+  fn casing_markup_uses_html_tokens() {
+    let text = "é <\\value <b title='>'>One</b> </1> tail";
+    let view = strip_markup(text);
+    assert_eq!(view.characters.iter().collect::<String>(), "é <\\value One </1> tail");
+    assert_eq!(view.markup.iter().map(|tag| tag.text.as_str()).collect::<Vec<_>>(), ["<b title='>'>", "</b>"]);
+  }
+}
+
+/// Find balanced, line-local quoted ranges, excluding HTML-tokenizer markup.
+fn quoted_ranges(characters: &[char], markup: &[InlineMarkup]) -> Vec<std::ops::Range<usize>> {
   let mut ranges = Vec::new();
   let mut index = 0;
   while index < characters.len() {
-    if characters[index] == '<'
-      && let Some(relative_end) = characters[index..].iter().position(|character| *character == '>')
-    {
+    if let Some(tag) = markup.iter().find(|tag| tag.source_start == index) {
       // Quotes in tag attributes are syntax, not part of the quoted title text.
-      index += relative_end + 1;
+      index += tag.text.chars().count();
       continue;
     }
     let closing = match characters[index] {

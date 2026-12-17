@@ -1,5 +1,5 @@
 //! Convert HTML or pseudo-HTML to LaTeX in phases:
-//! 1. Replace configured quote pairs, escape unsupported pseudo-HTML and entities, then parse.
+//! 1. Replace configured quote pairs, then parse HTML or the restricted pseudo-HTML subset.
 //! 2. Build fragments and whole-title text, recording offsets and title-casing eligibility;
 //!    hoist case protection around formatting control sequences.
 //! 3. Title-case eligible text and render fragments through the selected transform.
@@ -7,11 +7,11 @@
 //!
 //! Raw script and math-pre content bypass text conversion; text transforms collect packages.
 
+use crate::html5parser::{self, Node, ParseOptions, Tag};
 use crate::unicode_to_latex::{ConversionMode, MapOptions, Transform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_control_sequence_spacers};
 use indexmap::IndexSet;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
-use tl::{HTMLTag, Node, NodeHandle, Parser, ParserOptions};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -149,6 +149,7 @@ struct Builder<'a> {
   preferences: &'a HtmlConverterPreferences,
   options: &'a HtmlConverterOptions,
   transform: &'a Transform,
+  source: &'a str,
   // Title-case the text as a whole; each fragment's offset locates its cased text.
   title: String,
   title_start: bool,
@@ -173,7 +174,6 @@ static LINE_BREAKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\\\)+\n\
 static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
 static TRAILING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n*\\par\n*$").unwrap());
 static LEADING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\n*\\par\n*").unwrap());
-static PSEUDO_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?)([^<>]*)>|<").unwrap());
 static HEADING_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^h([0-9]*)$").unwrap());
 static CONTROL_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\\[a-z]+\{$").unwrap());
 
@@ -190,13 +190,14 @@ impl HtmlConverter {
   /// Convert an HTML fragment and return its LaTeX and package hints.
   pub fn tolatex(&self, source: &str, options: HtmlConverterOptions) -> Result<LatexOutput, String> {
     let source = replace_quotes(source, &self.preferences.quotes)?;
-    let source = if options.html { source } else { escape_pseudo_html(&source) };
-    let dom = tl::parse(&source, ParserOptions::default()).map_err(|error| format!("HTML parsing failed: {error:?}"))?;
+    let parse_options = ParseOptions { minimal_html: !options.html, ..ParseOptions::default() };
+    let dom = html5parser::parse_with_options(&source, parse_options).map_err(|error| format!("HTML parsing failed: {error}"))?;
     let transform = if options.creator { &self.creator } else { &self.text };
     let mut builder = Builder {
       preferences: &self.preferences,
       options: &options,
       transform,
+      source: &source,
       title: String::new(),
       title_start: true,
     };
@@ -204,8 +205,8 @@ impl HtmlConverter {
     // after title casing and wrapper order are known.
     // Hoisting case protection can leave multiple fragments at the root.
     let mut root = Element { discard: true, ..Element::default() };
-    for handle in dom.children() {
-      root.children.extend(builder.fragment(handle, dom.parser(), false, true));
+    for node in &dom {
+      root.children.extend(builder.fragment(node, false, true));
     }
     let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
     let translation = transform.with_options(TranslateOptions {
@@ -239,25 +240,6 @@ impl HtmlConverter {
   }
 }
 
-/// Escape entities, literal angle brackets and tags outside the pseudo-HTML allowlist before parsing.
-fn escape_pseudo_html(source: &str) -> String {
-  // Escape unmatched opening brackets too, so they cannot swallow a following valid tag.
-  let source = source.replace('&', "&amp;");
-  PSEUDO_TAG
-    .replace_all(&source, |captures: &Captures<'_>| {
-      let Some(body) = captures.get(2) else { return "&lt;".to_string() };
-      let body = body.as_str();
-      let end = body.find(|character: char| character.is_whitespace()).unwrap_or(body.len());
-      let name = &body[..end];
-      if ["pre", "emphasis", "span", "nc", "sc", "i", "b", "sup", "sub", "script"].iter().any(|allowed| name.eq_ignore_ascii_case(allowed)) {
-        captures[0].to_string()
-      } else {
-        captures[0].replace('<', "&lt;").replace('>', "&gt;")
-      }
-    })
-    .into_owned()
-}
-
 /// Replace configured literal quote pairs before parsing, preserving pair order.
 fn replace_quotes(source: &str, quotes: &str) -> Result<String, String> {
   // Quote pairs are literal delimiters, not regular expressions.
@@ -284,27 +266,24 @@ fn decode_entities(text: &str, attribute: bool) -> String {
 
 impl Builder<'_> {
   /// Serialize a raw preformatted element's children as HTML, preserving nested tags.
-  fn raw_children(&self, tag: &HTMLTag, parser: &Parser) -> String {
+  fn raw_children(&self, tag: &Tag) -> String {
     let mut output = String::new();
-    for handle in tag.children().top().iter() {
-      let node = handle.get(parser).expect("child handle belongs to the parsed HTML");
+    for node in tag.children() {
       match node {
-        Node::Raw(bytes) => {
-          let text = bytes.as_utf8_str();
-          let text = decode_entities(&text, false);
+        Node::Text(text) => {
+          let text = if self.options.html { decode_entities(&text.value, false) } else { text.value.clone() };
           output.push_str(&htmlize::escape_text(&text).replace('\u{a0}', "&nbsp;"));
         }
-        Node::Comment(bytes) => {
-          output.push_str("<!--");
-          output.push_str(&bytes.as_utf8_str());
-          output.push_str("-->");
+        Node::Tag(child) if child.name == "!--" && child.close.is_some() => {
+          let close = child.close.as_ref().expect("complete comment has a closing delimiter");
+          output.push_str(&self.source[child.open.byte_start..close.byte_end]);
         }
         Node::Tag(child) => {
-          let raw = child.raw().as_utf8_str();
-          let (opening, closing) = super::unicode_to_latex::raw_tag_parts(&raw);
-          output.push_str(opening);
-          output.push_str(&self.raw_children(child, parser));
-          output.push_str(closing);
+          output.push_str(&self.source[child.open.byte_start..child.open.byte_end]);
+          output.push_str(&self.raw_children(child));
+          if let Some(close) = &child.close {
+            output.push_str(&self.source[close.byte_start..close.byte_end]);
+          }
         }
       }
     }
@@ -312,42 +291,42 @@ impl Builder<'_> {
   }
 
   /// Create fragments for a parsed node, tracking protection and title-case context.
-  fn fragment(&mut self, handle: &NodeHandle, parser: &Parser, protected: bool, title_case: bool) -> Vec<Fragment> {
-    let node = handle.get(parser).expect("child handle belongs to the parsed HTML");
+  fn fragment(&mut self, node: &Node, protected: bool, title_case: bool) -> Vec<Fragment> {
     match node {
-      Node::Comment(_) => Vec::new(),
-      Node::Raw(bytes) => {
+      Node::Tag(tag) if matches!(tag.name.as_str(), "!" | "!--" | "" | "!doctype") => Vec::new(),
+      Node::Text(text) => {
         let mut children = Vec::new();
-        let text = bytes.as_utf8_str();
-        let text = decode_entities(&text, false);
+        let text = if self.options.html { decode_entities(&text.value, false) } else { text.value.clone() };
         self.text(&mut children, &text, protected, title_case);
         children
       }
-      Node::Tag(tag) => self.element(tag, parser, protected, title_case),
+      Node::Tag(tag) => self.element(tag, protected, title_case),
     }
   }
 
   /// Return a tag attribute's value, treating an absent or valueless attribute as empty.
-  fn attribute(&self, tag: &HTMLTag, name: &str) -> String {
-    let value = tag.attributes().iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).and_then(|(_, value)| value).map(|value| value.into_owned()).unwrap_or_default();
-    decode_entities(&value, true)
+  fn attribute(&self, tag: &Tag, name: &str) -> String {
+    let value = tag.attributes.iter().find(|attr| attr.name.value.eq_ignore_ascii_case(name)).and_then(|attr| attr.value.as_ref()).map_or("", |value| value.value.as_str());
+    if self.options.html { decode_entities(value, true) } else { value.to_string() }
   }
 
   /// Construct a formatting element and split it where protection must surround its control sequence.
-  fn element(&mut self, tag: &HTMLTag, parser: &Parser, protected: bool, title_case: bool) -> Vec<Fragment> {
-    let name = tag.name().as_utf8_str().to_ascii_lowercase();
+  fn element(&mut self, tag: &Tag, protected: bool, title_case: bool) -> Vec<Fragment> {
+    let name = &tag.name;
     let heading = HEADING_TAG.captures(&name);
     let class = self.attribute(tag, "class");
     let classes: IndexSet<_> = class.split_whitespace().collect();
     // Raw LaTeX bypasses text conversion and title casing.
     // Pseudo-HTML pre and math pre are raw; other HTML pre is monospaced.
     if name == "script" || (name == "pre" && (!self.options.html || classes.contains("math"))) {
-      let value = if name == "script" {
-        let raw = tag.raw().as_utf8_str();
-        let (opening, closing) = super::unicode_to_latex::raw_tag_parts(&raw);
-        raw.strip_prefix(opening).unwrap_or(&raw).strip_suffix(closing).unwrap_or(&raw).to_string()
+      let value = if name == "script" && matches!(tag.body, html5parser::Body::SelfClosing | html5parser::Body::Incomplete) {
+        String::new()
+      } else if name == "script" {
+        let end = tag.close.as_ref().map_or(self.source.len(), |close| close.byte_start);
+        let raw = &self.source[tag.open.byte_end..end];
+        if self.options.html { raw.to_string() } else { raw.replace('&', "&amp;") }
       } else {
-        self.raw_children(tag, parser)
+        self.raw_children(tag)
       };
       // Use lowercase placeholder text so TeX syntax does not affect title-case word detection.
       // Its length keeps later text offsets aligned; the raw fragment is still emitted unchanged.
@@ -375,7 +354,7 @@ impl Builder<'_> {
       }
       "p" | "table" | "tr" => ("\n\\par\n", "\n\\par\n"),
       "div" => {
-        element.discard = tag.attributes().is_empty();
+        element.discard = tag.attributes.is_empty();
         ("\n\\par\n", "\n\\par\n")
       }
       "ol" => ("\n\n\\begin{enumerate}\n", "\n\n\\end{enumerate}\n"),
@@ -384,7 +363,7 @@ impl Builder<'_> {
       "td" | "th" => (" ", " "),
       "blockquote" => ("\n\n\\begin{quotation}\n", "\n\n\\end{quotation}\n"),
       "span" => {
-        element.discard = tag.attributes().is_empty();
+        element.discard = tag.attributes.is_empty();
         ("", "")
       }
       "a" | "img" | "nc" | "sc" | "address" | "header" | "section" | "tbody" | "html" | "head" | "body" => ("", ""),
@@ -426,8 +405,8 @@ impl Builder<'_> {
     if element.protect {
       apply_title_case_to_children = false;
     }
-    for child in tag.children().top().iter() {
-      element.children.extend(self.fragment(child, parser, protected || element.protect, apply_title_case_to_children));
+    for child in tag.children() {
+      element.children.extend(self.fragment(child, protected || element.protect, apply_title_case_to_children));
     }
     // Move protected children outside this wrapper, splitting the wrapper
     // around its siblings so case protection surrounds formatting control sequences.
@@ -686,6 +665,25 @@ mod tests {
     let options = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
     assert_eq!(bibtex("<pre>x</pre><span class=\"relax enquote smallcaps\">test</span>", options.clone()).latex, "\\texttt{x}\\enquote{{\\relax \\textsc{test}}}");
     assert_eq!(bibtex("<SPAN CLASS=\"smallcaps\">word</SPAN>", options).latex, "\\textsc{word}");
+  }
+
+  /// Preserve source-spanned raw script and preformatted contents without consuming siblings.
+  #[test]
+  fn raw_html_source_ranges() {
+    let html = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    assert_eq!(bibtex("<script data-x='>'>a</not-script>b</script><b>word</b>", html.clone()).latex, "a</not-script>b\\textbf{word}");
+    assert_eq!(bibtex("<script/>after", html.clone()).latex, "after");
+    assert_eq!(bibtex("<pre class=math><b>x</b><!-- a & b --></pre>", html).latex, "<b>x</b><!-- a & b -->");
+    assert_eq!(bibtex("<script>a & b</script><b>word</b>", HtmlConverterOptions::default()).latex, "a &amp; b\\textbf{word}");
+  }
+
+  /// Keep pseudo-HTML entities literal while full HTML decodes text and attributes.
+  #[test]
+  fn parser_modes_preserve_entities() {
+    let pseudo = HtmlConverterOptions::default();
+    let html = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    assert_eq!(bibtex("<span class='no&#99;ase'>x</span> &amp;", pseudo).latex, "x \\&amp;");
+    assert_eq!(bibtex("<span class='no&#99;ase'>x</span> &amp;", html).latex, "{{x}} \\&");
   }
 
   /// Apply explicit and inferred protection, including fixture-compatible hyphenated words.
