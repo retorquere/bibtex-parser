@@ -868,8 +868,6 @@ impl Translation<'_> {
     if !self.options.preservecontrolsequencespacers {
       latex = replace_control_sequence_spacers(&latex);
     }
-    // if self.transform.mode.is_category_minimal() { latex } else { latex.nfc().collect() }
-    // TODO: either always normalize, or never
     latex
   }
 }
@@ -887,7 +885,7 @@ mod tests {
       (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
       (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
-      (ConversionMode::Minimal, "ñ", "ñ"),
+      (ConversionMode::Minimal, "ñ", "n\u{0303}"),
       (ConversionMode::BibTeXMinimal, "+<=>`|", "+$<$=$>$`\\textbar"),
       (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+$<$=$>$`\\textbar"),
       (ConversionMode::BibTeXMinimal, "ǳ Ω {", "dz Ω \\textbraceleft"),

@@ -445,26 +445,30 @@ export const combining = combiningTable as {
   /** Regular expression source used to recognize combining sequences. */
   regex: string
 }
-/** LaTeX-to-Unicode mappings, optionally split into text and math representations. */
+/** LaTeX-to-Unicode mappings, optionally split by text and math mode. */
 export const latex2unicode = latex2unicodeTable as Record<string, string | { text?: string; math?: string }>
 
 /** Resolve internal NUL separator markers after LaTeX fragments have been joined. */
 export { replace_control_sequence_spacers }
 
-/** Persistent settings for Unicode and HTML-to-LaTeX conversion. */
+/** Persistent configuration for Unicode and markup conversion. */
 export interface TransformConfig {
+  /** Unicode mapping mode, independent of the per-call markup mode. */
   mode?: TranslationMode
   /** Select BibTeX rather than BibLaTeX markup control sequences; defaults to true in BibTeX modes. */
   bibtex?: boolean
   braceProtection?: boolean
   quotes?: string
   mappings?: MapOptions
+  /** Normalize the resulting LaTeX to Unicode NFC; defaults to false. */
+  normalize?: boolean
 }
 
 /** Per-conversion settings; title casing defaults to true when case protection is enabled. */
 export interface TransformOptions {
   /** Select plain text, minimal HTML, or full HTML; defaults to minimal HTML. */
   markup?: 'none' | 'minimal' | 'full'
+  /** Select full HTML when true, unless `markup` is explicitly specified. */
   html?: boolean
   /** Wrap math output in braces; defaults to true. */
   bracemath?: boolean
@@ -479,7 +483,7 @@ export interface TransformOptions {
   packages?: Set<string>
 }
 
-/** Converted LaTeX and its required package hints. */
+/** Converted LaTeX and its required packages. */
 export interface TransformResult {
   latex: string
   packages: string[]
@@ -487,17 +491,17 @@ export interface TransformResult {
 
 /** Convert Unicode text, restricted pseudo-HTML, or full HTML to LaTeX. */
 export class Transform {
-  #converter: JsTransform
+  #transform: JsTransform
 
   /** Configure the output mode, mappings, case protection, and quotation delimiters. */
-  constructor(preferences: TransformConfig = {}) {
-    const mode = preferences.mode ?? 'biblatex'
-    this.#converter = new JsTransform(mode, preferences.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), preferences.braceProtection ?? false, preferences.quotes ?? '', preferences.mappings ?? {})
+  constructor(config: TransformConfig = {}) {
+    const mode = config.mode ?? 'biblatex'
+    this.#transform = new JsTransform(mode, config.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), config.braceProtection ?? false, config.quotes ?? '', config.normalize ?? false, config.mappings ?? {})
   }
 
-  /** Convert one fragment, returning the LaTeX and package hints for that call. */
+  /** Convert input, returning the LaTeX and required packages for that call. */
   tolatex(source: string, options: TransformOptions = {}): TransformResult {
-    const result = this.#converter.translate(source, options.html ?? false, options.markup, options.bracemath ?? true, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.controlsequencespacers ?? options.preservecontrolsequencespacers ?? false) as TransformResult
+    const result = this.#transform.translate(source, options.html ?? false, options.markup, options.bracemath ?? true, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.controlsequencespacers ?? options.preservecontrolsequencespacers ?? false) as TransformResult
     if (options.packages) {
       for (const name of result.packages) options.packages.add(name)
     }

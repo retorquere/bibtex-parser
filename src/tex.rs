@@ -1412,6 +1412,7 @@ fn apply_casing_edits(characters: &[char], edits: &[CasingEdit]) -> String {
 ///    it passes through with its original casing.
 ///
 /// Tokenizer and sentence-case tests cover casing, markup placement, and protected ranges.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn sentence_case_with_options(text: &str, guess: bool, preserve_quoted: bool) -> String {
   sentence_case_with_options_inner(text, guess, preserve_quoted, false)
 }

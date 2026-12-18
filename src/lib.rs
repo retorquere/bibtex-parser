@@ -10,6 +10,7 @@ use std::{
   num::NonZeroUsize,
   sync::LazyLock,
 };
+use unicode_normalization::{UnicodeNormalization};
 
 mod tex;
 mod prepositions;
@@ -97,6 +98,9 @@ impl Transform {
     let mut packages: indexmap::IndexSet<String> = options.packages.into_iter().collect();
     packages.extend(output.packages);
     output.packages = packages.into_iter().collect();
+    if self.config.normalize {
+      output.latex = output.latex.nfc().collect()
+    }
     Ok(output)
   }
 }

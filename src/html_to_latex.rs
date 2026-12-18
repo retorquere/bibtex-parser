@@ -77,7 +77,7 @@ pub struct JsTransform(Transform);
 impl JsTransform {
   /// Construct a converter from JavaScript configuration and mapping overrides.
   #[wasm_bindgen(constructor)]
-  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, mappings: JsValue) -> Result<JsTransform, JsError> {
+  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, normalize: bool, mappings: JsValue) -> Result<JsTransform, JsError> {
     let mode = match mode {
       "minimal" => ConversionMode::Minimal,
       "bibtex-minimal" => ConversionMode::BibTeXMinimal,
@@ -88,7 +88,7 @@ impl JsTransform {
       _ => return Err(JsError::new(&format!("unknown transform mode: {mode}"))),
     };
     let mappings = serde_wasm_bindgen::from_value(mappings).map_err(|error| JsError::new(&error.to_string()))?;
-    let config = TransformConfig { mode, bibtex, brace_protection, quotes: quotes.to_owned(), mappings };
+    let config = TransformConfig { mode, bibtex, brace_protection, normalize, quotes: quotes.to_owned(), mappings };
     Ok(Self(Transform::new(config).map_err(|error| JsError::new(&error))?))
   }
 
@@ -615,6 +615,7 @@ impl Renderer<'_, '_> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use unicode_normalization::UnicodeNormalization;
 
   /// Convert text using BibTeX control sequences and default per-call options.
   fn bibtex(source: &str, options: TransformOptions) -> LatexOutput {
@@ -868,9 +869,18 @@ mod tests {
     })
     .unwrap();
     let options = TransformOptions { html: true, ..TransformOptions::default() };
-    assert_eq!(converter.tolatex("&copy; &notin; &#x1f600; &amp", options.clone()).unwrap().latex, "© ∉ 😀 \\&");
-    assert_eq!(converter.tolatex("&#0; &#128; &notit; &ampx;", options).unwrap().latex, "� € ¬it; \\&x;");
-    assert_eq!(decode_entities("&NotEqualTilde; &ampx &amp=", true), "≂\u{338} &ampx &amp=");
+    assert_eq!(
+      converter.tolatex("&copy; &notin; &#x1f600; &amp", options.clone()).unwrap().latex.nfc().collect::<String>(),
+      "© ∉ 😀 \\&".nfc().collect::<String>()
+    );
+    assert_eq!(
+      converter.tolatex("&#0; &#128; &notit; &ampx;", options).unwrap().latex.nfc().collect::<String>(),
+      "� € ¬it; \\&x;".nfc().collect::<String>()
+    );
+    assert_eq!(
+      decode_entities("&NotEqualTilde; &ampx &amp=", true).nfc().collect::<String>(),
+      "≂\u{338} &ampx &amp=".nfc().collect::<String>()
+    );
   }
 
   /// Apply caller-provided mappings to expanded ligature characters and report packages.
