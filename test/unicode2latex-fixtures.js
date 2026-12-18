@@ -8,7 +8,7 @@ import { globSync } from 'glob'
 import minimist from 'minimist'
 import * as yaml from 'js-yaml'
 
-import init, { HTMLConverter, Transform } from '@retorquere/bibtex-parser'
+import init, { HTMLConverter } from '@retorquere/bibtex-parser'
 
 before(async () => {
   const wasm = readFileSync(new URL(import.meta.resolve('@retorquere/bibtex-parser/bibtex_parser_bg.wasm')))
@@ -47,10 +47,6 @@ function expectedForMode(entry, mode) {
 }
 
 function updateModeExpectations(entry, actual) {
-  if (entry.transform) {
-    Object.assign(entry, actual)
-    return
-  }
   const expected = Object.fromEntries(modes.map(mode => [mode, actual[mode] ?? expectedForMode(entry, mode)]))
   for (const mode of modes) {
     if (Object.hasOwn(entry, mode) || expectedForMode(entry, mode) !== expected[mode]) entry[mode] = expected[mode]
@@ -66,10 +62,11 @@ function titleCaseFor(entry) {
 }
 
 function creatorToLatex(authors, converter) {
+  const tolatex = text => converter.tolatex(text, { creator: true }).latex
   return authors.map(author => {
-    if (author.name !== undefined) return `{${converter.tolatex(author.name)}}`
-    const family = [author.prefix, author.lastName].filter(Boolean).map(part => converter.tolatex(part)).join(' ')
-    return [family, author.suffix && converter.tolatex(author.suffix), author.firstName && converter.tolatex(author.firstName)]
+    if (author.name !== undefined) return `{${tolatex(author.name)}}`
+    const family = [author.prefix, author.lastName].filter(Boolean).map(tolatex).join(' ')
+    return [family, author.suffix && tolatex(author.suffix), author.firstName && tolatex(author.firstName)]
       .filter(Boolean).join(', ')
   }).join(' and ')
 }
@@ -116,7 +113,7 @@ test('fixture case protection defaults on and can be disabled', () => {
 })
 
 test('creator conversion formats parsed names in BibTeX order', () => {
-  const converter = new Transform('bibtex-creator')
+  const converter = new HTMLConverter({ mode: 'bibtex' })
   assert.equal(creatorToLatex([
     { firstName: 'Mario', lastName: 'Bunge' },
     { firstName: 'José', prefix: 'de', lastName: 'Silva', suffix: 'Jr.' },
@@ -156,7 +153,7 @@ for (const fixture of fixtures) {
         }
       }
       test(`${fixture}: ${index} (bibtex-creator)`, () => {
-        creatorConverter ??= new Transform('bibtex-creator')
+        creatorConverter ??= new HTMLConverter({ mode: 'bibtex' })
         const actual = creatorToLatex(entry.author, creatorConverter)
         if (args.snap && args.force) {
           if (entry.authors !== actual) {
@@ -184,9 +181,8 @@ for (const fixture of fixtures) {
       author: entry.author ?? null,
       titlecase: titleCaseFor(entry),
       caseprotection: caseProtectionFor(entry),
-      transform: !!entry.transform,
     }
-    const inputKey = JSON.stringify([input.title, input.titlecase, input.caseprotection, input.transform])
+    const inputKey = JSON.stringify([input.title, input.titlecase, input.caseprotection])
     const priorInputs = seenInputs.get(inputKey) ?? []
     const firstOccurrence = priorInputs.find(prior => isDeepStrictEqual(prior.author, input.author))
     if (firstOccurrence) {
@@ -199,25 +195,15 @@ for (const fixture of fixtures) {
       seenInputs.set(inputKey, priorInputs)
     }
     // --
-    const entryModes = entry.transform ? modes.filter(mode => Object.hasOwn(entry, mode)) : modes
-    for (const mode of entryModes) {
-      const match = entry.transform ? entry[mode] : expectedForMode(entry, mode)
+    for (const mode of modes) {
+      const match = expectedForMode(entry, mode)
       assert.equal(typeof match, 'string', `Expected a ${mode} string in ${expectedPath} at entry ${index}`)
       cases++
       test(`${fixture}: ${index} (${mode})`, () => {
         const conversionMode = mode === 'minimal' ? 'bibtex-minimal' : mode
-        let actual
-        if (entry.transform) {
-          const converter = new Transform(conversionMode)
-          const packages = new Set()
-          actual = converter.tolatex(entry.title, { packages })
-          if (entry.packages?.[mode]) assert.deepEqual([...packages], entry.packages[mode])
-        }
-        else {
-          if (!converters.has(mode)) converters.set(mode, new HTMLConverter({ mode: conversionMode, braceProtection: true }))
-          const converter = converters.get(mode)
-          actual = converter.tolatex(entry.title, { applyCaseProtection: caseProtectionFor(entry), applyTitleCase: titleCaseFor(entry) }).latex
-        }
+        if (!converters.has(mode)) converters.set(mode, new HTMLConverter({ mode: conversionMode, braceProtection: true }))
+        const converter = converters.get(mode)
+        const actual = converter.tolatex(entry.title, { applyCaseProtection: caseProtectionFor(entry), applyTitleCase: titleCaseFor(entry) }).latex
         if (args.snap && args.force) {
           if (!actualModes.has(entry)) actualModes.set(entry, {})
           actualModes.get(entry)[mode] = actual
