@@ -112,47 +112,47 @@ let library = parse(source, options);
 The parser exposes the same Unicode-to-LaTeX converter:
 
 ```rust
-use bibtex_parser::{ConversionMode, MapOptions, Transform, TranslateOptions};
+use bibtex_parser::{Transform, TransformOptions, TransformConfig};
 
 fn main() -> Result<(), String> {
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions::default())?;
-    let mut converter = transform.with_options(TranslateOptions::default());
-    let latex = converter.tolatex("Overall Normalization → Reactions");
-    println!("{}", latex);  // Output with LaTeX control sequences
-    // converter.packages contains required packages accumulated across calls.
+    let converter = Transform::new(TransformConfig::default())?;
+    let result = converter.tolatex("Overall Normalization → Reactions", TransformOptions::default())?;
+    println!("{}", result.latex);
+    // result.packages contains required packages.
     Ok(())
 }
 ```
 
-`with_options` creates a context that borrows the transform's character map, with
-independent, fixed translation options. Required packages accumulate in the context
-across calls; cloning a context copies its current packages. Package alternatives on
-base mappings are not reported unless their package mapping is selected. Custom
-mapping `alt` entries declare required packages.
+To accumulate packages across calls, pass the previous result's `packages` in
+`TransformOptions::packages`. Package alternatives on base mappings are not
+reported unless their package mapping is selected. Custom mapping `alt` entries
+declare required packages.
 
 `ConversionMode::BibTeXMinimal` and `ConversionMode::BibLaTeXMinimal` preserve
-Unicode letters, marks, numbers, punctuation and the ASCII symbols `+`, `<`, `=`,
-`>`, backtick and `|`, using the corresponding mapping table for other characters.
+Unicode letters, marks, numbers, and punctuation unless listed in the minimal table,
+using the corresponding mapping table for other characters.
 The legacy `ConversionMode::Minimal` retains its original mapping table and behavior.
 Passed-through text in the new modes retains its normalization; explicit ASCII and
 character-map overrides can map normally preserved characters.
-TeX-special punctuation such as `&`, `%`, `_`, and braces is not escaped by default.
+Minimal-table characters, including TeX-special punctuation, are mapped rather than passed through.
 
-For HTML or restricted pseudo-HTML input, `HtmlConverter` provides formatting,
+For HTML or restricted pseudo-HTML input, `Transform` provides formatting,
 case protection, title casing, configured quotation delimiters, and per-call
 package suggestions:
 
 ```rust
-use bibtex_parser::{HtmlConverter, HtmlConverterOptions, HtmlConverterPreferences};
+use bibtex_parser::{Transform, TransformOptions, TransformConfig};
 
-let converter = HtmlConverter::new(HtmlConverterPreferences::default())?;
-let result = converter.tolatex("<i>word</i>", HtmlConverterOptions::default())?;
+let converter = Transform::new(TransformConfig::default())?;
+let result = converter.tolatex("<i>word</i>", TransformOptions::default())?;
 assert_eq!(result.latex, r"\mkbibemph{word}");
 # Ok::<(), String>(())
 ```
 
-Set `html` on `HtmlConverterOptions` for full HTML; its default accepts the
-restricted pseudo-HTML subset. The bespoke HTML parser is used; browser HTML5
+Set `markup` to `Some(Markup::None)`, `Some(Markup::Minimal)`, or `Some(Markup::Full)`
+for plain text, restricted pseudo-HTML, or full HTML. The default uses restricted
+pseudo-HTML; `html: true` selects full HTML when `markup` is unspecified.
+`bracemath` controls math bracing for all input modes. The bespoke HTML parser is used; browser HTML5
 misnested-tag recovery is not provided. Preferences select BibTeX, BibLaTeX, or minimal
 Unicode mappings, character overrides, quote pairs, and inferred brace
 protection. Per-call options select creator handling, case protection, title
@@ -160,8 +160,7 @@ casing, and whether to retain control sequence-spacing markers for later joining
 Title casing preserves Greek letters, which may represent case-sensitive symbols.
 
 `TeX::controlsequencespacer` marks output that needs a separator after concatenation.
-`TranslateOptions::preservecontrolsequencespacers` and
-`HtmlConverterOptions::control_sequence_spacers` retain the internal NUL markers;
+`TransformOptions::control_sequence_spacers` retains the internal NUL markers;
 resolve them after joining fragments with `replace_control_sequence_spacers`.
 
 ## Building from Source

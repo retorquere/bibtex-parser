@@ -1,4 +1,4 @@
-use bibtex_parser::{ConversionMode, MapOptions, Options as BibTeXOptions, Transform, TranslateOptions, parse as parse_bibtex};
+use bibtex_parser::{ConversionMode, Transform, TransformOptions, TransformConfig, Markup, Options as BibTeXOptions, parse as parse_bibtex};
 use glob::glob;
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use serde_json::Value;
@@ -17,7 +17,7 @@ impl Abbreviations {
       unabbr: std::collections::HashMap::new(),
       strings: String::new(),
       // The BibLaTeX mode matches the mappings previously used to build string definitions.
-      translator: Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).expect("biblatex is a built-in translation mode"),
+      translator: Transform::new(TransformConfig { mode: ConversionMode::BibLaTeX, ..TransformConfig::default() }).expect("biblatex is a built-in translation mode"),
     }
   }
 
@@ -207,7 +207,7 @@ impl Abbreviations {
     if abbr.starts_with('#') && abbr.ends_with('#') {
       abbr = abbr[1..abbr.len() - 2].to_string();
       if !full.contains('"') && accept(&abbr, full) {
-        let latex = self.translator.with_options(TranslateOptions::default()).tolatex(full);
+        let latex = self.translator.tolatex(full, TransformOptions { markup: Some(Markup::None), bracemath: false, ..TransformOptions::default() }).expect("plain text conversion succeeds").latex;
         self.strings += &format!("@string{{{} = \"{}\"}}\n", abbr, latex);
       }
     }

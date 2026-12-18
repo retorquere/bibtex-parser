@@ -4,8 +4,6 @@ use crate::canonical_order::ordered_nfd;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::Deserialize;
-#[cfg(target_arch = "wasm32")]
-use serde::Serialize;
 use std::borrow::Cow;
 use std::sync::OnceLock;
 use unicode_general_category::{GeneralCategory, get_general_category};
@@ -28,12 +26,15 @@ impl Mode {
   }
 }
 
-/// Conversion mode
+/// Input markup interpretation for Unicode-to-LaTeX conversion.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Markup {
+  /// Treat the input as plain Unicode text.
   #[default]
   None,
+  /// Parse the restricted pseudo-HTML subset.
   Minimal,
+  /// Parse full HTML.
   Full,
 }
 
@@ -445,11 +446,11 @@ pub enum ConversionMode {
   BibLaTeX,
   /// Use the legacy minimal mapping table.
   Minimal,
-  /// Preserve letters, marks, numbers, punctuation, and selected ASCII symbols;
-  /// map other characters as BibTeX.
+  /// Preserve letters, marks, numbers, and punctuation unless explicitly mapped
+  /// by the minimal table; map other characters as BibTeX.
   BibTeXMinimal,
-  /// Preserve letters, marks, numbers, punctuation, and selected ASCII symbols;
-  /// map other characters as BibLaTeX.
+  /// Preserve letters, marks, numbers, and punctuation unless explicitly mapped
+  /// by the minimal table; map other characters as BibLaTeX.
   BibLaTeXMinimal,
 }
 
@@ -867,52 +868,9 @@ impl Translation<'_> {
     if !self.options.preservecontrolsequencespacers {
       latex = replace_control_sequence_spacers(&latex);
     }
-    if self.transform.mode.is_category_minimal() { latex } else { latex.nfc().collect() }
-  }
-}
-
-/// Thin WASM boundary for direct JavaScript calls and the convenience adapter.
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
-pub struct JsTransform(Transform);
-
-#[cfg(target_arch = "wasm32")]
-#[derive(Serialize)]
-struct TranslationResult {
-  latex: String,
-  packages: Vec<String>,
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
-impl JsTransform {
-  /// Deserialize mapping options once, then retain the Rust transformer in WASM.
-  #[wasm_bindgen(constructor)]
-  pub fn new(mode: &str, options: JsValue) -> Result<JsTransform, JsError> {
-    let options = serde_wasm_bindgen::from_value(options).map_err(|error| JsError::new(&error.to_string()))?;
-    let mode = match mode {
-      "bibtex" => ConversionMode::BibTeX,
-      "bibtex-creator" => ConversionMode::BibTeXCreator,
-      "biblatex" => ConversionMode::BibLaTeX,
-      "minimal" => ConversionMode::Minimal,
-      "bibtex-minimal" => ConversionMode::BibTeXMinimal,
-      "biblatex-minimal" => ConversionMode::BibLaTeXMinimal,
-      _ => return Err(JsError::new(&format!("unknown translation mode: {mode}"))),
-    };
-    Ok(Self(Transform::new(mode, options).map_err(|error| JsError::new(&error))?))
-  }
-
-  /// Return translated text and package hints as a JavaScript object.
-  pub fn translate(&self, text: &str, bracemath: bool, preservecontrolsequencespacers: bool) -> Result<JsValue, JsValue> {
-    let options = TranslateOptions { bracemath, preservecontrolsequencespacers, ..TranslateOptions::default() };
-    // Keep the JavaScript API's package results scoped to this translation call.
-    let mut translation = self.0.with_options(options);
-    let latex = translation.tolatex(text);
-    serde_wasm_bindgen::to_value(&TranslationResult {
-      latex,
-      packages: translation.packages.into_iter().collect(),
-    })
-    .map_err(|error| JsValue::from_str(&error.to_string()))
+    // if self.transform.mode.is_category_minimal() { latex } else { latex.nfc().collect() }
+    // TODO: either always normalize, or never
+    latex
   }
 }
 
@@ -1033,14 +991,14 @@ mod tests {
     let mut translated = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
     let actual = translated.tolatex(source);
 
-    let converter = crate::html_to_latex::HtmlConverter::new(crate::html_to_latex::HtmlConverterPreferences {
+    let converter = crate::Transform::new(crate::TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
-      ..crate::html_to_latex::HtmlConverterPreferences::default()
+      ..crate::TransformConfig::default()
     })
     .unwrap();
     let expected = converter
-      .tolatex(source, crate::html_to_latex::HtmlConverterOptions { html: true, ..crate::html_to_latex::HtmlConverterOptions::default() })
+      .tolatex(source, crate::html_to_latex::TransformOptions { html: true, ..crate::html_to_latex::TransformOptions::default() })
       .unwrap()
       .latex;
     assert_eq!(actual, expected);

@@ -67,17 +67,16 @@ const library = parse(source, options)
 
 ### Unicode-to-LaTeX Conversion
 
-`Transform` converts Unicode text to LaTeX. Choose a mode when constructing it, then use
-the same `tolatex` method to convert text in any mode:
+`Transform` converts Unicode text or HTML to LaTeX:
 
 ```js
 import init, { Transform, biblatex } from '@retorquere/bibtex-parser'
 
 await init()
 
-const transform = new Transform('biblatex')
-const latex = transform.tolatex('Overall Normalization of the Astrophysical → Reactions')
-console.log(latex)  // Output with LaTeX control sequences
+const converter = new Transform({ mode: 'biblatex' })
+const result = converter.tolatex('Overall Normalization of the Astrophysical → Reactions')
+console.log(result.latex, result.packages)
 
 // Access mapping data directly
 console.log(biblatex.base['→'])  // Output: \rightarrow
@@ -85,8 +84,8 @@ console.log(biblatex.base['→'])  // Output: \rightarrow
 
 `Transform` accepts these `TranslationMode` values:
 
-- `'bibtex-minimal'` – Preserve Unicode letters, marks, numbers, punctuation and the
-  ASCII symbols `+`, `<`, `=`, `>`, backtick and `|`; use BibTeX mappings for other characters.
+- `'bibtex-minimal'` – Preserve Unicode letters, marks, numbers and punctuation unless
+  listed in the minimal table; use BibTeX mappings for other characters.
 - `'biblatex-minimal'` – Preserve the same Unicode classes; use BibLaTeX mappings for other characters.
 - `'minimal'` – Apply the original minimal mapping set, leaving unmapped characters as Unicode.
 - `'biblatex'` – Use BibLaTeX mappings.
@@ -98,18 +97,17 @@ provide package preferences and custom text, math, ASCII, or character mappings.
 Explicit `ascii` and `charmap` overrides can also map characters normally preserved
 by the new minimal modes. Unmapped characters pass through. The new minimal modes
 preserve the original normalization of passed-through text.
-Because punctuation passes through, these modes do not escape TeX-special punctuation
-such as `&`, `%`, `_`, and braces unless explicitly overridden.
-`TranslateOptions` supports bracing math output with `bracemath` and collecting required
+Minimal-table characters, including TeX-special punctuation, are mapped rather than passed through.
+`TransformOptions` supports bracing math output with `bracemath` and collecting required
 package names into a supplied `Set` with `packages`. Package alternatives on base mappings
 are not reported unless their package mapping is selected. Custom mapping `alt` entries
-declare required packages.
+declare required packages. Bracing defaults to true; set `bracemath: false` to disable it.
 
 Custom mapping entries can set `controlsequencespacer: true` to append an internal
 NUL separator after their output. Set `preservecontrolsequencespacers: true` in
 `Transform.tolatex` options to retain these markers until fragments have been joined,
 then resolve them with the exported `replace_control_sequence_spacers` helper.
-`HTMLConverter.tolatex` uses `controlsequencespacers: true` for the same purpose.
+`controlsequencespacers: true` has the same effect.
 
 The `biblatex`, `bibtex`, and `minimal` exports expose their mapping tables, each with
 `base` mappings and package-specific overrides. `latex2unicode` exposes reverse mappings.
@@ -117,19 +115,18 @@ The exported combining table lists letter-only names in `combining.control_words
 Its `combining.tolatex` recipes contain `mode` and `control_sequence`; the latter is
 the control word or control symbol name without its leading backslash.
 
-For formatted title text, `HTMLConverter` handles HTML or pseudo-HTML, title casing,
+For formatted title text, the converter handles HTML or pseudo-HTML, title casing,
 case protection, quote preferences, and package hints:
 
 ```js
-import { HTMLConverter } from '@retorquere/bibtex-parser'
-
-const converter = new HTMLConverter({ mode: 'bibtex', braceProtection: true })
-const result = converter.tolatex('a <i>formatted</i> title', { applyCaseProtection: true })
-console.log(result.latex, result.packages)
+const titleConverter = new Transform({ mode: 'bibtex', braceProtection: true })
+const title = titleConverter.tolatex('a <i>formatted</i> title', { applyCaseProtection: true })
+console.log(title.latex, title.packages)
 ```
 
-Set `html: true` to accept full HTML; by default only the restricted pseudo-HTML
-subset is interpreted. Malformed HTML5 nesting recovery is not supported.
+Set `markup: 'none'` for plain text, `markup: 'minimal'` for restricted pseudo-HTML
+(the default), or `markup: 'full'` for full HTML. `html: true` also selects full HTML
+unless `markup` is specified. Malformed HTML5 nesting recovery is not supported.
 
 Title casing preserves Greek letters, which may represent case-sensitive symbols.
 
@@ -138,12 +135,12 @@ modes, consecutive Unicode subscript or superscript characters are grouped into
 one argument; for example, `O₇₋ₓ` becomes `O{\textsubscript{7-x}}` with case
 protection enabled.
 
-For `HTMLConverter` in minimal mode, set `bibtex: true` to use BibTeX markup control
+For `Transform` in minimal mode, set `bibtex: true` to use BibTeX markup control
 sequences while retaining minimal Unicode mappings. The default is `bibtex: false`
 (BibLaTeX markup). The new minimal modes default to the markup style named by the mode.
 
 ```js
-const converter = new HTMLConverter({ mode: 'minimal', bibtex: true })
+const converter = new Transform({ mode: 'minimal', bibtex: true })
 ```
 
 ## API Reference
@@ -152,13 +149,13 @@ The package exports the following functions and types:
 
 - `parse(source: string, options: Options): ParsedLibrary` – Parse BibTeX with field interpretation
 - `parse_verbatim(source: string, options: Options): ParsedLibrary` – Parse BibTeX without field processing
-- `Transform` – Unicode-to-LaTeX converter class
-  - `new Transform(mode: TranslationMode, options?: MapOptions): Transform`
-  - `tolatex(text: string, options?: TranslateOptions): string` – Convert to LaTeX
+- `Transform` – Unicode and HTML-to-LaTeX converter
+  - `new Transform(preferences?: TransformConfig)`
+  - `tolatex(text: string, options?: TransformOptions): TransformResult`
 - `TranslationMode` – `'minimal'`, `'bibtex-minimal'`, `'biblatex-minimal'`, `'biblatex'`, `'bibtex'`, or `'bibtex-creator'`
 - `Options` – Parser configuration class
 - `MapOptions` – Converter mapping options
-- `TranslateOptions` – Converter translation options
+- `TransformOptions` – Per-conversion options
 - `ParsedLibrary` – Parsed result containing entries and errors
 - `biblatex`, `bibtex`, `minimal` – Pre-computed Unicode-to-LaTeX mapping tables
 - `combining`, `latex2unicode` – Combining-mark recipes and LaTeX-to-Unicode mappings

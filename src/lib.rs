@@ -19,11 +19,87 @@ mod html_to_latex;
 mod canonical_order;
 /// Source-spanned HTML fragment tokenizer, parser and serializer.
 pub mod html5parser;
-/// Unicode-to-LaTeX conversion and mapping configuration.
-pub mod unicode_to_latex;
+mod unicode_to_latex;
 
-pub use unicode_to_latex::{CharMap, ConversionMode, MapOptions, TeX, Transform, TranslateOptions, Translation, replace_control_sequence_spacers};
-pub use html_to_latex::{HtmlConverter, HtmlConverterOptions, HtmlConverterPreferences, LatexOutput};
+pub use unicode_to_latex::{CharMap, ConversionMode, MapOptions, Markup, TeX, replace_control_sequence_spacers};
+pub use html_to_latex::{TransformOptions, LatexOutput};
+
+/// Persistent configuration for Unicode and markup conversion.
+#[derive(Clone)]
+pub struct TransformConfig {
+  /// Unicode mapping mode. Creator conversion uses BibTeX creator mode for BibTeX.
+  pub mode: ConversionMode,
+  /// Select BibTeX rather than BibLaTeX formatting control sequences, including in minimal mode.
+  pub bibtex: bool,
+  /// Infer case protection for capitalized words.
+  pub brace_protection: bool,
+  /// Consecutive opening and closing characters interpreted as quotation delimiters.
+  pub quotes: String,
+  /// Character maps, package preferences and overrides.
+  pub mappings: MapOptions,
+  /// normalize output to nfc
+  pub normalize: bool,
+}
+
+impl Default for TransformConfig {
+  /// Use BibLaTeX formatting with default mappings and no inferred case protection.
+  fn default() -> Self {
+    Self {
+      mode: ConversionMode::BibLaTeX,
+      bibtex: false,
+      brace_protection: false,
+      quotes: String::new(),
+      mappings: MapOptions::default(),
+      normalize: false,
+    }
+  }
+}
+
+/// Convert Unicode text, minimal HTML, or full HTML to LaTeX.
+pub struct Transform {
+  text: unicode_to_latex::Transform,
+  creator: unicode_to_latex::Transform,
+  config: TransformConfig,
+}
+
+impl Transform {
+  /// Build the selected mapping tables and return invalid mapping configuration as errors.
+  pub fn new(config: TransformConfig) -> Result<Self, String> {
+    let text = unicode_to_latex::Transform::new(config.mode, config.mappings.clone())?;
+    // BibTeX creator names require their own grouping policy; other styles retain their mode.
+    let creator_mode = if config.mode == ConversionMode::BibTeX { ConversionMode::BibTeXCreator } else { config.mode };
+    let creator = unicode_to_latex::Transform::new(creator_mode, config.mappings.clone())?;
+    Ok(Self { text, creator, config })
+  }
+
+  /// Convert input and return LaTeX and required packages, including the supplied packages.
+  pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
+    let transform = if options.creator { &self.creator } else { &self.text };
+    // Explicit markup selection takes precedence over the legacy HTML switch throughout rendering.
+    match options.markup {
+      Some(Markup::Minimal) => options.html = false,
+      Some(Markup::Full) => options.html = true,
+      _ => {}
+    }
+    let mut output = if options.markup == Some(Markup::None) {
+      // Plain text bypasses markup parsing and quote replacement, preserving the original transform behavior.
+      let mut translation = transform.with_options(unicode_to_latex::TranslateOptions {
+        bracemath: options.bracemath,
+        preservecontrolsequencespacers: options.control_sequence_spacers,
+        ..unicode_to_latex::TranslateOptions::default()
+      });
+      let latex = translation.tolatex(source);
+      LatexOutput { latex, packages: translation.packages.into_iter().collect() }
+    } else {
+      let source = html_to_latex::replace_quotes(source, &self.config.quotes)?;
+      html_to_latex::convert(&source, &self.config, &options, transform)?
+    };
+    let mut packages: indexmap::IndexSet<String> = options.packages.into_iter().collect();
+    packages.extend(output.packages);
+    output.packages = packages.into_iter().collect();
+    Ok(output)
+  }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

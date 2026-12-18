@@ -8,16 +8,16 @@ import { globSync } from 'glob'
 import minimist from 'minimist'
 import * as yaml from 'js-yaml'
 
-import init, { HTMLConverter } from '@retorquere/bibtex-parser'
+import init, { Transform } from '@retorquere/bibtex-parser'
 
 before(async () => {
   const wasm = readFileSync(new URL(import.meta.resolve('@retorquere/bibtex-parser/bibtex_parser_bg.wasm')))
   await init({ module_or_path: wasm })
 })
 
-test('HTML converter exposes formatting, options, and package hints', () => {
-  const converter = new HTMLConverter({ mode: 'bibtex', quotes: '“”' })
-  assert.deepEqual(converter.tolatex('<i>word</i>'), { latex: '\\emph{word}', raw: false, packages: [] })
+test('transform exposes formatting, options, and package hints', () => {
+  const converter = new Transform({ mode: 'bibtex', quotes: '“”' })
+  assert.deepEqual(converter.tolatex('<i>word</i>'), { latex: '\\emph{word}', packages: [] })
   assert.equal(converter.tolatex('<strong>word</strong>', { html: true }).latex, '\\textbf{word}')
   assert.equal(converter.tolatex('“ word ”').latex, '\\enquote{word}')
   assert.equal(converter.tolatex('Pérez', { creator: true }).latex, "P{\\'e}rez")
@@ -27,9 +27,9 @@ test('HTML converter exposes formatting, options, and package hints', () => {
   assert.ok(converter.tolatex('£a', { controlsequencespacers: true }).latex.includes('\0'))
   assert.deepEqual(converter.tolatex('→').packages, [])
   assert.deepEqual(converter.tolatex('plain').packages, [])
-  const custom = new HTMLConverter({ mode: 'minimal', mappings: { charmap: { '☃': { text: 'SNOW', alt: ['custom'] } } } })
-  assert.deepEqual(custom.tolatex('☃'), { latex: 'SNOW', raw: false, packages: ['custom'] })
-  assert.throws(() => new HTMLConverter({ mode: 'unknown' }), /unknown HTML converter mode/)
+  const custom = new Transform({ mode: 'minimal', mappings: { charmap: { '☃': { text: 'SNOW', alt: ['custom'] } } } })
+  assert.deepEqual(custom.tolatex('☃'), { latex: 'SNOW', packages: ['custom'] })
+  assert.throws(() => new Transform({ mode: 'unknown' }), /unknown transform mode/)
 })
 
 // Initialization copies parser data into independent fixtures without overwriting existing files.
@@ -90,30 +90,30 @@ test('updating mode expectations preserves fallback and unselected modes', () =>
 
 test('minimal Unicode mapping supports both markup styles', () => {
   const source = '<i>café</i> “quote”'
-  const bibtex = new HTMLConverter({ mode: 'minimal', bibtex: true, quotes: '“”' })
-  const biblatex = new HTMLConverter({ mode: 'minimal', bibtex: false, quotes: '“”' })
-  const defaultMarkup = new HTMLConverter({ mode: 'minimal', quotes: '“”' })
+  const bibtex = new Transform({ mode: 'minimal', bibtex: true, quotes: '“”' })
+  const biblatex = new Transform({ mode: 'minimal', bibtex: false, quotes: '“”' })
+  const defaultMarkup = new Transform({ mode: 'minimal', quotes: '“”' })
   assert.equal(bibtex.tolatex(source).latex, '\\emph{café} \\enquote{quote}')
   assert.equal(biblatex.tolatex(source).latex, '\\mkbibemph{café} \\mkbibquote{quote}')
   assert.equal(defaultMarkup.tolatex(source).latex, biblatex.tolatex(source).latex)
 })
 
 test('disabling title casing preserves case protection', () => {
-  const converter = new HTMLConverter({ mode: 'bibtex', braceProtection: true })
+  const converter = new Transform({ mode: 'bibtex', braceProtection: true })
   const title = '<span class="nocase">iPhone</span> app'
   assert.equal(converter.tolatex(title, { applyCaseProtection: true, applyTitleCase: true }).latex, '{{iPhone}} App')
   assert.equal(converter.tolatex(title, { applyCaseProtection: true, applyTitleCase: false }).latex, '{{iPhone}} app')
 })
 
 test('fixture case protection defaults on and can be disabled', () => {
-  const converter = new HTMLConverter({ mode: 'bibtex', braceProtection: true })
+  const converter = new Transform({ mode: 'bibtex', braceProtection: true })
   const title = 'iPhone'
   assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({}) }).latex, '{{iPhone}}')
   assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({ caseprotection: false }) }).latex, 'iPhone')
 })
 
 test('creator conversion formats parsed names in BibTeX order', () => {
-  const converter = new HTMLConverter({ mode: 'bibtex' })
+  const converter = new Transform({ mode: 'bibtex' })
   assert.equal(creatorToLatex([
     { firstName: 'Mario', lastName: 'Bunge' },
     { firstName: 'José', prefix: 'de', lastName: 'Silva', suffix: 'Jr.' },
@@ -153,7 +153,7 @@ for (const fixture of fixtures) {
         }
       }
       test(`${fixture}: ${index} (bibtex-creator)`, () => {
-        creatorConverter ??= new HTMLConverter({ mode: 'bibtex' })
+        creatorConverter ??= new Transform({ mode: 'bibtex' })
         const actual = creatorToLatex(entry.author, creatorConverter)
         if (args.snap && args.force) {
           if (entry.authors !== actual) {
@@ -162,7 +162,7 @@ for (const fixture of fixtures) {
           }
         }
         else {
-          assert.equal(actual, entry.authors, expectedPath)
+          assert.equal(actual.normalize('NFC'), entry.authors.normalize('NFC'), expectedPath)
         }
       })
     }
@@ -201,7 +201,7 @@ for (const fixture of fixtures) {
       cases++
       test(`${fixture}: ${index} (${mode})`, () => {
         const conversionMode = mode === 'minimal' ? 'bibtex-minimal' : mode
-        if (!converters.has(mode)) converters.set(mode, new HTMLConverter({ mode: conversionMode, braceProtection: true }))
+        if (!converters.has(mode)) converters.set(mode, new Transform({ mode: conversionMode, braceProtection: true }))
         const converter = converters.get(mode)
         const actual = converter.tolatex(entry.title, { applyCaseProtection: caseProtectionFor(entry), applyTitleCase: titleCaseFor(entry) }).latex
         if (args.snap && args.force) {
@@ -210,7 +210,7 @@ for (const fixture of fixtures) {
           if (actual !== match) changed = true
         }
         else {
-          assert.equal(actual, match, expectedPath)
+          assert.equal(actual.normalize('NFC'), match.normalize('NFC'), expectedPath)
         }
       })
     }

@@ -8,46 +8,29 @@
 //! Raw script and math-pre content bypass text conversion; text transforms collect packages.
 
 use crate::html5parser::{self, Node, ParseOptions, Tag};
-use crate::unicode_to_latex::{ConversionMode, MapOptions, Markup, Transform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_control_sequence_spacers};
+use crate::TransformConfig;
+#[cfg(any(test, target_arch = "wasm32"))]
+use crate::{ConversionMode, Transform};
+#[cfg(test)]
+use crate::MapOptions;
+use crate::unicode_to_latex::{Markup, Transform as UnicodeTransform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_control_sequence_spacers};
 use indexmap::IndexSet;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
-/// Persistent preferences for the HTML converter.
-#[derive(Clone)]
-pub struct HtmlConverterPreferences {
-  /// Unicode mapping mode. Creator conversion uses BibTeX creator mode for BibTeX.
-  pub mode: ConversionMode,
-  /// Select BibTeX rather than BibLaTeX formatting control sequences, including in minimal mode.
-  pub bibtex: bool,
-  /// Infer case protection for capitalized words.
-  pub brace_protection: bool,
-  /// Consecutive opening and closing characters interpreted as quotation delimiters.
-  pub quotes: String,
-  /// Character maps, package preferences and overrides.
-  pub mappings: MapOptions,
-}
-
-impl Default for HtmlConverterPreferences {
-  /// Use BibLaTeX formatting with default mappings and no inferred case protection.
-  fn default() -> Self {
-    Self {
-      mode: ConversionMode::BibLaTeX,
-      bibtex: false,
-      brace_protection: false,
-      quotes: String::new(),
-      mappings: MapOptions::default(),
-    }
-  }
-}
-
-/// Options for one HTML or pseudo-HTML conversion.
+/// Options for one Unicode or markup conversion.
 #[derive(Clone, Debug)]
-pub struct HtmlConverterOptions {
+pub struct TransformOptions {
   /// Interpret the input as HTML rather than the restricted pseudo-HTML subset.
   pub html: bool,
+  /// Select plain text, minimal HTML, or full HTML; `None` uses the `html` setting.
+  pub markup: Option<Markup>,
+  /// Wrap math-mode output in braces.
+  pub bracemath: bool,
+  /// Existing package names to include in the returned, deduplicated list.
+  pub packages: Vec<String>,
   /// Apply case-protection inference and formatting-control sequence protection.
   pub case_protection: bool,
   /// Title-case eligible text when case protection is enabled.
@@ -58,11 +41,14 @@ pub struct HtmlConverterOptions {
   pub control_sequence_spacers: bool,
 }
 
-impl Default for HtmlConverterOptions {
+impl Default for TransformOptions {
   /// Disable optional transformations while allowing title casing when protection is enabled.
   fn default() -> Self {
     Self {
       html: false,
+      markup: None,
+      bracemath: true,
+      packages: Vec::new(),
       case_protection: false,
       title_case: true,
       creator: false,
@@ -77,46 +63,45 @@ impl Default for HtmlConverterOptions {
 pub struct LatexOutput {
   /// Converted LaTeX.
   pub latex: String,
-  /// Whether the result is raw; HTML conversion always returns false.
-  pub raw: bool,
   /// Packages required by the selected character mappings.
   pub packages: Vec<String>,
 }
 
-/// HTML converter with independently configurable Unicode maps and export preferences.
-pub struct HtmlConverter {
-  text: Transform,
-  creator: Transform,
-  preferences: HtmlConverterPreferences,
-}
-
-/// JavaScript boundary for the complete HTML-to-LaTeX converter.
+/// JavaScript boundary for Unicode and markup conversion.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-pub struct JsHtmlConverter(HtmlConverter);
+pub struct JsTransform(Transform);
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
-impl JsHtmlConverter {
-  /// Construct a converter from JavaScript preferences and mapping overrides.
+impl JsTransform {
+  /// Construct a converter from JavaScript configuration and mapping overrides.
   #[wasm_bindgen(constructor)]
-  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, mappings: JsValue) -> Result<JsHtmlConverter, JsError> {
+  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, mappings: JsValue) -> Result<JsTransform, JsError> {
     let mode = match mode {
       "minimal" => ConversionMode::Minimal,
       "bibtex-minimal" => ConversionMode::BibTeXMinimal,
       "biblatex-minimal" => ConversionMode::BibLaTeXMinimal,
       "bibtex" => ConversionMode::BibTeX,
+      "bibtex-creator" => ConversionMode::BibTeXCreator,
       "biblatex" => ConversionMode::BibLaTeX,
-      _ => return Err(JsError::new(&format!("unknown HTML converter mode: {mode}"))),
+      _ => return Err(JsError::new(&format!("unknown transform mode: {mode}"))),
     };
     let mappings = serde_wasm_bindgen::from_value(mappings).map_err(|error| JsError::new(&error.to_string()))?;
-    let preferences = HtmlConverterPreferences { mode, bibtex, brace_protection, quotes: quotes.to_owned(), mappings };
-    Ok(Self(HtmlConverter::new(preferences).map_err(|error| JsError::new(&error))?))
+    let config = TransformConfig { mode, bibtex, brace_protection, quotes: quotes.to_owned(), mappings };
+    Ok(Self(Transform::new(config).map_err(|error| JsError::new(&error))?))
   }
 
-  /// Convert one fragment and return its LaTeX, raw flag, and package hints.
-  pub fn translate(&self, source: &str, html: bool, case_protection: bool, title_case: bool, creator: bool, control_sequence_spacers: bool) -> Result<JsValue, JsValue> {
-    let options = HtmlConverterOptions { html, case_protection, title_case, creator, control_sequence_spacers };
+  /// Convert one fragment and return its LaTeX and required packages.
+  pub fn translate(&self, source: &str, html: bool, markup: Option<String>, bracemath: bool, case_protection: bool, title_case: bool, creator: bool, control_sequence_spacers: bool) -> Result<JsValue, JsValue> {
+    let markup = match markup.as_deref() {
+      None => None,
+      Some("none") => Some(Markup::None),
+      Some("minimal") => Some(Markup::Minimal),
+      Some("full") => Some(Markup::Full),
+      Some(mode) => return Err(JsValue::from_str(&format!("unknown markup mode: {mode}"))),
+    };
+    let options = TransformOptions { html, markup, bracemath, case_protection, title_case, creator, control_sequence_spacers, ..TransformOptions::default() };
     let output = self.0.tolatex(source, options).map_err(|error| JsValue::from_str(&error))?;
     serde_wasm_bindgen::to_value(&output).map_err(|error| JsValue::from_str(&error.to_string()))
   }
@@ -148,9 +133,9 @@ enum Fragment {
 
 /// Mutable state belonging to one conversion, not shared between calls.
 struct Builder<'a> {
-  preferences: &'a HtmlConverterPreferences,
-  options: &'a HtmlConverterOptions,
-  transform: &'a Transform,
+  config: &'a TransformConfig,
+  options: &'a TransformOptions,
+  transform: &'a UnicodeTransform,
   source: &'a str,
   // Title-case the text as a whole; each fragment's offset locates its cased text.
   title: String,
@@ -161,7 +146,6 @@ struct Builder<'a> {
 struct Renderer<'a, 'b> {
   builder: &'a Builder<'a>,
   translation: Translation<'b>,
-  bracemath: bool,
   title: Vec<char>,
   latex: String,
   embraced: bool,
@@ -180,61 +164,43 @@ static LEADING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\n*\\par\n*
 static HEADING_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^h([0-9]*)$").unwrap());
 static CONTROL_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\\[a-z]+\{$").unwrap());
 
-impl HtmlConverter {
-  /// Build maps once. Invalid mapping preferences are returned to the caller.
-  pub fn new(preferences: HtmlConverterPreferences) -> Result<Self, String> {
-    let text = Transform::new(preferences.mode, preferences.mappings.clone())?;
-    // BibTeX creator names have a separate transform; other modes use the same mappings.
-    let creator_mode = if preferences.mode == ConversionMode::BibTeX { ConversionMode::BibTeXCreator } else { preferences.mode };
-    let creator = Transform::new(creator_mode, preferences.mappings.clone())?;
-    Ok(Self { text, creator, preferences })
-  }
-
-  /// Convert an HTML fragment and return its LaTeX and package hints.
-  pub fn tolatex(&self, source: &str, options: HtmlConverterOptions) -> Result<LatexOutput, String> {
-    let source = replace_quotes(source, &self.preferences.quotes)?;
-    let transform = if options.creator { &self.creator } else { &self.text };
-    convert(&source, &self.preferences, &options, transform, true)
-  }
-}
-
 /// Adapt a caller-owned Unicode transform to the shared HTML rendering pipeline.
 ///
 /// Keeping this boundary avoids rebuilding the transform, which would discard its configured maps,
 /// while leaving parsing and tag rendering solely in [`convert`].
 pub(crate) fn translate_markup(
   source: &str,
-  transform: &Transform,
+  transform: &UnicodeTransform,
   markup: Markup,
   bracemath: bool,
   control_sequence_spacers: bool,
 ) -> Result<LatexOutput, String> {
-  let preferences = HtmlConverterPreferences {
+  let config = TransformConfig {
     mode: transform.conversion_mode(),
     bibtex: transform.bibtex_markup(),
-    ..HtmlConverterPreferences::default()
+    ..TransformConfig::default()
   };
-  let options = HtmlConverterOptions {
+  let options = TransformOptions {
     html: markup == Markup::Full,
+    bracemath,
     title_case: false,
     control_sequence_spacers,
-    ..HtmlConverterOptions::default()
+    ..TransformOptions::default()
   };
-  convert(source, &preferences, &options, transform, bracemath)
+  convert(source, &config, &options, transform)
 }
 
-/// Parse, render and normalize markup for both public HTML conversion entry points.
-fn convert(
+/// Parse, render and normalize markup using the selected configuration and per-call options.
+pub(crate) fn convert(
   source: &str,
-  preferences: &HtmlConverterPreferences,
-  options: &HtmlConverterOptions,
-  transform: &Transform,
-  bracemath: bool,
+  config: &TransformConfig,
+  options: &TransformOptions,
+  transform: &UnicodeTransform,
 ) -> Result<LatexOutput, String> {
   let parse_options = ParseOptions { minimal_html: !options.html, ..ParseOptions::default() };
   let dom = html5parser::parse_with_options(source, parse_options).map_err(|error| format!("HTML parsing failed: {error}"))?;
   let mut builder = Builder {
-    preferences,
+    config,
     options,
     transform,
     source,
@@ -248,14 +214,13 @@ fn convert(
   }
   let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
   let translation = transform.with_options(TranslateOptions {
-    bracemath,
+    bracemath: options.bracemath,
     preservecontrolsequencespacers: true,
     ..TranslateOptions::default()
   });
   let mut renderer = Renderer {
     builder: &builder,
     translation,
-    bracemath,
     title: title.chars().collect(),
     latex: String::new(),
     embraced: false,
@@ -271,13 +236,12 @@ fn convert(
   let latex = LEADING_PAR.replace_all(&latex, "").into_owned();
   Ok(LatexOutput {
     latex,
-    raw: false,
     packages: renderer.translation.packages.into_iter().collect(),
   })
 }
 
 /// Replace configured literal quote pairs before parsing, preserving pair order.
-fn replace_quotes(source: &str, quotes: &str) -> Result<String, String> {
+pub(crate) fn replace_quotes(source: &str, quotes: &str) -> Result<String, String> {
   // Quote pairs are literal delimiters, not regular expressions.
   let pairs: Vec<_> = quotes.chars().collect::<Vec<_>>().chunks_exact(2).map(|pair| (pair[0], pair[1])).collect();
   if pairs.is_empty() {
@@ -373,7 +337,7 @@ impl Builder<'_> {
     let mut apply_title_case_to_children = title_case;
     let (prefix, suffix) = match name.as_str() {
       // BibLaTeX uses its bibliography-aware emphasis control sequence.
-      "i" | "em" | "italic" | "emphasis" => (if self.preferences.bibtex { "\\emph{" } else { "\\mkbibemph{" }, "}"),
+      "i" | "em" | "italic" | "emphasis" => (if self.config.bibtex { "\\emph{" } else { "\\mkbibemph{" }, "}"),
       "b" | "strong" => ("\\textbf{", "}"),
       "tt" | "code" | "pre" => ("\\texttt{", "}"),
       "sup" => {
@@ -536,7 +500,7 @@ impl Builder<'_> {
       }
       self.title_start = false;
       // Protect mixed-case text when enabled, and URLs regardless of that preference.
-      let matched = if self.preferences.brace_protection { MIXED_CASE.find(text) } else { None }.or_else(|| URL.find(text));
+      let matched = if self.config.brace_protection { MIXED_CASE.find(text) } else { None }.or_else(|| URL.find(text));
       if let Some(found) = matched {
         let value = found.as_str().to_string();
         let offset = self.title.chars().count();
@@ -581,7 +545,7 @@ impl Renderer<'_, '_> {
         // text has already been decoded when building these fragments.
         // Math braces are redundant inside a case-protected fragment.
         let mut translation = self.translation.transform.with_options(TranslateOptions {
-          bracemath: self.bracemath && !protected,
+          bracemath: self.builder.options.bracemath && !protected,
           preservecontrolsequencespacers: true,
           ..TranslateOptions::default()
         });
@@ -621,7 +585,7 @@ impl Renderer<'_, '_> {
           }
           if element.enquote {
             // BibLaTeX provides its own bibliography-aware quotation control sequence.
-            prefix = format!("\\{}{{{prefix}", if self.builder.preferences.bibtex { "enquote" } else { "mkbibquote" });
+            prefix = format!("\\{}{{{prefix}", if self.builder.config.bibtex { "enquote" } else { "mkbibquote" });
             suffix.push('}');
           }
           self.latex.push_str(&prefix);
@@ -653,53 +617,89 @@ mod tests {
   use super::*;
 
   /// Convert text using BibTeX control sequences and default per-call options.
-  fn bibtex(source: &str, options: HtmlConverterOptions) -> LatexOutput {
-    HtmlConverter::new(HtmlConverterPreferences {
+  fn bibtex(source: &str, options: TransformOptions) -> LatexOutput {
+    Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap()
     .tolatex(source, options)
     .unwrap()
   }
 
+  /// Apply math bracing and accumulate required packages in all input modes.
+  #[test]
+  fn math_and_packages_in_all_markup_modes() {
+    let charmap = [(
+      "☃".into(),
+      crate::TeX { math: Some("\\snow".into()), alt: Some(vec!["snow-package".into()]), ..crate::TeX::default() },
+    )]
+    .into_iter()
+    .collect();
+    let converter = Transform::new(TransformConfig {
+      mode: ConversionMode::Minimal,
+      mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() },
+      ..TransformConfig::default()
+    })
+    .unwrap();
+    for markup in [Markup::None, Markup::Minimal, Markup::Full] {
+      for (bracemath, expected) in [(true, "{$\\snow$}"), (false, "$\\snow$")] {
+        let output = converter
+          .tolatex("☃", TransformOptions { markup: Some(markup), bracemath, packages: vec!["existing".into()], ..TransformOptions::default() })
+          .unwrap();
+        assert_eq!(output.latex, expected);
+        assert_eq!(output.packages, ["existing", "snow-package"]);
+      }
+    }
+  }
+
+  /// Explicit full or minimal markup overrides the HTML compatibility switch.
+  #[test]
+  fn explicit_markup_selects_parser_and_renderer() {
+    let converter = Transform::new(TransformConfig::default()).unwrap();
+    let full = TransformOptions { markup: Some(Markup::Full), ..TransformOptions::default() };
+    assert_eq!(converter.tolatex("<strong>x</strong> &amp;", full).unwrap().latex, "\\textbf{x} \\&");
+    let minimal = TransformOptions { html: true, markup: Some(Markup::Minimal), ..TransformOptions::default() };
+    assert_eq!(converter.tolatex("<i>x</i> &amp;", minimal).unwrap().latex, "\\mkbibemph{x} \\&amp;");
+  }
+
   /// Expand ligatures only in the higher-level converter, including with Unicode output.
   #[test]
   fn expands_ligatures_before_mapping() {
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::Minimal,
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ", HtmlConverterOptions::default()).unwrap().latex, "dz ff fi fl ffi ffl st ij lj nj");
+    assert_eq!(converter.tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ", TransformOptions::default()).unwrap().latex, "dz ff fi fl ffi ffl st ij lj nj");
   }
 
   /// Cover pseudo-HTML markup, literal unsupported tags, and escaped HTML entities.
   #[test]
   fn pseudo_html_and_html() {
-    let converter = HtmlConverter::new(HtmlConverterPreferences::default()).unwrap();
-    let pseudo = converter.tolatex("<i>word</i> &amp; <strong>text</strong>", HtmlConverterOptions::default()).unwrap();
+    let converter = Transform::new(TransformConfig::default()).unwrap();
+    let pseudo = converter.tolatex("<i>word</i> &amp; <strong>text</strong>", TransformOptions::default()).unwrap();
     assert_eq!(pseudo.latex, "\\mkbibemph{word} \\&amp; {$<$}strong{$>$}text{$<$}/strong{$>$}");
-    let html = converter.tolatex("<I>word</I> &amp; <strong>text</strong>", HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() }).unwrap();
+    let html = converter.tolatex("<I>word</I> &amp; <strong>text</strong>", TransformOptions { html: true, ..TransformOptions::default() }).unwrap();
     assert_eq!(html.latex, "\\mkbibemph{word} \\& \\textbf{text}");
   }
 
   /// Map numbered headings to section levels while leaving empty and zero levels unformatted.
   #[test]
   fn numbered_heading_tags() {
-    let converter = HtmlConverter::new(HtmlConverterPreferences::default()).unwrap();
-    let options = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    let converter = Transform::new(TransformConfig::default()).unwrap();
+    let options = TransformOptions { html: true, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("<h1>Intro</h1><h2>Methods</h2><h0>Zero</h0><h>Plain</h>", options).unwrap().latex, "\n\n\\section{Intro}\n\n\\subsection{Methods}\n\nZeroPlain");
   }
 
   /// Preserve raw script and pseudo-HTML pre while supporting HTML pre and attributes.
   #[test]
   fn formatting_and_raw_content() {
-    assert_eq!(bibtex("<script>\\alpha</script> <pre>$x$</pre> <sc>word</sc>", HtmlConverterOptions::default()).latex, "\\alpha $x$ \\textsc{word}");
-    assert_eq!(bibtex("<pre>a & b</pre>", HtmlConverterOptions::default()).latex, "a &amp; b");
-    assert_eq!(bibtex("<script>a & b</script>", HtmlConverterOptions::default()).latex, "a &amp; b");
-    let options = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    assert_eq!(bibtex("<script>\\alpha</script> <pre>$x$</pre> <sc>word</sc>", TransformOptions::default()).latex, "\\alpha $x$ \\textsc{word}");
+    assert_eq!(bibtex("<pre>a & b</pre>", TransformOptions::default()).latex, "a &amp; b");
+    assert_eq!(bibtex("<script>a & b</script>", TransformOptions::default()).latex, "a &amp; b");
+    let options = TransformOptions { html: true, ..TransformOptions::default() };
     assert_eq!(bibtex("<pre>x</pre><span class=\"relax enquote smallcaps\">test</span>", options.clone()).latex, "\\texttt{x}\\enquote{{\\relax \\textsc{test}}}");
     assert_eq!(bibtex("<SPAN CLASS=\"smallcaps\">word</SPAN>", options).latex, "\\textsc{word}");
   }
@@ -707,18 +707,18 @@ mod tests {
   /// Preserve source-spanned raw script and preformatted contents without consuming siblings.
   #[test]
   fn raw_html_source_ranges() {
-    let html = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    let html = TransformOptions { html: true, ..TransformOptions::default() };
     assert_eq!(bibtex("<script data-x='>'>a</not-script>b</script><b>word</b>", html.clone()).latex, "a</not-script>b\\textbf{word}");
     assert_eq!(bibtex("<script/>after", html.clone()).latex, "after");
     assert_eq!(bibtex("<pre class=math><b>x</b><!-- a & b --></pre>", html).latex, "<b>x</b><!-- a & b -->");
-    assert_eq!(bibtex("<script>a & b</script><b>word</b>", HtmlConverterOptions::default()).latex, "a &amp; b\\textbf{word}");
+    assert_eq!(bibtex("<script>a & b</script><b>word</b>", TransformOptions::default()).latex, "a &amp; b\\textbf{word}");
   }
 
   /// Keep pseudo-HTML entities literal while full HTML decodes text and attributes.
   #[test]
   fn parser_modes_preserve_entities() {
-    let pseudo = HtmlConverterOptions::default();
-    let html = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    let pseudo = TransformOptions::default();
+    let html = TransformOptions { html: true, ..TransformOptions::default() };
     assert_eq!(bibtex("<span class='no&#99;ase'>x</span> &amp;", pseudo).latex, "x \\&amp;");
     assert_eq!(bibtex("<span class='no&#99;ase'>x</span> &amp;", html).latex, "{{x}} \\&");
   }
@@ -726,28 +726,28 @@ mod tests {
   /// Apply explicit and inferred protection, including fixture-compatible hyphenated words.
   #[test]
   fn case_protection_and_title_case() {
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
       brace_protection: true,
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
-    let options = HtmlConverterOptions {
+    let options = TransformOptions {
       case_protection: true,
       title_case: false,
-      ..HtmlConverterOptions::default()
+      ..TransformOptions::default()
     };
     assert_eq!(converter.tolatex("a <i>NASA</i> word", options.clone()).unwrap().latex, "a {{{\\emph{NASA}}}} word");
     assert_eq!(converter.tolatex("a <nc>nASA</nc> word", options).unwrap().latex, "a {{nASA}} word");
-    let options = HtmlConverterOptions {
+    let options = TransformOptions {
       case_protection: true,
-      ..HtmlConverterOptions::default()
+      ..TransformOptions::default()
     };
     assert_eq!(converter.tolatex("the lord of the rings", options).unwrap().latex, "The Lord of the Rings");
-    let options = HtmlConverterOptions {
+    let options = TransformOptions {
       case_protection: true,
-      ..HtmlConverterOptions::default()
+      ..TransformOptions::default()
     };
     assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "Growth on R-{{Plane}} Sapphire");
     assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "Growth on E-{{Commerce}} Sites");
@@ -756,20 +756,20 @@ mod tests {
   /// Protect a BibLaTeX formatting command even when it begins the title.
   #[test]
   fn biblatex_embraces_leading_control_sequence() {
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibLaTeX,
       brace_protection: true,
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
     assert_eq!(
       converter
         .tolatex(
           "<i>Erratum:</i> title",
-          HtmlConverterOptions {
+          TransformOptions {
             case_protection: true,
             title_case: false,
-            ..HtmlConverterOptions::default()
+            ..TransformOptions::default()
           },
         )
         .unwrap()
@@ -782,25 +782,25 @@ mod tests {
   #[test]
   fn title_case_preserves_greek_symbols() {
     let title = "Implementation of the kier & hall χ descriptors";
-    let options = HtmlConverterOptions { case_protection: true, ..HtmlConverterOptions::default() };
+    let options = TransformOptions { case_protection: true, ..TransformOptions::default() };
     for (mode, expected) in [
       (ConversionMode::Minimal, "Implementation of the Kier \\& Hall χ Descriptors"),
       (ConversionMode::BibTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
       (ConversionMode::BibLaTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
     ] {
-      let converter = HtmlConverter::new(HtmlConverterPreferences { mode, ..HtmlConverterPreferences::default() }).unwrap();
+      let converter = Transform::new(TransformConfig { mode, ..TransformConfig::default() }).unwrap();
       assert_eq!(converter.tolatex(title, options.clone()).unwrap().latex, expected);
     }
-    let converter = HtmlConverter::new(HtmlConverterPreferences { mode: ConversionMode::Minimal, ..HtmlConverterPreferences::default() }).unwrap();
+    let converter = Transform::new(TransformConfig { mode: ConversionMode::Minimal, ..TransformConfig::default() }).unwrap();
     assert_eq!(converter.tolatex("α particles: β rays", options).unwrap().latex, "α Particles: β Rays");
   }
 
   /// Preserve literal less-than signs before protected markup, including at the end of input.
   #[test]
   fn literal_less_than_before_protected_markup() {
-    let options = HtmlConverterOptions {
+    let options = TransformOptions {
       case_protection: true,
-      ..HtmlConverterOptions::default()
+      ..TransformOptions::default()
     };
     assert_eq!(bibtex("1< <span class=\"nocase\">i</span>> Z", options.clone()).latex, "1{$<$} {{i}}{$>$} Z");
     assert_eq!(bibtex("<nc>i</nc> < tail <", options).latex, "{{i}} {$<$} Tail {$<$}");
@@ -809,15 +809,15 @@ mod tests {
   /// Group Unicode script runs without title-casing their contents or protecting an initial base letter.
   #[test]
   fn consecutive_unicode_scripts() {
-    let options = HtmlConverterOptions {
+    let options = TransformOptions {
       case_protection: true,
-      ..HtmlConverterOptions::default()
+      ..TransformOptions::default()
     };
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
       brace_protection: true,
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
     assert_eq!(converter.tolatex("O\u{2087}\u{208b}\u{2093} test", options.clone()).unwrap().latex, "O{\\textsubscript{7-x}} Test");
@@ -829,32 +829,32 @@ mod tests {
   #[test]
   fn creator_and_protected_math() {
     let map = [("x".into(), crate::TeX { math: Some("X".into()), ..crate::TeX::default() })].into_iter().collect();
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
       mappings: MapOptions { charmap: Some(map), ..MapOptions::default() },
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("x <nc>x</nc>", HtmlConverterOptions::default()).unwrap().latex, "{$X$} {{$X$}}");
-    let creator = HtmlConverterOptions { creator: true, ..HtmlConverterOptions::default() };
+    assert_eq!(converter.tolatex("x <nc>x</nc>", TransformOptions::default()).unwrap().latex, "{$X$} {{$X$}}");
+    let creator = TransformOptions { creator: true, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("Nguyễn", creator).unwrap().latex, "Nguy{\\~{\\^e}}n");
   }
 
   /// Honor configured quotes and defer control sequence-spacer replacement when requested.
   #[test]
   fn quotation_and_spacers() {
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
       quotes: "“”".into(),
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("“ test ”", HtmlConverterOptions::default()).unwrap().latex, "\\enquote{test}");
-    let options = HtmlConverterOptions {
+    assert_eq!(converter.tolatex("“ test ”", TransformOptions::default()).unwrap().latex, "\\enquote{test}");
+    let options = TransformOptions {
       control_sequence_spacers: true,
-      ..HtmlConverterOptions::default()
+      ..TransformOptions::default()
     };
     assert!(converter.tolatex("£a", options).unwrap().latex.contains('\0'));
   }
@@ -862,12 +862,12 @@ mod tests {
   /// Decode HTML character references without changing literal pseudo-HTML entities.
   #[test]
   fn html_character_references() {
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::Minimal,
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
-    let options = HtmlConverterOptions { html: true, ..HtmlConverterOptions::default() };
+    let options = TransformOptions { html: true, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("&copy; &notin; &#x1f600; &amp", options.clone()).unwrap().latex, "© ∉ 😀 \\&");
     assert_eq!(converter.tolatex("&#0; &#128; &notit; &ampx;", options).unwrap().latex, "� € ¬it; \\&x;");
     assert_eq!(decode_entities("&NotEqualTilde; &ampx &amp=", true), "≂\u{338} &ampx &amp=");
@@ -886,14 +886,14 @@ mod tests {
     )]
     .into_iter()
     .collect();
-    let converter = HtmlConverter::new(HtmlConverterPreferences {
+    let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
       mappings: MapOptions { charmap: Some(map), ..MapOptions::default() },
-      ..HtmlConverterPreferences::default()
+      ..TransformConfig::default()
     })
     .unwrap();
-    let output = converter.tolatex("ﬁ", HtmlConverterOptions::default()).unwrap();
+    let output = converter.tolatex("ﬁ", TransformOptions::default()).unwrap();
     assert_eq!(output.latex, "\\foo i");
     assert_eq!(output.packages, ["package-a"]);
   }

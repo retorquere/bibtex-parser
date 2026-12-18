@@ -1,5 +1,5 @@
 /** @module @retorquere/bibtex-parser */
-import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsHtmlConverter, JsTransform, replace_control_sequence_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
+import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsTransform, replace_control_sequence_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
 import englishDefaults from './data/english.json' with { type: 'json' }
 import biblatexTable from './data/unicode2latex/biblatex.json' with { type: 'json' }
 import bibtexTable from './data/unicode2latex/bibtex.json' with { type: 'json' }
@@ -380,9 +380,9 @@ export function tokenize(input: string): Token[] {
 }
 
 export interface TeXChar {
-  /** TeX representation to use in math mode. */
+  /** TeX to use in math mode. */
   math?: string
-  /** TeX representation to use in text mode. */
+  /** TeX to use in text mode. */
   text?: string
   /** Append a NUL separator marker for resolution after fragments are joined. */
   controlsequencespacer?: boolean
@@ -406,8 +406,8 @@ export interface TeXMap {
  * Unicode-to-LaTeX conversion styles.
  *
  * `bibtex-minimal` and `biblatex-minimal` preserve Unicode letters, marks, numbers,
- * punctuation and the ASCII symbols `+`, `<`, `=`, `>`, backtick and `|`, mapping
- * other characters using their respective tables. `minimal` uses the legacy minimal
+ * and punctuation unless they appear in the minimal table, mapping other characters
+ * using their respective tables. `minimal` uses the legacy minimal
  * table; `bibtex-creator` adds grouping for creator names.
  */
 export type TranslationMode = 'minimal' | 'bibtex-minimal' | 'biblatex-minimal' | 'biblatex' | 'bibtex' | 'bibtex-creator'
@@ -426,18 +426,6 @@ export interface MapOptions {
   ascii?: string
   /** Add or override individual character or sequence mappings. */
   charmap?: CharMap
-}
-
-/** Options for one Unicode-to-LaTeX conversion call. */
-export interface TranslateOptions {
-  /** Wrap math output in braces. */
-  bracemath?: boolean
-  /** Retain NUL control-sequence separators instead of resolving them immediately. */
-  preservecontrolsequencespacers?: boolean
-  /** Add package requirements discovered during conversion to this set. */
-  packages?: Set<string>
-  /** Has no effect on `Transform.tolatex`; use `HTMLConverter` to convert HTML. */
-  html?: boolean
 }
 
 /** BibLaTeX Unicode-to-LaTeX mappings. */
@@ -463,52 +451,9 @@ export const latex2unicode = latex2unicodeTable as Record<string, string | { tex
 /** Resolve internal NUL separator markers after LaTeX fragments have been joined. */
 export { replace_control_sequence_spacers }
 
-/**
- * Convert Unicode text to LaTeX with the initialized Rust transformer.
- *
- * The constructor selects the mapping style; `tolatex` performs conversions in that
- * style. Initialize the WebAssembly module before constructing a transformer.
- *
- * @example
- * ```ts
- * import init, { Transform } from '@retorquere/bibtex-parser'
- *
- * await init()
- * const transform = new Transform('biblatex')
- * const latex = transform.tolatex('Astrophysical → Reactions')
- * ```
- */
-export class Transform {
-  #transform: JsTransform
-
-  /**
-   * Load the selected mode and mapping options into the Rust transformer.
-   * @param mode Mapping style to use for conversions.
-   * @param options Mapping preferences and custom entries.
-   */
-  constructor(mode: TranslationMode, options: MapOptions = {}) {
-    this.#transform = new JsTransform(mode, options)
-  }
-
-  /**
-   * Translate text and add suggested package names to the caller's set.
-   * @param text Unicode text to translate.
-   * @param options Settings for this conversion; `packages`, if supplied, is updated in place.
-   * @returns The translated LaTeX string.
-   */
-  tolatex(text: string, options: TranslateOptions = {}): string {
-    const result = this.#transform.translate(text, !!options.bracemath, !!options.preservecontrolsequencespacers)
-    if (options.packages) {
-      for (const name of result.packages) options.packages.add(name)
-    }
-
-    return result.latex
-  }
-}
-
-/** Persistent settings for HTML-to-LaTeX conversion. */
-export interface HTMLConverterPreferences {
-  mode?: 'minimal' | 'bibtex-minimal' | 'biblatex-minimal' | 'bibtex' | 'biblatex'
+/** Persistent settings for Unicode and HTML-to-LaTeX conversion. */
+export interface TransformConfig {
+  mode?: TranslationMode
   /** Select BibTeX rather than BibLaTeX markup control sequences; defaults to true in BibTeX modes. */
   bibtex?: boolean
   braceProtection?: boolean
@@ -517,34 +462,45 @@ export interface HTMLConverterPreferences {
 }
 
 /** Per-conversion settings; title casing defaults to true when case protection is enabled. */
-export interface HTMLConverterOptions {
+export interface TransformOptions {
+  /** Select plain text, minimal HTML, or full HTML; defaults to minimal HTML. */
+  markup?: 'none' | 'minimal' | 'full'
   html?: boolean
+  /** Wrap math output in braces; defaults to true. */
+  bracemath?: boolean
   applyCaseProtection?: boolean
   applyTitleCase?: boolean
   creator?: boolean
   /** Retain NUL control-sequence separators for resolution after joining results. */
   controlsequencespacers?: boolean
+  /** Retain NUL control-sequence separators, equivalent to `controlsequencespacers`. */
+  preservecontrolsequencespacers?: boolean
+  /** Add required packages to this set as well as returning them. */
+  packages?: Set<string>
 }
 
 /** Converted LaTeX and its required package hints. */
-export interface HTMLConverterResult {
+export interface TransformResult {
   latex: string
-  raw: boolean
   packages: string[]
 }
 
-/** Convert HTML or restricted pseudo-HTML to LaTeX. */
-export class HTMLConverter {
-  #converter: JsHtmlConverter
+/** Convert Unicode text, restricted pseudo-HTML, or full HTML to LaTeX. */
+export class Transform {
+  #converter: JsTransform
 
   /** Configure the output mode, mappings, case protection, and quotation delimiters. */
-  constructor(preferences: HTMLConverterPreferences = {}) {
+  constructor(preferences: TransformConfig = {}) {
     const mode = preferences.mode ?? 'biblatex'
-    this.#converter = new JsHtmlConverter(mode, preferences.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-minimal'), preferences.braceProtection ?? false, preferences.quotes ?? '', preferences.mappings ?? {})
+    this.#converter = new JsTransform(mode, preferences.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), preferences.braceProtection ?? false, preferences.quotes ?? '', preferences.mappings ?? {})
   }
 
   /** Convert one fragment, returning the LaTeX and package hints for that call. */
-  tolatex(source: string, options: HTMLConverterOptions = {}): HTMLConverterResult {
-    return this.#converter.translate(source, options.html ?? false, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.controlsequencespacers ?? false) as HTMLConverterResult
+  tolatex(source: string, options: TransformOptions = {}): TransformResult {
+    const result = this.#converter.translate(source, options.html ?? false, options.markup, options.bracemath ?? true, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.controlsequencespacers ?? options.preservecontrolsequencespacers ?? false) as TransformResult
+    if (options.packages) {
+      for (const name of result.packages) options.packages.add(name)
+    }
+    return result
   }
 }
