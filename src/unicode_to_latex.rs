@@ -7,7 +7,7 @@ use serde::Deserialize;
 use std::borrow::Cow;
 use std::sync::OnceLock;
 use unicode_general_category::{GeneralCategory, get_general_category};
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+use unicode_normalization::UnicodeNormalization;
 use wasm_bindgen::prelude::*;
 
 /// The two TeX output modes; conversion starts in text mode.
@@ -236,7 +236,7 @@ pub fn replace_control_sequence_spacers(latex: &str) -> String {
 #[derive(Clone, Copy)]
 enum Char<'a> {
   Tie(&'a str),
-  Combined { matched: &'a str, base_char: &'a str, marks: &'a str },
+  Combined { matched: &'a str, base: &'a str, marks: &'a str },
   Single(&'a str),
 }
 
@@ -250,49 +250,29 @@ impl<'a> Char<'a> {
   }
 }
 
-/// Scan every NFD input character into combined chars without allocating captures.
-struct Chars<'a>(&'a str);
-
-impl<'a> Iterator for Chars<'a> {
-  type Item = Char<'a>;
-
-  /// Prefer the special tie, then a base character plus marks; keep line terminators separate.
-  fn next(&mut self) -> Option<Self::Item> {
-    // Unlike the original regex, preserve line terminators as standalone chars:
-    // /(?<match>(?<tie>i\uFE20a\uFE21)|(?<combined>(?<base>[^\p{M}]?)(?<cccs>\p{M}+))|(?<single>.))/gu
-    const TIE: &str = "i\u{fe20}a\u{fe21}";
-    let remaining = self.0;
-    let first = remaining.chars().next()?;
-    let unit = if remaining.starts_with(TIE) {
-      Char::Tie(&remaining[..TIE.len()])
+/// Classify NFD text in one regex pass, preserving borrowed slices of the input.
+fn chars(text: &str) -> impl Iterator<Item = Char<'_>> {
+  static CHARS: OnceLock<Regex> = OnceLock::new();
+  // Line breaks must match before the combined alternative can use one as its base.
+  let pattern = CHARS.get_or_init(|| {
+    Regex::new(r"(?<match>(?<linebreaks>[\r\n\x{2028}\x{2029}])|(?<tie>i\x{fe20}a\x{fe21})|(?<combined>(?<base>[^\p{M}])(?<cccs>\p{M}+))|(?<single>.))")
+      .expect("character pattern is valid")
+  });
+  pattern.captures_iter(text).map(|captures| {
+    if let Some(tie) = captures.name("tie") {
+      Char::Tie(tie.as_str())
     }
-    else if is_line_terminator(first) {
-      // Marks must not attach across a line boundary or use the terminator as a base character.
-      Char::Single(&remaining[..first.len_utf8()])
+    else if let Some(combined) = captures.name("combined") {
+      Char::Combined {
+        matched: combined.as_str(),
+        base: captures.name("base").expect("combined character has a base capture").as_str(),
+        marks: captures.name("cccs").expect("combined character has marks").as_str(),
+      }
     }
     else {
-      let base_end = if is_combining_mark(first) { 0 } else { first.len_utf8() };
-      let mut marks_end = base_end;
-      for (index, character) in remaining[base_end..].char_indices() {
-        if !is_combining_mark(character) {
-          break;
-        }
-        marks_end = base_end + index + character.len_utf8();
-      }
-      if marks_end > base_end {
-        Char::Combined {
-          matched: &remaining[..marks_end],
-          base_char: &remaining[..base_end],
-          marks: &remaining[base_end..marks_end],
-        }
-      }
-      else {
-        Char::Single(&remaining[..first.len_utf8()])
-      }
-    };
-    self.0 = &remaining[unit.matched().len()..];
-    Some(unit)
-  }
+      Char::Single(captures.name("linebreaks").or_else(|| captures.name("single")).expect("character pattern matches one of its alternatives").as_str())
+    }
+  })
 }
 
 /// The script kind of a classified text or math mapping.
@@ -778,7 +758,7 @@ impl Translation<'_> {
     let units: Box<dyn Iterator<Item = Char<'_>>> = if self.transform.mode.is_category_minimal() {
       Box::new(text.char_indices().map(|(index, character)| Char::Single(&text[index..index + character.len_utf8()])))
     } else {
-      Box::new(Chars(&normalized))
+      Box::new(chars(&normalized))
     };
     for unit in units {
       let matched = unit.matched();
@@ -801,16 +781,16 @@ impl Translation<'_> {
           Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeX::in_mode(Mode::Text, "ia".into())))
         }
         Char::Combined { .. } if self.transform.mode == ConversionMode::Minimal => None,
-        Char::Combined { matched, base_char, marks } => {
+        Char::Combined { matched, base, marks } => {
           if let Some(entry) = self.transform.map.get(matched) {
             // Exact full-sequence mappings take precedence over decomposing and composing marks.
             Some(entry.clone())
           }
           else {
             let marks: Vec<char> = marks.chars().collect();
-            let base_entry = self.transform.map.get(base_char).cloned().unwrap_or_else(|| TeX {
-              text: Some(base_char.into()),
-              math: Some(base_char.into()),
+            let base_entry = self.transform.map.get(base).cloned().unwrap_or_else(|| TeX {
+              text: Some(base.into()),
+              math: Some(base.into()),
               ..TeX::default()
             });
             // Deterministic CCC order matches generated keys; prefer the longest exact recipe prefix.
@@ -1291,26 +1271,14 @@ mod tests {
   fn chars() {
     let tie = "i\u{fe20}a\u{fe21}";
     let combined = "e\u{0301}";
-    let input = format!("{tie}{combined}\nx\r\u{2028}\u{2029}");
-    let units: Vec<_> = Chars(&input).collect();
+    let input = format!("{tie}\u{0301}{combined}\n𝒜\u{0308}\r\u{2028}\u{2029}\0");
+    let units: Vec<_> = super::chars(&input).collect();
 
-    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, combined, "\n", "x", "\r", "\u{2028}", "\u{2029}"]);
+    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, "\u{0301}", combined, "\n", "𝒜\u{0308}", "\r", "\u{2028}", "\u{2029}", "\0"]);
     assert!(matches!(units[0], Char::Tie(_)));
-    assert!(matches!(units[1], Char::Combined { .. }));
-    assert!(matches!(units[2], Char::Single(_)));
-    assert!(matches!(units[3], Char::Single(_)));
-  }
-
-  /// Keep marks after each line terminator in a separate char without a base character.
-  #[test]
-  fn marks_after_line_terminators() {
-    for terminator in ["\n", "\r", "\u{2028}", "\u{2029}"] {
-      let input = format!("e{terminator}\u{0308}\u{0301}x");
-      let units: Vec<_> = Chars(&input).collect();
-
-      assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), ["e", terminator, "\u{0308}\u{0301}", "x"]);
-      assert!(matches!(units[1], Char::Single(text) if text == terminator));
-      assert!(matches!(units[2], Char::Combined { base_char: "", marks: "\u{0308}\u{0301}", .. }));
-    }
+    assert!(matches!(units[2], Char::Combined { base: "e", marks: "\u{0301}", .. }));
+    assert!(matches!(units[3], Char::Single("\n")));
+    assert!(matches!(units[4], Char::Combined { base: "𝒜", marks: "\u{0308}", .. }));
+    assert_eq!(super::chars("").count(), 0);
   }
 }
