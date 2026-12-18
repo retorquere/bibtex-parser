@@ -101,7 +101,9 @@ preserve the original normalization of passed-through text.
 Because punctuation passes through, these modes do not escape TeX-special punctuation
 such as `&`, `%`, `_`, and braces unless explicitly overridden.
 `TranslateOptions` supports bracing math output with `bracemath` and collecting required
-package names into a supplied `Set` with `packages`.
+package names into a supplied `Set` with `packages`. Package alternatives on base mappings
+are not reported unless their package mapping is selected. Custom mapping `alt` entries
+declare required packages.
 
 Custom mapping entries can set `controlsequencespacer: true` to append an internal
 NUL separator after their output. Set `preservecontrolsequencespacers: true` in

@@ -25,7 +25,7 @@ test('HTML converter exposes formatting, options, and package hints', () => {
   assert.equal(converter.tolatex('the lord of the rings', { applyCaseProtection: true, applyTitleCase: true }).latex, 'The Lord of the Rings')
   assert.equal(converter.tolatex('the lord of the rings', { applyCaseProtection: true, applyTitleCase: false }).latex, 'the lord of the rings')
   assert.ok(converter.tolatex('£a', { controlsequencespacers: true }).latex.includes('\0'))
-  assert.deepEqual(converter.tolatex('→').packages, ['textcomp'])
+  assert.deepEqual(converter.tolatex('→').packages, [])
   assert.deepEqual(converter.tolatex('plain').packages, [])
   const custom = new HTMLConverter({ mode: 'minimal', mappings: { charmap: { '☃': { text: 'SNOW', alt: ['custom'] } } } })
   assert.deepEqual(custom.tolatex('☃'), { latex: 'SNOW', raw: false, packages: ['custom'] })

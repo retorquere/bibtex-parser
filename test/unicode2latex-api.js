@@ -34,7 +34,7 @@ test('custom maps, math bracing, and package hints are preserved', () => {
   const packages = new Set(['already-present'])
   const transform = new Transform('biblatex')
   assert.equal(transform.tolatex('→', { bracemath: true, packages }), '{$\\rightarrow$}')
-  assert.deepEqual([...packages], ['already-present', 'textcomp'])
+  assert.deepEqual([...packages], ['already-present'])
 })
 
 test('package hints accumulate in the supplied set across calls', () => {

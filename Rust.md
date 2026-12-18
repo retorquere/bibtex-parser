@@ -119,14 +119,16 @@ fn main() -> Result<(), String> {
     let mut converter = transform.with_options(TranslateOptions::default());
     let latex = converter.tolatex("Overall Normalization → Reactions");
     println!("{}", latex);  // Output with LaTeX control sequences
-    // converter.packages contains package suggestions accumulated across calls.
+    // converter.packages contains required packages accumulated across calls.
     Ok(())
 }
 ```
 
 `with_options` creates a context that borrows the transform's character map, with
-independent, fixed translation options. Package suggestions accumulate in the context
-across calls; cloning a context copies its current suggestions.
+independent, fixed translation options. Required packages accumulate in the context
+across calls; cloning a context copies its current packages. Package alternatives on
+base mappings are not reported unless their package mapping is selected. Custom
+mapping `alt` entries declare required packages.
 
 `ConversionMode::BibTeXMinimal` and `ConversionMode::BibLaTeXMinimal` preserve
 Unicode letters, marks, numbers, punctuation and the ASCII symbols `+`, `<`, `=`,

@@ -45,7 +45,7 @@ test('Overall Normalization of the Astrophysical → Reactions', () => {
   const tx = new Transform('biblatex')
   const packages = new Set()
   assert.equal(tx.tolatex('Overall Normalization of the Astrophysical → Reactions', { packages }), 'Overall Normalization of the Astrophysical $\\rightarrow$ Reactions')
-  assert.equal([...packages].sort().join(','), 'textcomp')
+  assert.deepEqual([...packages], [])
 })
 
 test('§ 1063 ABGB', () => {
@@ -186,7 +186,7 @@ test('episteme', () => {
   const tx = new Transform('bibtex')
   const packages = new Set()
   assert.equal(tx.tolatex(input, { packages }), output)
-  assert.equal([...packages].sort().join(','), 'textalpha,textgreek')
+  assert.deepEqual([...packages], [])
 })
 
 test('Lavı́n biblatex', () => {

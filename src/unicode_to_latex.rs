@@ -19,7 +19,7 @@ enum Mode {
   Math,
 }
 impl Mode {
-  /// Return the opposite mode when the current representation is unavailable.
+  /// Return the opposite mode for when the current mode has no TeX equivalent is unavailable.
   fn other(self) -> Self {
     match self {
       Self::Text => Self::Math,
@@ -37,7 +37,7 @@ pub enum Markup {
   Full,
 }
 
-/// Unicode-to-TeX map stored in key order for binary search.
+/// Unicode-to-TeX map sorted by Unicode input for binary search.
 type UnicodeToTeXMap = Vec<(String, TeX)>;
 
 /// Named package overrides, each containing a Unicode-to-TeX map.
@@ -105,8 +105,8 @@ pub(crate) fn expand_compatibility_ligatures(text: &str) -> String {
       output.push(character);
       continue;
     }
-    let key = character.to_string();
-    let replacement = map.binary_search_by_key(&key.as_str(), |(key, _)| key.as_str()).ok()
+    let chr = character.to_string();
+    let replacement = map.binary_search_by_key(&chr.as_str(), |(chr, _)| chr.as_str()).ok()
       .and_then(|index| map[index].1.text.as_deref())
       .filter(|value| value.len() > 1 && value.bytes().all(|byte| byte.is_ascii_alphabetic()));
     // The minimal table limits these plain alphabetic expansions to compatibility ligatures.
@@ -477,7 +477,7 @@ fn minimal_passthrough(character: char) -> bool {
 ///
 /// # Script grouping
 ///
-/// After all mapping layers and overrides are loaded, text and math representations
+/// After all mapping layers and overrides are loaded, text and math TeX character equivalents
 /// are classified separately. Only complete script mappings qualify:
 ///
 /// - Math: `_` or `^` followed by one nonbrace character or a nonempty braced body.
@@ -501,8 +501,8 @@ fn minimal_passthrough(character: char) -> bool {
 /// scripts: `\textsubscript{a}` followed by math `_b` stays `\textsubscript{a}$_b$`
 /// with default delimiters. Ordinary content, mode changes and the end of each
 /// character-conversion call close the pending run. Runs do not cross markup nodes
-/// converted in separate calls. When a mapping offers both representations, the
-/// active mode selects which representation and script classification to use.
+/// converted in separate calls. When a mapping offers both text and math TeX, the
+/// active mode selects which TeX and script classification to use.
 ///
 /// Merged math arguments are braced. Isolated math mappings retain their original
 /// braces, except that leaving math removes braces around a single UTF-16 code unit
@@ -539,20 +539,28 @@ impl Transform {
     };
     // Exempt explicit minimal mappings from category-based passthrough in the minimal modes.
     let minimal = if mode.is_category_minimal() {
-      tables.minimal.default_map.iter().map(|(key, _)| key.clone()).collect()
+      tables.minimal.default_map.iter().map(|(chr, _)| chr.clone()).collect()
     } else {
       IndexSet::new()
     };
-    // Work on a deep copy so per-instance adjustments do not mutate shared table data.
+    // Alternative packages are not required by the base mapping's TeX.
     let mut map: CharMap = selected_table
       .default_map
       .iter()
-      .map(|(key, representation)| ((*key).clone(), (*representation).clone()))
+      .map(|(chr, tex)| {
+        let mut tex = tex.clone();
+        tex.alt = None;
+        (chr.clone(), tex)
+      })
       .collect();
     // Package overrides are layered in the requested order; later ones win.
     for package in options.packages {
       if let Ok(index) = selected_table.package_overrides.binary_search_by_key(&package.as_str(), |(name, _)| name.as_str()) {
-        map.extend(selected_table.package_overrides[index].1.iter().map(|(key, representation)| ((*key).clone(), (*representation).clone())));
+        map.extend(selected_table.package_overrides[index].1.iter().map(|(chr, tex)| {
+          let mut tex = tex.clone();
+          tex.alt = Some(vec![package.clone()]);
+          (chr.clone(), tex)
+        }));
       }
     }
     for (preferred, forced) in [(Mode::Text, options.text), (Mode::Math, options.math)] {
@@ -564,26 +572,30 @@ impl Transform {
           Mode::Math => &entry.math,
         };
         if let Some(value) = value {
-          *entry = TeX::in_mode(preferred, value.clone());
+          let mut preferred_entry = TeX::in_mode(preferred, value.clone());
+          preferred_entry.alt = entry.alt.clone();
+          *entry = preferred_entry;
         }
       }
     }
     // ASCII overrides restore default BibTeX mappings even when another table was selected.
     let mut overrides = IndexSet::new();
     for character in options.ascii.unwrap_or_default().chars() {
-      let key = character.to_string();
-      if let Ok(index) = tables.bibtex.default_map.binary_search_by_key(&key.as_str(), |(key, _)| key.as_str()) {
-        overrides.insert(ordered_nfd(&key));
-        map.insert(key, tables.bibtex.default_map[index].1.clone());
+      let chr = character.to_string();
+      if let Ok(index) = tables.bibtex.default_map.binary_search_by_key(&chr.as_str(), |(chr, _)| chr.as_str()) {
+        overrides.insert(ordered_nfd(&chr));
+        let mut tex = tables.bibtex.default_map[index].1.clone();
+        tex.alt = None;
+        map.insert(chr, tex);
       }
     }
     if let Some(custom) = options.charmap {
       // Store custom entries under both normalization forms used by conversion.
       for (unicode, entry) in custom {
         map.insert(unicode.nfc().collect(), entry.clone());
-        let key = ordered_nfd(&unicode);
-        overrides.insert(key.clone());
-        map.insert(key, entry);
+        let chr = ordered_nfd(&unicode);
+        overrides.insert(chr.clone());
+        map.insert(chr, entry);
       }
     }
     let mut math_scripts = IndexMap::new();
@@ -622,23 +634,23 @@ impl Transform {
   ///
   /// Passthrough characters, ASCII, control sequences and mappings requiring packages retain normal conversion.
   pub(crate) fn script_mapping(&self, character: char) -> Option<(&'static str, &str)> {
-    let key = ordered_nfd(&character.to_string());
+    let chr = ordered_nfd(&character.to_string());
     // Return no script mapping for minimal mode, ASCII, and category-passthrough characters.
     // These characters are still translated later; minimal-table entries and overrides
     // remain eligible for script grouping in category-minimal modes (except ASCII).
     if self.mode == ConversionMode::Minimal
       || character.is_ascii()
-      || (self.mode.is_category_minimal() && !self.minimal.contains(&key) && minimal_passthrough(character) && !self.overrides.contains(&key))
+      || (self.mode.is_category_minimal() && !self.minimal.contains(&chr) && minimal_passthrough(character) && !self.overrides.contains(&chr))
     {
       return None;
     }
-    let key = character.to_string();
-    let entry = self.map.get(&key)?;
+    let chr = character.to_string();
+    let entry = self.map.get(&chr)?;
     if entry.alt.as_ref().is_some_and(|packages| !packages.is_empty()) {
       return None;
     }
     // A custom text mapping takes precedence over its math fallback.
-    let script = if entry.get(Mode::Text).is_some() { self.text_script.get(&key)? } else { self.math_script.get(&key)? };
+    let script = if entry.get(Mode::Text).is_some() { self.text_script.get(&chr)? } else { self.math_script.get(&chr)? };
     if script.argument.chars().all(|character| character.is_alphanumeric() || matches!(character, '+' | '-' | '=' | '(' | ')')) {
       return Some((script.kind.text_prefix(), &script.argument));
     }
@@ -697,7 +709,7 @@ impl Transform {
     }
     // Otherwise use the combining-mark entry, which specifies its TeX control sequence and output mode.
     let combining_marks = &load_unicode_tables().combining_marks;
-    let (_, mode_str, control_sequence) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(key, _, _)| key.as_str()).ok()?)?;
+    let (_, mode_str, control_sequence) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(chr, _, _)| chr.as_str()).ok()?)?;
     let mode = if mode_str == "Text" { Mode::Text } else { Mode::Math };
     // Apply the entry only if the base character mapping supports its output mode.
     let character = base_entry.get(mode)?;
@@ -714,7 +726,10 @@ impl Transform {
     else {
       format!("\\{control_sequence}{character}")
     };
-    Some(TeX::in_mode(mode, tex))
+    let mut entry = TeX::in_mode(mode, tex);
+    // A synthesized accent still uses the base character's TeX.
+    entry.alt = base_entry.alt.clone();
+    Some(entry)
   }
 }
 
@@ -766,18 +781,18 @@ impl Translation<'_> {
     };
     for unit in units {
       let matched = unit.matched();
-      let key = if self.transform.mode.is_category_minimal() { Cow::Owned(ordered_nfd(matched)) } else { Cow::Borrowed(matched) };
+      let chr = if self.transform.mode.is_category_minimal() { Cow::Owned(ordered_nfd(matched)) } else { Cow::Borrowed(matched) };
       let mapped = match unit {
         Char::Single(single) => {
           // In category-minimal modes, retain allowed characters verbatim unless the
           // minimal table or an explicit ASCII/custom override requires a mapping.
-          // Other modes always look up the normalized key. A missing mapping is
+          // Other modes always look up the normalized input. A missing mapping is
           // retained verbatim by the fallback below.
           let preserve = self.transform.mode.is_category_minimal()
-            && !self.transform.minimal.contains(key.as_ref())
+            && !self.transform.minimal.contains(chr.as_ref())
             && single.chars().all(minimal_passthrough)
-            && !self.transform.overrides.contains(key.as_ref());
-          if preserve { None } else { self.transform.map.get(key.as_ref()).cloned() }
+            && !self.transform.overrides.contains(chr.as_ref());
+          if preserve { None } else { self.transform.map.get(chr.as_ref()).cloned() }
         }
         Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
         Char::Tie(tie) => {
@@ -820,14 +835,14 @@ impl Translation<'_> {
         latex.push_str(delimiter(mode));
       }
       // controlsequencespacer \0 clean up below
-      // A mapping may have no representation in the final active mode; skip that unit.
+      // A mapping may have no TeX in the final active mode; skip that unit.
       let Some(text) = mapped.get(mode) else {
         continue;
       };
       let script_mapping = if was_mapped || !self.transform.mode.is_category_minimal() {
         match mode {
-          Mode::Math => self.transform.math_script.get(key.as_ref()),
-          Mode::Text => self.transform.text_script.get(key.as_ref()),
+          Mode::Math => self.transform.math_script.get(chr.as_ref()),
+          Mode::Text => self.transform.text_script.get(chr.as_ref()),
         }
       } else {
         None
@@ -928,6 +943,36 @@ mod tests {
     }
   }
 
+  /// Report the package of a selected mapping, not packages offering unused alternatives.
+  #[test]
+  fn packages_follow_selected_mappings() {
+    let default = Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).unwrap();
+    let mut translated = default.with_options(TranslateOptions::default());
+    assert_eq!(translated.tolatex("→"), "$\\rightarrow$");
+    assert!(translated.packages.is_empty());
+
+    let selected = Transform::new(
+      ConversionMode::BibLaTeX,
+      MapOptions { packages: vec!["textcomp".into()], text: Some("→".into()), ..MapOptions::default() },
+    )
+    .unwrap();
+    let mut translated = selected.with_options(TranslateOptions::default());
+    assert_eq!(translated.tolatex("plain"), "plain");
+    assert!(translated.packages.is_empty());
+    assert_eq!(translated.tolatex("→"), "\\textrightarrow");
+    assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["textcomp"]);
+
+    let custom = [("→".into(), TeX::in_mode(Mode::Text, "arrow".into()))].into_iter().collect();
+    let overridden = Transform::new(
+      ConversionMode::BibLaTeX,
+      MapOptions { packages: vec!["textcomp".into()], charmap: Some(custom), ..MapOptions::default() },
+    )
+    .unwrap();
+    let mut translated = overridden.with_options(TranslateOptions::default());
+    assert_eq!(translated.tolatex("→"), "arrow");
+    assert!(translated.packages.is_empty());
+  }
+
   /// Exercise plain text and both markup paths through the public translator.
   #[test]
   fn translation_markup_modes() {
@@ -963,19 +1008,19 @@ mod tests {
   fn generated_unicode_tables_are_ordered_and_sorted() {
     let tables = load_unicode_tables();
     for table in [&tables.minimal, &tables.bibtex, &tables.biblatex] {
-      for (key, _) in &table.default_map {
-        assert_eq!(ordered_nfd(key), *key, "misordered mapping key: {key:?}");
+      for (chr, _) in &table.default_map {
+        assert_eq!(ordered_nfd(chr), *chr, "misordered mapping key: {chr:?}");
       }
       assert!(table.default_map.windows(2).all(|pair| pair[0].0 < pair[1].0));
       for (_, map) in &table.package_overrides {
-        for (key, _) in map {
-          assert_eq!(ordered_nfd(key), *key, "misordered package mapping key: {key:?}");
+        for (chr, _) in map {
+          assert_eq!(ordered_nfd(chr), *chr, "misordered package mapping key: {chr:?}");
         }
         assert!(map.windows(2).all(|pair| pair[0].0 < pair[1].0));
       }
     }
-    for (key, _, _) in &tables.combining_marks {
-      assert_eq!(ordered_nfd(key), *key, "misordered combining recipe key: {key:?}");
+    for (chr, _, _) in &tables.combining_marks {
+      assert_eq!(ordered_nfd(chr), *chr, "misordered combining recipe key: {chr:?}");
     }
     assert!(tables.combining_marks.windows(2).all(|pair| pair[0].0 < pair[1].0));
   }

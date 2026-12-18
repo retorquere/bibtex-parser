@@ -56,11 +56,11 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
         for (unicode, recipe) in table["tolatex"].as_object().unwrap() {
           let mode = if recipe["mode"] == "text" { "Text" } else { "Math" };
           let entry = (mode.to_string(), recipe["control_sequence"].as_str().unwrap().to_string());
-          let key = ordered_nfd(unicode);
-          if let Some(previous) = entries.insert(key.clone(), entry.clone()) {
+          let chr = ordered_nfd(unicode);
+          if let Some(previous) = entries.insert(chr.clone(), entry.clone()) {
             // Equivalent ordered keys must agree rather than depend on source iteration order.
             if previous != entry {
-              return Err(format!("conflicting combining recipes after deterministic ordering for {key:?}").into());
+              return Err(format!("conflicting combining recipes after deterministic ordering for {chr:?}").into());
             }
           }
         }
@@ -94,11 +94,11 @@ fn extract_character_map(map: &Value) -> Result<CharacterMap> {
         (!packages.is_empty()).then_some(packages)
       }),
     };
-    let key = ordered_nfd(unicode);
-    if let Some(previous) = entries.insert(key.clone(), tex.clone()) {
+    let chr = ordered_nfd(unicode);
+    if let Some(previous) = entries.insert(chr.clone(), tex.clone()) {
       // Equivalent ordered keys must agree rather than silently overwrite one another.
       if previous != tex {
-        return Err(format!("conflicting Unicode mappings after deterministic ordering for {key:?}").into());
+        return Err(format!("conflicting Unicode mappings after deterministic ordering for {chr:?}").into());
       }
     }
   }
