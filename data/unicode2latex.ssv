@@ -2,14 +2,14 @@
 ! < \mathexclam math.unicode-math
 "\""" < \textquotedbl
 # < \mathoctothorpe math.unicode-math
-# = \#
+# = \# minimal
 $ < \mathdollar math
 $ < \textdollar text.textcomp
-$ = \$
+$ = \$ minimal
 % < \mathpercent math.unicode-math
-% = \%
+% = \% minimal
 & < \mathampersand math.unicode-math
-& = \&
+& = \& minimal
 ( < \lparen math.unicode-math
  < \left
 ) < \rparen math.unicode-math
@@ -24,32 +24,34 @@ $ = \$
 ; < \mathsemicolon math.unicode-math
 < < \less math.unicode-math
 < < \textless text
-< > < math
+< > < math minimal
 = < \equal math.unicode-math
 > < \greater math.unicode-math
 > < \textgreater
-> > > math
+> > > math minimal
 ? < \mathquestion math.unicode-math
 \u0040 < \mathatsign math.unicode-math
 [ < \lbrack math
+[ > {[} text minimal
 \\ < \
-\\ = \backslash math
-\\ = \textbackslash text
+\\ = \backslash math minimal
+\\ = \textbackslash text minimal
 ] < \rbrack math
-^ = \textasciicircum text
+] > {]} text minimal
+^ = \textasciicircum text minimal
 _ < \textunderscore text.textcomp
-_ = \_
+_ = \_ minimal
 i\uFE20a\uFE21 = \t{ia} text
 { < \textbraceleft text
 { < \lbrace math
-{ = \{ text
+{ = \{ text minimal
 | = \textbar text
 | = \vert math
 } < \textbraceright text
 } < \rbrace math
-} = \} text
-~ = \textasciitilde text
-\u00A0 = ~ space
+} = \} text minimal
+~ = \textasciitilde text minimal
+\u00A0 = ~ space minimal
 \u00A0 < \nobreakspace text space
 \u00A1 = \textexclamdown text
 \u00A2 = \textcent text.textcomp
@@ -277,10 +279,13 @@ i\u0306 = "{\u \i}" text
 \u0131 = \imath math
 \u0132 = \IJ text
 \u0133 < \ij text
-\u0133 > ij text
-\u01C9 > lj text
-\u01CC > nj text
-\u01F3 > dz text
+\u0133 > ij text minimal
+\u01C9 > lj text minimal
+\u01CC > nj text minimal
+\u01F3 > dz text minimal
+\u180E > \, text minimal
+\u2000 > \enspace text minimal
+\u3000 > " " text minimal
 ## Ĵ = \^J text
 j\u0302 = \^\j text
 ## Ķ = \c{K} text
@@ -2065,7 +2070,7 @@ u\u031B\u03031 = \arabichad math.unicode-math
 \u2009 = \, text space
 \u2009 < \thinspace
 \u200A = \mkern1mu math space
-\u200B = \hspace{0pt} text space
+\u200B = \hspace{0pt} text space minimal
 \u200C > \null text
 \u200C < {\aftergroup\ignorespaces} text
 \u200C < \textcompwordmark text
@@ -2113,7 +2118,7 @@ u\u031B\u03031 = \arabichad math.unicode-math
 \u2026 < \unicodeellipsis math.unicode-math
 \u2026 = \dots
 \u2027 > - text
-\u202F > \, text space
+\u202F > \, text space minimal
 \u2030 = \textperthousand text.textcomp
 \u2031 = \textpertenthousand text.textcomp
 \u2032 = \prime math
@@ -2140,7 +2145,7 @@ u\u031B\u03031 = \arabichad math.unicode-math
 \u2050 = \closure math.unicode-math
 \u2057 = \qprime math.unicode-math
 \u2057 > '''' math
-\u205F = \: space
+\u205F = \: space minimal
 \u2060 = \nolinebreak text
 \u2070 = ^{0} math
 \u2071 = \textsuperscript{i} text
@@ -4569,14 +4574,15 @@ A\u030A > \AA text
 \u301A = \openbracketleft math
 \u301B = \openbracketright math
 \u3030 = \hzigzag math.unicode-math
-\uFB00 > ff text
-\uFB01 > fi text
-\uFB02 > fl text
-\uFB03 > ffi text
-\uFB04 > ffl text
-\uFB05 > st text
-\uFB06 > st text
+\uFB00 > ff text minimal
+\uFB01 > fi text minimal
+\uFB02 > fl text minimal
+\uFB03 > ffi text minimal
+\uFB04 > ffl text minimal
+\uFB05 > st text minimal
+\uFB06 > st text minimal
 \uFFFD = \dbend text
+\uFEFF > "" text minimal
 \uD835\uDC00 = \mathbf{A} math
 \uD835\uDC01 = \mathbf{B} math
 \uD835\uDC02 = \mathbf{C} math

@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, error::Error, fs, path::Path};
 
-use rusqlite::{Connection, params};
-use serde_json::{Map, Value, json};
+use rusqlite::{params, Connection};
+use serde_json::{json, Map, Value};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -39,6 +39,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
         tex TEXT NOT NULL,
         mode TEXT CHECK(mode IN ('', 'math', 'text')),
         package TEXT NOT NULL,
+        minimal INT NOT NULL CHECK(minimal IN (0, 1)),
         combining INT NOT NULL CHECK(combining IN (0, 1)),
         stopgap INT NOT NULL CHECK(stopgap IN (0, 1))
     )",
@@ -74,6 +75,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
     let mut package = "";
     let mut combining = false;
     let mut stopgap = false;
+    let mut minimal = false;
     // Consume optional flags until the record has no fields left.
     // Stop parsing when the next optional field is empty.
     for flag in record.iter().skip(3).take_while(|flag| !flag.is_empty()) {
@@ -82,6 +84,8 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
         "math" | "text" => mode = flag,
         // Mark a character that combines with adjacent characters.
         "combining" => combining = true,
+        // Include this mapping in the minimal Unicode-to-TeX table.
+        "minimal" => minimal = true,
         // Mark a fallback conversion that is intentionally less precise.
         "stopgap" => stopgap = true,
         // Ignore the spacing marker because it has no database column.
@@ -116,7 +120,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
       // Stopgap mappings must not claim a TeX control sequence as their fallback text.
       errors.push(format!("record {line}: faulty stopgap {tex}"));
     }
-    db.execute("INSERT INTO texmap VALUES (?, ?, ?, ?, ?, ?, ?, ?)", params![line, unicode, conversion, tex, mode, package, combining, stopgap])?;
+    db.execute("INSERT INTO texmap VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", params![line, unicode, conversion, tex, mode, package, minimal, combining, stopgap])?;
   }
   if !errors.is_empty() {
     // Stop before writing tables when any input or sanity check failed.
@@ -177,7 +181,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
 
   // ---------------- U2T ----------------
   // Generate each supported Unicode-to-TeX table.
-  for name in ["minimal", "biblatex", "bibtex"] {
+  for table in ["minimal", "biblatex", "bibtex"] {
     // Build the Unicode-to-TeX mapping for one output mode.
     let mut mapping = Map::new();
     mapping.insert(String::new(), json!({}));
@@ -185,7 +189,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
     // within each stopgap group, mode-specific rows follow rows with an empty mode.
     for row in db
       .prepare(
-        "SELECT tex.unicode, tex.tex, tex.mode, tex.package, tex.combining, (
+        "SELECT tex.unicode, tex.tex, tex.mode, tex.package, tex.combining, tex.minimal, (
                 SELECT GROUP_CONCAT(package) FROM texmap alt
                 WHERE tex.package = '' AND alt.package <> '' AND tex.unicode = alt.unicode
                     AND alt.conversion IN ('u2t', '=')
@@ -193,31 +197,32 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
             FROM texmap tex WHERE tex.conversion IN ('u2t', '=')
             ORDER BY tex.stopgap, tex.mode, tex.line",
       )?
-      .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, bool>(4)?, row.get::<_, Option<String>>(5)?)))?
+      .query_map([], |row| {
+        Ok((
+          row.get::<_, String>(0)?,
+          row.get::<_, String>(1)?,
+          row.get::<_, String>(2)?,
+          row.get::<_, String>(3)?,
+          row.get::<_, bool>(4)?,
+          row.get::<_, bool>(5)?,
+          row.get::<_, Option<String>>(6)?,
+        ))
+      })?
     {
-      let (unicode, mut tex, mode, package, combining, alt) = row?;
-      if name == "minimal" {
-        let mut characters = unicode.chars();
-        if !characters.next().is_some_and(|character| {
-          matches!(
-            character,
-            '\u{00a0}' | '\u{0133}' | '\u{01c9}' | '\u{01cc}' | '\u{01f3}' | '\u{180e}' | '\u{2000}'..='\u{200b}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{fb00}'..='\u{fb04}' | '\u{fb06}' | '\u{feff}' | '#' | '<' | '>' | '\\' | '$' | '%' | '&' | '^' | '_' | '{' | '}' | '~' | ']'
-          )
-        }) || characters.next().is_some()
-        {
-          // Minimal mode preserves Unicode except TeX-special characters and compatibility ligatures.
-          continue;
-        }
-        if !package.is_empty() {
-          // Minimal mode cannot contain package-specific mappings.
-          return Err(format!("package-specific minimal mapping: {tex}").into());
-        }
+      let (unicode, mut tex, mode, package, combining, minimal, alt) = row?;
+      if table == "minimal" && !minimal {
+        // Only explicitly flagged mappings belong in the minimal table.
+        continue;
+      }
+      if table == "minimal" && !package.is_empty() {
+        // Minimal mode cannot contain package-specific mappings.
+        return Err(format!("package-specific minimal mapping: {tex}").into());
       }
       // Create a package bucket when this is its first mapping.
       // Create a character record when this is its first mode.
       let character = mapping.entry(package.clone()).or_insert_with(|| json!({})).as_object_mut().unwrap().entry(unicode.clone()).or_insert_with(|| json!({}));
       for mode in if mode.is_empty() { vec!["text", "math"] } else { vec![mode.as_str()] } {
-        if name == "bibtex" && mode == "text" {
+        if table == "bibtex" && mode == "text" {
           // Use BibTeX-safe names for braces in text mode.
           // http://tex.stackexchange.com/questions/230750/open-brace-in-bibtex-fields/230754#comment545453_230754
           match unicode.as_str() {
@@ -234,7 +239,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
           character["combining"] = json!(true);
         }
       }
-      if package.is_empty() && name != "minimal" {
+      if package.is_empty() && table != "minimal" {
         if let Some(alt) = alt.filter(|alt| !alt.is_empty()) {
           // Keep alternate package names available to BibTeX-style consumers.
           character["alt"] = json!(alt.split(',').collect::<BTreeSet<_>>());
@@ -242,7 +247,7 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
       }
     }
     // Keep package-free mappings separate from mappings requiring optional packages.
-    tables.push((name, json!({ "base": mapping.remove("").unwrap(), "package": mapping })));
+    tables.push((table, json!({ "base": mapping.remove("").unwrap(), "package": mapping })));
   }
 
   // ---------------- T2U ----------------

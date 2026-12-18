@@ -460,12 +460,8 @@ impl ConversionMode {
   }
 }
 
-/// Identify Unicode categories and selected ASCII symbols passed through by minimal modes.
+/// Identify characters whose Unicode categories are passed through by minimal modes.
 fn minimal_passthrough(character: char) -> bool {
-  // Keep these common ASCII symbols literal despite their Unicode symbol categories.
-  if matches!(character, '+' | '<' | '=' | '>' | '`' | '|') {
-    return true;
-  }
   use GeneralCategory::*;
   matches!(
     get_general_category(character),
@@ -516,6 +512,7 @@ fn minimal_passthrough(character: char) -> bool {
 pub struct Transform {
   map: CharMap,
   overrides: IndexSet<String>,
+  minimal: IndexSet<String>,
   math_script: IndexMap<String, ScriptMapping>,
   text_script: IndexMap<String, ScriptMapping>,
   mode: ConversionMode,
@@ -539,6 +536,12 @@ impl Transform {
       ConversionMode::BibTeX | ConversionMode::BibTeXCreator | ConversionMode::BibTeXMinimal => &tables.bibtex,
       ConversionMode::BibLaTeX | ConversionMode::BibLaTeXMinimal => &tables.biblatex,
       ConversionMode::Minimal => &tables.minimal,
+    };
+    // Exempt explicit minimal mappings from category-based passthrough in the minimal modes.
+    let minimal = if mode.is_category_minimal() {
+      tables.minimal.default_map.iter().map(|(key, _)| key.clone()).collect()
+    } else {
+      IndexSet::new()
     };
     // Work on a deep copy so per-instance adjustments do not mutate shared table data.
     let mut map: CharMap = selected_table
@@ -597,7 +600,7 @@ impl Transform {
         entry.controlsequencespacer = true;
       }
     }
-    Ok(Self { map, overrides, math_script: math_scripts, text_script, mode })
+    Ok(Self { map, overrides, minimal, math_script: math_scripts, text_script, mode })
   }
 
   /// Create a translation context that borrows this map and owns its options.
@@ -619,9 +622,13 @@ impl Transform {
   ///
   /// Passthrough characters, ASCII, control sequences and mappings requiring packages retain normal conversion.
   pub(crate) fn script_mapping(&self, character: char) -> Option<(&'static str, &str)> {
+    let key = ordered_nfd(&character.to_string());
+    // Return no script mapping for minimal mode, ASCII, and category-passthrough characters.
+    // These characters are still translated later; minimal-table entries and overrides
+    // remain eligible for script grouping in category-minimal modes (except ASCII).
     if self.mode == ConversionMode::Minimal
       || character.is_ascii()
-      || (self.mode.is_category_minimal() && minimal_passthrough(character) && !self.overrides.contains(&ordered_nfd(&character.to_string())))
+      || (self.mode.is_category_minimal() && !self.minimal.contains(&key) && minimal_passthrough(character) && !self.overrides.contains(&key))
     {
       return None;
     }
@@ -762,7 +769,12 @@ impl Translation<'_> {
       let key = if self.transform.mode.is_category_minimal() { Cow::Owned(ordered_nfd(matched)) } else { Cow::Borrowed(matched) };
       let mapped = match unit {
         Char::Single(single) => {
+          // In category-minimal modes, retain allowed characters verbatim unless the
+          // minimal table or an explicit ASCII/custom override requires a mapping.
+          // Other modes always look up the normalized key. A missing mapping is
+          // retained verbatim by the fallback below.
           let preserve = self.transform.mode.is_category_minimal()
+            && !self.transform.minimal.contains(key.as_ref())
             && single.chars().all(minimal_passthrough)
             && !self.transform.overrides.contains(key.as_ref());
           if preserve { None } else { self.transform.map.get(key.as_ref()).cloned() }
@@ -903,8 +915,10 @@ mod tests {
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
       (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
       (ConversionMode::Minimal, "ñ", "ñ"),
-      (ConversionMode::BibTeXMinimal, "+<=>`|", "+<=>`|"),
-      (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+<=>`|"),
+      (ConversionMode::BibTeXMinimal, "+<=>`|", "+$<$=$>$`\\textbar"),
+      (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+$<$=$>$`\\textbar"),
+      (ConversionMode::BibTeXMinimal, "ǳ Ω {", "dz Ω \\textbraceleft"),
+      (ConversionMode::BibLaTeXMinimal, "ǳ Ω {", "dz Ω \\{"),
       (ConversionMode::BibLaTeX, "\u{1d43}\u{1d47}", "\\textsuperscript{ab}"),
       (ConversionMode::BibLaTeX, "\u{2093}\u{2091}", "\\textsubscript{xe}"),
       (ConversionMode::BibLaTeX, "O\u{2087}\u{208b}\u{2093}", "O$_{7-x}$"),

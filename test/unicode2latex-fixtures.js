@@ -185,9 +185,8 @@ for (const fixture of fixtures) {
       titlecase: titleCaseFor(entry),
       caseprotection: caseProtectionFor(entry),
       transform: !!entry.transform,
-      mappings: entry.mappings ?? null,
     }
-    const inputKey = JSON.stringify([input.title, input.titlecase, input.caseprotection, input.transform, input.mappings])
+    const inputKey = JSON.stringify([input.title, input.titlecase, input.caseprotection, input.transform])
     const priorInputs = seenInputs.get(inputKey) ?? []
     const firstOccurrence = priorInputs.find(prior => isDeepStrictEqual(prior.author, input.author))
     if (firstOccurrence) {
@@ -209,7 +208,7 @@ for (const fixture of fixtures) {
         const conversionMode = mode === 'minimal' ? 'bibtex-minimal' : mode
         let actual
         if (entry.transform) {
-          const converter = new Transform(conversionMode, entry.mappings)
+          const converter = new Transform(conversionMode)
           const packages = new Set()
           actual = converter.tolatex(entry.title, { packages })
           if (entry.packages?.[mode]) assert.deepEqual([...packages], entry.packages[mode])
