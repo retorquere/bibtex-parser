@@ -130,8 +130,10 @@ declare required packages.
 
 In BibTeX and BibLaTeX modes, the converter tries progressively shorter ordered
 mark prefixes. For each prefix it prefers a mapping of the base and marks, then
-tries the combining entry applied to the mapped base. Remaining marks are applied
-individually; an unmapped mark is retained after a space without stopping later marks.
+tries a combining entry compatible with the mapped base. Remaining compatible marks
+apply to the base; incompatible marks are emitted separately in their own mode with
+an empty argument, and unknown marks as literal text after a space. Later compatible
+marks still apply to the base.
 An unmapped base follows the first resolved combining entry's mode; if no mark
 resolves, the base and marks are treated as text.
 

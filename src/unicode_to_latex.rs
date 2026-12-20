@@ -679,37 +679,53 @@ impl Transform {
     format!("{text}{}", if controlsequencespacer { "\0" } else { "" })
   }
 
-  /// Apply the combining entry for an ordered-NFD mark sequence to a base mapping.
+  /// Apply an ordered-NFD mark sequence when its mode is available in the base.
   ///
-  /// Prefer the entry's text/math mode when the base supports it; otherwise use
-  /// the base's available mode, even when the entry declares a different mode.
-  /// Return `None` when the mark sequence has no combining entry. Preserve the
-  /// selected mapping's metadata and apply the control sequence inside scripts.
+  /// Return `None` for an unknown sequence or an incompatible base mode. Preserve
+  /// the selected mapping's metadata and apply the control sequence inside scripts.
   fn apply(&self, base_entry: &TeX, marks: &str) -> Option<TeX> {
-    let combining_marks = &load_unicode_tables().combining_marks;
-    // Find `marks` in the sorted list. If it is not found, `.ok()?` returns None.
-    // Otherwise, take the mode and control sequence from the matching entry.
-    let (_, mode, control_sequence) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(chr, _, _)| chr.as_str()).ok()?)?;
+    // Unknown marks are handled as literal text by the caller.
+    let (mode, control_sequence) = combining_entry(marks)?;
+    // A control sequence must not be applied to a base that lacks its declared mode.
+    base_entry.get(mode)?;
     let mut entry = base_entry.clone();
-    // Prefer the combining entry's mode when available; otherwise retain the base's mode.
-    if mode == "Text" && entry.get(Mode::Text).is_some() {
-      entry.math = None;
-    } else if mode == "Math" && entry.get(Mode::Math).is_some() {
-      entry.text = None;
+    match mode {
+      // Retain only the form compatible with the selected combining entry.
+      Mode::Text => entry.math = None,
+      Mode::Math => entry.text = None,
     }
     transform_combined(&mut entry, |character| {
       let uses_control_word = control_sequence.bytes().any(|byte| byte.is_ascii_alphabetic());
       let is_single = character.chars().count() == 1 || is_control_word(character);
       if uses_control_word && is_single {
+        // A space terminates a control word before its single-token argument.
         format!("\\{control_sequence} {character}")
       } else if uses_control_word || !is_single {
+        // Braces keep a multi-token argument together after the command.
         format!("\\{control_sequence}{{{character}}}")
       } else {
+        // A control symbol can take its single-token argument directly.
         format!("\\{control_sequence}{character}")
       }
     });
     Some(entry)
   }
+}
+
+/// Look up a mark sequence and return its declared mode and TeX control sequence.
+fn combining_entry(marks: &str) -> Option<(Mode, &'static str)> {
+  let combining_marks = &load_unicode_tables().combining_marks;
+  // Find `marks` in the sorted list. If it is not found, `.ok()?` returns None.
+  // Otherwise, take the mode and control sequence from the matching entry.
+  let (_, mode, control_sequence) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(chr, _, _)| chr.as_str()).ok()?)?;
+  // Keep the stored mode so incompatible marks can be emitted with matching delimiters.
+  let mode = match mode.as_str() {
+    "Text" => Mode::Text,
+    "Math" => Mode::Math,
+    // The generator only emits these two modes; an invalid table is an error.
+    _ => unreachable!("generated combining entry has an invalid mode"),
+  };
+  Some((mode, control_sequence))
 }
 
 /// Transform each nonempty text/math form while preserving its script structure.
@@ -720,6 +736,7 @@ impl Transform {
 fn transform_combined(entry: &mut TeX, transform: impl Fn(&str) -> String) {
   for (mode, value) in [(Mode::Text, &mut entry.text), (Mode::Math, &mut entry.math)] {
     let Some(value) = value.as_mut().filter(|value| !value.is_empty()) else {
+      // Absent and empty mappings must not gain output by applying a mark.
       continue;
     };
     let script = match mode {
@@ -730,10 +747,12 @@ fn transform_combined(entry: &mut TeX, transform: impl Fn(&str) -> String) {
     *value = if let Some(script) = script {
       let argument = transform(&script.argument);
       match mode {
+        // Restore the original script kind with the transformed argument.
         Mode::Text => format!("{}{argument}}}", script.kind.text_prefix()),
         Mode::Math => format!("{}{{{argument}}}", script.kind.math_prefix()),
       }
     } else {
+      // Ordinary mappings have no script wrapper to preserve.
       transform(value)
     };
   }
@@ -778,6 +797,7 @@ impl Translation<'_> {
     let mut latex = String::new();
     let mut script = ScriptRun::default();
     for chr in chars(&ordered_nfd(text)) {
+      let mut following = Vec::new();
       let mapped = match chr {
         Char::Single(single) => {
           // In category-minimal modes, retain allowed characters verbatim unless the
@@ -797,6 +817,7 @@ impl Translation<'_> {
           Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeX::in_mode(Mode::Text, "ia".into())))
         }
 
+        // Legacy minimal mode passes combined sequences through unchanged.
         Char::Combined { .. } if self.transform.mode == ConversionMode::Minimal => None,
         Char::Combined { base, .. }
           if self.transform.mode.is_category_minimal()
@@ -832,8 +853,8 @@ impl Translation<'_> {
                 // the captured base entry out; clone it for the owned result.
                 Some((base_entry.clone(), end))
               } else {
-                // Apply the combining entry for this prefix to the base; if none
-                // exists, keep searching shorter prefixes. Record consumed bytes.
+                // Apply a combining entry only if its mode is available in the base.
+                // Otherwise try shorter prefixes; record consumed bytes on success.
                 self.transform.apply(&base_entry, &marks[..end]).map(|mapped| (mapped, end))
               }
             })
@@ -841,14 +862,21 @@ impl Translation<'_> {
           // An exact prefix mapping, a mapped base, or an applied combining
           // prefix already determines the available output modes.
           let mut has_mapping = mapped_base.is_some() || consumed > 0;
-          // Apply each unconsumed mark in order to the result of the preceding one.
-          // A missing entry is retained after a space, without stopping later marks.
+          // Compatible marks update the base, even after an incompatible mark.
+          // Queue incompatible and unknown marks for separate output after the base.
           for mark in marks[consumed..].chars() {
-            if let Some(mapped) = self.transform.apply(&entry, mark.encode_utf8(&mut [0; 4])) {
+            let mut buffer = [0; 4];
+            let mark = mark.encode_utf8(&mut buffer);
+            if let Some(mapped) = self.transform.apply(&entry, mark) {
+              // Keep modifying the base so later compatible marks can still apply.
               entry = mapped;
               has_mapping = true;
+            } else if let Some((mark_mode, control_sequence)) = combining_entry(mark) {
+              // A known mark in the wrong mode gets its own empty argument.
+              following.push(TeX::in_mode(mark_mode, format!("\\{control_sequence}{{}}")));
             } else {
-              transform_combined(&mut entry, |text| format!("{text} {mark}"));
+              // Unknown marks are literal text, separated from the preceding output.
+              following.push(TeX::in_mode(Mode::Text, format!(" {mark}")));
             }
           }
           if !has_mapping {
@@ -862,49 +890,56 @@ impl Translation<'_> {
       let was_mapped = mapped.is_some();
       // Preserve unsupported characters verbatim rather than dropping them.
       let mapped = mapped.unwrap_or_else(|| TeX::in_mode(Mode::Text, chr.matched().into()));
-      // in and out of math mode
-      let switched = mapped.get(mode).is_none();
-      if switched {
+      for (part, mapped) in std::iter::once(mapped).chain(following).enumerate() {
         // A mapping absent from the current mode requires switching before appending it.
-        script.flush(&mut latex, self.transform, mode == Mode::Math);
-        mode = mode.other();
-        latex.push_str(delimiter(mode));
-      }
-      // controlsequencespacer \0 clean up below
-      // A mapping may have no TeX in the final active mode; skip that unit.
-      let Some(text) = mapped.get(mode) else {
-        continue;
-      };
-      // Combined mappings can change the base's script argument, so classify the
-      // resulting TeX rather than reusing the original base's cached argument.
-      let combined_script = if matches!(chr, Char::Combined { .. }) && was_mapped {
-        match mode {
-          Mode::Math => ScriptMapping::math(text),
-          Mode::Text => ScriptMapping::text(text),
+        if mapped.get(mode).is_none() {
+          script.flush(&mut latex, self.transform, mode == Mode::Math);
+          mode = mode.other();
+          latex.push_str(delimiter(mode));
         }
-      } else {
-        None
-      };
-      let script_mapping = if matches!(chr, Char::Combined { .. }) {
-        combined_script.as_ref()
-      } else if was_mapped || !self.transform.mode.is_category_minimal() {
-        match mode {
-          Mode::Math => self.transform.math_script.get(chr.matched()),
-          Mode::Text => self.transform.text_script.get(chr.matched()),
+        // A mapping may have no TeX in the final active mode; skip that unit.
+        let Some(text) = mapped.get(mode) else {
+          continue;
+        };
+        // Combined mappings can change the base's script argument, so classify the
+        // resulting TeX rather than reusing the original base's cached argument.
+        let combined_script = if part == 0 && matches!(chr, Char::Combined { .. }) && was_mapped {
+          match mode {
+            // Classify the transformed base in the mode actually being emitted.
+            Mode::Math => ScriptMapping::math(text),
+            Mode::Text => ScriptMapping::text(text),
+          }
+        } else {
+          // Separate marks and passed-through sequences are not transformed scripts.
+          None
+        };
+        let script_mapping = if part != 0 {
+          // Standalone marks must not be merged as part of the base's script.
+          None
+        } else if matches!(chr, Char::Combined { .. }) {
+          // Combined mappings need the freshly classified script argument.
+          combined_script.as_ref()
+        } else if was_mapped || !self.transform.mode.is_category_minimal() {
+          // Single-character mappings can use their precomputed classification.
+          match mode {
+            Mode::Math => self.transform.math_script.get(chr.matched()),
+            Mode::Text => self.transform.text_script.get(chr.matched()),
+          }
+        } else {
+          // Category-minimal passthrough must not acquire a script mapping.
+          None
+        };
+        if let Some(script_mapping) = script_mapping {
+          script.append(&mut latex, self.transform, mode, script_mapping, mapped.controlsequencespacer);
+        } else {
+          // Ordinary math or text mappings end the active script without inspecting emitted TeX.
+          script.flush(&mut latex, self.transform, false);
+          latex.push_str(&self.transform.braceorspace(mode, text, mapped.controlsequencespacer));
         }
-      } else {
-        None
-      };
-      if let Some(script_mapping) = script_mapping {
-        script.append(&mut latex, self.transform, mode, script_mapping, mapped.controlsequencespacer);
-      } else {
-        // Ordinary math or text mappings end the active script without inspecting emitted TeX.
-        script.flush(&mut latex, self.transform, false);
-        latex.push_str(&self.transform.braceorspace(mode, text, mapped.controlsequencespacer));
-      }
-      if let Some(packages) = mapped.alt {
-        // Report packages required for the selected alternate mapping to the caller.
-        self.packages.extend(packages);
+        if let Some(packages) = mapped.alt {
+          // Report packages required for the selected alternate mapping to the caller.
+          self.packages.extend(packages);
+        }
       }
     }
     script.flush(&mut latex, self.transform, false);
@@ -1055,12 +1090,12 @@ mod tests {
     let mut translated = transform.with_options(TranslateOptions::default());
 
     assert_eq!(translated.tolatex("x\u{0301}"), "$Y$");
-    assert_eq!(translated.tolatex("x\u{0301}\u{0315}"), "$Y \u{0315}$");
+    assert_eq!(translated.tolatex("x\u{0301}\u{0315}"), "$Y$ \u{0315}");
     assert_eq!(translated.tolatex("x\u{0301}\u{0304}"), "\\textacutemacron B");
     assert_eq!(translated.tolatex("z\u{0301}\u{0304}"), "$W$");
   }
 
-  /// Preserve unknown marks and continue applying later known marks to the base.
+  /// Emit incompatible or unknown marks separately while applying later compatible marks.
   #[test]
   fn combining_unmapped_marks_and_base_modes() {
     let charmap = [
@@ -1073,14 +1108,21 @@ mod tests {
     let mut translated = transform.with_options(TranslateOptions::default());
 
     assert_eq!(translated.tolatex("x\u{0315}"), "B \u{0315}");
-    assert_eq!(translated.tolatex("x\u{0320}\u{0301}"), "{\\'{B \u{0320}}}");
-    assert_eq!(translated.tolatex("y\u{0301}"), "$\\'C$");
+    assert_eq!(translated.tolatex("x\u{0320}\u{0301}"), "\\'B \u{0320}");
+    assert_eq!(translated.tolatex("y\u{0301}"), "$C${\\'{}}");
+    assert_eq!(translated.tolatex("y\u{0315}"), "$C$ \u{0315}");
+    assert_eq!(translated.tolatex("x\u{0305}"), "B$\\overline{}$");
+    assert_eq!(translated.tolatex("x\u{0305}\u{0308}"), "\\\"B$\\overline{}$");
     assert_eq!(translated.tolatex("\u{e000}\u{0315}"), "\u{e000} \u{0315}");
     assert_eq!(translated.tolatex("\u{e000}\u{0305}"), "$\\overline \u{e000}$");
     assert_eq!(translated.tolatex("y\u{e000}\u{0305}"), "$C\\overline \u{e000}$");
-    assert_eq!(translated.tolatex("\u{e000}\u{0320}\u{0305}"), "$\\overline{\u{e000} \u{0320}}$");
-    assert_eq!(translated.tolatex("\u{e000}\u{0301}\u{0305}"), "\\overline{\\'\u{e000}}");
-    assert_eq!(translated.tolatex("\u{e000}\u{0305}\u{0308}"), "$\\\"{\\overline \u{e000}}$");
+    assert_eq!(translated.tolatex("\u{e000}\u{0320}\u{0305}"), "$\\overline \u{e000}$ \u{0320}");
+    assert_eq!(translated.tolatex("\u{e000}\u{0301}\u{0305}"), "\\'\u{e000}$\\overline{}$");
+    assert_eq!(translated.tolatex("\u{e000}\u{0305}\u{0308}"), "$\\overline \u{e000}${\\\"{}}");
+
+    let mut braced = transform.with_options(TranslateOptions { bracemath: true, ..TranslateOptions::default() });
+    assert_eq!(braced.tolatex("x\u{0305}"), "B{$\\overline{}$}");
+    assert_eq!(braced.tolatex("y\u{0315}"), "{$C$} \u{0315}");
   }
 
   /// Apply marks inside text and math script arguments before concatenating runs.
@@ -1097,9 +1139,10 @@ mod tests {
     let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
     let mut translated = transform.with_options(TranslateOptions::default());
 
-    assert_eq!(translated.tolatex("x\u{0301}y"), "$^{\\'ab}$");
+    assert_eq!(translated.tolatex("x\u{0301}y"), "$^a${\\'{}}$^b$");
+    assert_eq!(translated.tolatex("x\u{0305}y"), "$^{\\overline ab}$");
     assert_eq!(translated.tolatex("s\u{0301}t"), "\\textsuperscript{\\'ab}");
-    assert_eq!(translated.tolatex("x\u{0315}y"), "$^{a \u{0315}b}$");
+    assert_eq!(translated.tolatex("x\u{0315}y"), "$^a$ \u{0315}$^b$");
   }
 
   /// Check that generated keys use deterministic mark order and remain binary-search sorted.
