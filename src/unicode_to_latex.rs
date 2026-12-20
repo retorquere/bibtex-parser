@@ -4,7 +4,6 @@ use crate::canonical_order::ordered_nfd;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::Deserialize;
-use std::borrow::Cow;
 use std::sync::OnceLock;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
@@ -680,37 +679,63 @@ impl Transform {
     format!("{text}{}", if controlsequencespacer { "\0" } else { "" })
   }
 
-  /// Apply one combining mark, preferring explicit complete-sequence mappings.
+  /// Apply the combining entry for an ordered-NFD mark sequence to a base mapping.
+  ///
+  /// Prefer the entry's text/math mode when the base supports it; otherwise use
+  /// the base's available mode, even when the entry declares a different mode.
+  /// Return `None` when the mark sequence has no combining entry. Preserve the
+  /// selected mapping's metadata and apply the control sequence inside scripts.
   fn apply(&self, base_entry: &TeX, marks: &str) -> Option<TeX> {
-    // Prefer exact mappings for the complete text/math sequence over synthesized accents.
-    for mode in [Mode::Text, Mode::Math] {
-      if let Some(resolved) = base_entry.get(mode).and_then(|text| self.map.get(&format!("{text}{marks}"))) {
-        return Some(resolved.clone());
-      }
-    }
-    // Otherwise use the combining-mark entry, which specifies its TeX control sequence and output mode.
     let combining_marks = &load_unicode_tables().combining_marks;
-    let (_, mode_str, control_sequence) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(chr, _, _)| chr.as_str()).ok()?)?;
-    let mode = if mode_str == "Text" { Mode::Text } else { Mode::Math };
-    // Apply the entry only if the base character mapping supports its output mode.
-    let character = base_entry.get(mode)?;
-    // Original regex: /[a-z]/i
-    let uses_control_word = control_sequence.bytes().any(|byte| byte.is_ascii_alphabetic());
-    // A bare TeX control word represents one character despite its string length.
-    let is_single = character.chars().count() == 1 || is_control_word(character);
-    let tex = if uses_control_word && is_single {
-      format!("\\{control_sequence} {character}")
+    // Find `marks` in the sorted list. If it is not found, `.ok()?` returns None.
+    // Otherwise, take the mode and control sequence from the matching entry.
+    let (_, mode, control_sequence) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(chr, _, _)| chr.as_str()).ok()?)?;
+    let mut entry = base_entry.clone();
+    // Prefer the combining entry's mode when available; otherwise retain the base's mode.
+    if mode == "Text" && entry.get(Mode::Text).is_some() {
+      entry.math = None;
+    } else if mode == "Math" && entry.get(Mode::Math).is_some() {
+      entry.text = None;
     }
-    else if uses_control_word || !is_single {
-      format!("\\{control_sequence}{{{character}}}")
-    }
-    else {
-      format!("\\{control_sequence}{character}")
-    };
-    let mut entry = TeX::in_mode(mode, tex);
-    // A synthesized accent still uses the base character's TeX.
-    entry.alt = base_entry.alt.clone();
+    transform_combined(&mut entry, |character| {
+      let uses_control_word = control_sequence.bytes().any(|byte| byte.is_ascii_alphabetic());
+      let is_single = character.chars().count() == 1 || is_control_word(character);
+      if uses_control_word && is_single {
+        format!("\\{control_sequence} {character}")
+      } else if uses_control_word || !is_single {
+        format!("\\{control_sequence}{{{character}}}")
+      } else {
+        format!("\\{control_sequence}{character}")
+      }
+    });
     Some(entry)
+  }
+}
+
+/// Transform each nonempty text/math form while preserving its script structure.
+///
+/// The callback receives either the complete TeX form or, for a classified
+/// script, just its argument. Rebuilding scripts with braces keeps a transformed
+/// multi-token argument together and allows adjacent scripts to be concatenated.
+fn transform_combined(entry: &mut TeX, transform: impl Fn(&str) -> String) {
+  for (mode, value) in [(Mode::Text, &mut entry.text), (Mode::Math, &mut entry.math)] {
+    let Some(value) = value.as_mut().filter(|value| !value.is_empty()) else {
+      continue;
+    };
+    let script = match mode {
+      Mode::Text => ScriptMapping::text(value),
+      Mode::Math => ScriptMapping::math(value),
+    };
+    // Applying a mark to the whole script would prevent adjacent scripts from merging.
+    *value = if let Some(script) = script {
+      let argument = transform(&script.argument);
+      match mode {
+        Mode::Text => format!("{}{argument}}}", script.kind.text_prefix()),
+        Mode::Math => format!("{}{{{argument}}}", script.kind.math_prefix()),
+      }
+    } else {
+      transform(value)
+    };
   }
 }
 
@@ -738,7 +763,7 @@ impl Translation<'_> {
     }
   }
 
-  /// Transform NFD input to NFC LaTeX, accumulating package suggestions across calls.
+  /// Convert text using ordered-NFD lookup keys, accumulating package suggestions.
   fn text_to_latex(&mut self, text: &str) -> String {
     // Output starts in text mode; each mapping may require switching modes.
     let mut mode = Mode::Text;
@@ -752,61 +777,91 @@ impl Translation<'_> {
     };
     let mut latex = String::new();
     let mut script = ScriptRun::default();
-    // Category-minimal modes inspect original scalars so a symbol's decomposition cannot
-    // be mistaken for a letter or mark, and permitted decomposed text stays verbatim.
-    let normalized = if self.transform.mode.is_category_minimal() { String::new() } else { ordered_nfd(text) };
-    let units: Box<dyn Iterator<Item = Char<'_>>> = if self.transform.mode.is_category_minimal() {
-      Box::new(text.char_indices().map(|(index, character)| Char::Single(&text[index..index + character.len_utf8()])))
-    } else {
-      Box::new(chars(&normalized))
-    };
-    for unit in units {
-      let matched = unit.matched();
-      let chr = if self.transform.mode.is_category_minimal() { Cow::Owned(ordered_nfd(matched)) } else { Cow::Borrowed(matched) };
-      let mapped = match unit {
+    for chr in chars(&ordered_nfd(text)) {
+      let mapped = match chr {
         Char::Single(single) => {
           // In category-minimal modes, retain allowed characters verbatim unless the
           // minimal table or an explicit ASCII/custom override requires a mapping.
           // Other modes always look up the normalized input. A missing mapping is
           // retained verbatim by the fallback below.
           let preserve = self.transform.mode.is_category_minimal()
-            && !self.transform.minimal.contains(chr.as_ref())
+            && !self.transform.minimal.contains(single)
             && single.chars().all(minimal_passthrough)
-            && !self.transform.overrides.contains(chr.as_ref());
-          if preserve { None } else { self.transform.map.get(chr.as_ref()).cloned() }
+            && !self.transform.overrides.contains(single);
+          if preserve { None } else { self.transform.map.get(single).cloned() }
         }
+
         Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
         Char::Tie(tie) => {
           // The tie sequence has a readable fallback when no explicit tie mapping exists.
           Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeX::in_mode(Mode::Text, "ia".into())))
         }
+
         Char::Combined { .. } if self.transform.mode == ConversionMode::Minimal => None,
+        Char::Combined { base, .. }
+          if self.transform.mode.is_category_minimal()
+            && matches!(
+              get_general_category(base.chars().next().expect("a combined character has a base")),
+              GeneralCategory::LowercaseLetter | GeneralCategory::OtherLetter | GeneralCategory::UppercaseLetter | GeneralCategory::TitlecaseLetter
+            ) =>
+        {
+          // Category-minimal modes retain letter-plus-mark sequences instead of applying accents.
+          None
+        }
         Char::Combined { matched, base, marks } => {
-          if let Some(entry) = self.transform.map.get(matched) {
-            // Exact full-sequence mappings take precedence over decomposing and composing marks.
-            Some(entry.clone())
+          let mapped_base = self.transform.map.get(base);
+          // An unmapped base can follow the first resolved mark's mode. Keep both
+          // forms until a mark selects one; without a resolved mark it is text.
+          let base_entry = mapped_base.cloned().unwrap_or_else(|| TeX {
+            text: Some(base.into()),
+            math: Some(base.into()),
+            ..TeX::default()
+          });
+          // Try full and progressively shorter mark prefixes at UTF-8 boundaries.
+          // `end` counts bytes, so it can also identify the remaining marks without
+          // splitting a multi-byte Unicode scalar. At each length, an exact input
+          // mapping wins over combining the base with the same prefix's control sequence.
+          let (mut entry, consumed) = std::iter::once(marks.len()).chain(marks.char_indices().map(|(index, _)| index).rev())
+            .find_map(|end| {
+              if let Some(mapped) = self.transform.map.get(&matched[..base.len() + end]) {
+                // A direct mapping retains its own text/math forms and metadata.
+                Some((mapped.clone(), end))
+              } else if end == 0 {
+                // The unmarked base always resolves, even if it has no explicit mapping.
+                // `find_map` may invoke its closure repeatedly, so it cannot move
+                // the captured base entry out; clone it for the owned result.
+                Some((base_entry.clone(), end))
+              } else {
+                // Apply the combining entry for this prefix to the base; if none
+                // exists, keep searching shorter prefixes. Record consumed bytes.
+                self.transform.apply(&base_entry, &marks[..end]).map(|mapped| (mapped, end))
+              }
+            })
+            .expect("the empty combining prefix resolves to the base");
+          // An exact prefix mapping, a mapped base, or an applied combining
+          // prefix already determines the available output modes.
+          let mut has_mapping = mapped_base.is_some() || consumed > 0;
+          // Apply each unconsumed mark in order to the result of the preceding one.
+          // A missing entry is retained after a space, without stopping later marks.
+          for mark in marks[consumed..].chars() {
+            if let Some(mapped) = self.transform.apply(&entry, mark.encode_utf8(&mut [0; 4])) {
+              entry = mapped;
+              has_mapping = true;
+            } else {
+              transform_combined(&mut entry, |text| format!("{text} {mark}"));
+            }
           }
-          else {
-            let marks: Vec<char> = marks.chars().collect();
-            let base_entry = self.transform.map.get(base).cloned().unwrap_or_else(|| TeX {
-              text: Some(base.into()),
-              math: Some(base.into()),
-              ..TeX::default()
-            });
-            // Deterministic CCC order matches generated keys; prefer the longest exact recipe prefix.
-            let resolved = (0..=marks.len()).rev().find_map(|length| {
-              let prefix = marks[..length].iter().collect::<String>();
-              self.transform.apply(&base_entry, &prefix).map(|entry| (entry, length))
-            });
-            let (entry, consumed) = resolved.unwrap_or((base_entry, 0));
-            marks[consumed..].iter().try_fold(entry, |entry, mark| self.transform.apply(&entry, &mark.to_string()))
+          if !has_mapping {
+            // With neither a base mapping nor a known mark, literal input is text.
+            entry.math = None;
           }
+          Some(entry)
         }
       };
 
       let was_mapped = mapped.is_some();
       // Preserve unsupported characters verbatim rather than dropping them.
-      let mapped = mapped.unwrap_or_else(|| TeX::in_mode(Mode::Text, matched.into()));
+      let mapped = mapped.unwrap_or_else(|| TeX::in_mode(Mode::Text, chr.matched().into()));
       // in and out of math mode
       let switched = mapped.get(mode).is_none();
       if switched {
@@ -820,10 +875,22 @@ impl Translation<'_> {
       let Some(text) = mapped.get(mode) else {
         continue;
       };
-      let script_mapping = if was_mapped || !self.transform.mode.is_category_minimal() {
+      // Combined mappings can change the base's script argument, so classify the
+      // resulting TeX rather than reusing the original base's cached argument.
+      let combined_script = if matches!(chr, Char::Combined { .. }) && was_mapped {
         match mode {
-          Mode::Math => self.transform.math_script.get(chr.as_ref()),
-          Mode::Text => self.transform.text_script.get(chr.as_ref()),
+          Mode::Math => ScriptMapping::math(text),
+          Mode::Text => ScriptMapping::text(text),
+        }
+      } else {
+        None
+      };
+      let script_mapping = if matches!(chr, Char::Combined { .. }) {
+        combined_script.as_ref()
+      } else if was_mapped || !self.transform.mode.is_category_minimal() {
+        match mode {
+          Mode::Math => self.transform.math_script.get(chr.matched()),
+          Mode::Text => self.transform.text_script.get(chr.matched()),
         }
       } else {
         None
@@ -879,6 +946,40 @@ mod tests {
     }
   }
 
+  /// Preserve combined letter categories in minimal modes while still mapping symbols.
+  #[test]
+  fn minimal_combined_letter_categories() {
+    let charmap: CharMap = [
+      ("x\u{0301}".into(), TeX::in_mode(Mode::Text, "override".into())),
+      ("=\u{0338}".into(), TeX::in_mode(Mode::Math, "mapped".into())),
+    ]
+    .into_iter()
+    .collect();
+    for mode in [ConversionMode::Minimal, ConversionMode::BibTeXMinimal, ConversionMode::BibLaTeXMinimal] {
+      let transform = Transform::new(mode, MapOptions { charmap: Some(charmap.clone()), ..MapOptions::default() }).unwrap();
+      let mut translated = transform.with_options(TranslateOptions::default());
+      for (input, expected) in [
+        ("é", "e\u{0301}"),
+        ("Ω\u{0301}", "Ω\u{0301}"),
+        ("漢\u{0301}", "漢\u{0301}"),
+        ("ǅ\u{0301}", "ǅ\u{0301}"),
+        ("x\u{0301}", "x\u{0301}"),
+      ] {
+        assert_eq!(translated.tolatex(input), expected);
+      }
+      if mode.is_category_minimal() {
+        assert_eq!(translated.tolatex("=\u{0338}"), "$mapped$");
+      }
+      if mode == ConversionMode::BibTeXMinimal {
+        let mut markup = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
+        assert_eq!(markup.tolatex("<i>é & Ω</i>").nfc().collect::<String>(), "\\emph{é \\& Ω}");
+      }
+    }
+
+    let transform = Transform::new(ConversionMode::BibTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("x\u{0301}"), "override");
+  }
+
   /// Report the package of a selected mapping, not packages offering unused alternatives.
   #[test]
   fn packages_follow_selected_mappings() {
@@ -930,13 +1031,75 @@ mod tests {
     let marks = "\u{0301}\u{0327}\u{0323}\u{0300}\u{0315}\u{0308}";
     assert_eq!(ordered_nfd("x\u{0301}\u{0327}"), ordered_nfd("x\u{0327}\u{0301}"));
     assert_eq!(ordered_nfd("x\u{0301}\u{0300}"), ordered_nfd("x\u{0300}\u{0301}"));
-    let charmap = [("x".into(), TeX::in_mode(Mode::Text, "B".into())), (format!("B{marks}"), TeX::in_mode(Mode::Text, "mapped".into()))].into_iter().collect();
+    let charmap = [("x".into(), TeX::in_mode(Mode::Text, "B".into())), (format!("x{marks}"), TeX::in_mode(Mode::Text, "mapped".into()))].into_iter().collect();
     let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
     let mut translated = transform.with_options(TranslateOptions::default());
 
     assert_eq!(translated.tolatex(&format!("x{marks}")), "mapped");
     assert_eq!(translated.tolatex("x\u{0327}\u{0301}\u{0323}\u{0300}\u{0315}\u{0308}"), "mapped");
     assert_eq!(translated.tolatex("x\u{0327}\u{0323}\u{0301}\u{0308}\u{0300}\u{0315}"), "mapped");
+  }
+
+  /// Prefer the longest resolvable prefix and keep an exact mapping's own mode.
+  #[test]
+  fn combining_prefix_precedence_and_mode() {
+    let charmap = [
+      ("x".into(), TeX::in_mode(Mode::Text, "B".into())),
+      ("x\u{0301}".into(), TeX::in_mode(Mode::Math, "Y".into())),
+      ("z".into(), TeX::in_mode(Mode::Text, "Z".into())),
+      ("z\u{0301}\u{0304}".into(), TeX::in_mode(Mode::Math, "W".into())),
+    ]
+    .into_iter()
+    .collect();
+    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mut translated = transform.with_options(TranslateOptions::default());
+
+    assert_eq!(translated.tolatex("x\u{0301}"), "$Y$");
+    assert_eq!(translated.tolatex("x\u{0301}\u{0315}"), "$Y \u{0315}$");
+    assert_eq!(translated.tolatex("x\u{0301}\u{0304}"), "\\textacutemacron B");
+    assert_eq!(translated.tolatex("z\u{0301}\u{0304}"), "$W$");
+  }
+
+  /// Preserve unknown marks and continue applying later known marks to the base.
+  #[test]
+  fn combining_unmapped_marks_and_base_modes() {
+    let charmap = [
+      ("x".into(), TeX::in_mode(Mode::Text, "B".into())),
+      ("y".into(), TeX::in_mode(Mode::Math, "C".into())),
+    ]
+    .into_iter()
+    .collect();
+    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mut translated = transform.with_options(TranslateOptions::default());
+
+    assert_eq!(translated.tolatex("x\u{0315}"), "B \u{0315}");
+    assert_eq!(translated.tolatex("x\u{0320}\u{0301}"), "{\\'{B \u{0320}}}");
+    assert_eq!(translated.tolatex("y\u{0301}"), "$\\'C$");
+    assert_eq!(translated.tolatex("\u{e000}\u{0315}"), "\u{e000} \u{0315}");
+    assert_eq!(translated.tolatex("\u{e000}\u{0305}"), "$\\overline \u{e000}$");
+    assert_eq!(translated.tolatex("y\u{e000}\u{0305}"), "$C\\overline \u{e000}$");
+    assert_eq!(translated.tolatex("\u{e000}\u{0320}\u{0305}"), "$\\overline{\u{e000} \u{0320}}$");
+    assert_eq!(translated.tolatex("\u{e000}\u{0301}\u{0305}"), "\\overline{\\'\u{e000}}");
+    assert_eq!(translated.tolatex("\u{e000}\u{0305}\u{0308}"), "$\\\"{\\overline \u{e000}}$");
+  }
+
+  /// Apply marks inside text and math script arguments before concatenating runs.
+  #[test]
+  fn combining_marks_preserve_script_concatenation() {
+    let charmap = [
+      ("x".into(), TeX::in_mode(Mode::Math, "^a".into())),
+      ("y".into(), TeX::in_mode(Mode::Math, "^b".into())),
+      ("s".into(), TeX::in_mode(Mode::Text, "\\textsuperscript{a}".into())),
+      ("t".into(), TeX::in_mode(Mode::Text, "\\textsuperscript{b}".into())),
+    ]
+    .into_iter()
+    .collect();
+    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mut translated = transform.with_options(TranslateOptions::default());
+
+    assert_eq!(translated.tolatex("x\u{0301}y"), "$^{\\'ab}$");
+    assert_eq!(translated.tolatex("s\u{0301}t"), "\\textsuperscript{\\'ab}");
+    assert_eq!(translated.tolatex("x\u{0315}y"), "$^{a \u{0315}b}$");
   }
 
   /// Check that generated keys use deterministic mark order and remain binary-search sorted.

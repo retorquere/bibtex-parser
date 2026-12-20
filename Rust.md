@@ -128,12 +128,21 @@ To accumulate packages across calls, pass the previous result's `packages` in
 reported unless their package mapping is selected. Custom mapping `alt` entries
 declare required packages.
 
+In BibTeX and BibLaTeX modes, the converter tries progressively shorter ordered
+mark prefixes. For each prefix it prefers a mapping of the base and marks, then
+tries the combining entry applied to the mapped base. Remaining marks are applied
+individually; an unmapped mark is retained after a space without stopping later marks.
+An unmapped base follows the first resolved combining entry's mode; if no mark
+resolves, the base and marks are treated as text.
+
 `ConversionMode::BibTeXMinimal` and `ConversionMode::BibLaTeXMinimal` preserve
 Unicode letters, marks, numbers, and punctuation unless listed in the minimal table,
 using the corresponding mapping table for other characters.
 The legacy `ConversionMode::Minimal` retains its original mapping table and behavior.
-Passed-through text in the new modes retains its normalization; explicit ASCII and
-character-map overrides can map normally preserved characters.
+Passed-through text uses the same ordered-NFD normalization as mapping lookups;
+explicit ASCII and character-map overrides can map normally preserved characters.
+Combined sequences with a lowercase, uppercase, titlecase, or other-letter base
+pass through in minimal modes even when an explicit mapping exists.
 Minimal-table characters, including TeX-special punctuation, are mapped rather than passed through.
 
 For HTML or restricted pseudo-HTML input, `Transform` provides formatting,
