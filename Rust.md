@@ -137,15 +137,10 @@ marks still apply to the base.
 An unmapped base follows the first resolved combining entry's mode; if no mark
 resolves, the base and marks are treated as text.
 
-`ConversionMode::BibTeXMinimal` and `ConversionMode::BibLaTeXMinimal` preserve
-Unicode letters, marks, numbers, and punctuation unless listed in the minimal table,
-using the corresponding mapping table for other characters.
-The legacy `ConversionMode::Minimal` retains its original mapping table and behavior.
-Passed-through text uses the same ordered-NFD normalization as mapping lookups;
-explicit ASCII and character-map overrides can map normally preserved characters.
-Combined sequences with a lowercase, uppercase, titlecase, or other-letter base
-pass through in minimal modes even when an explicit mapping exists.
-Minimal-table characters, including TeX-special punctuation, are mapped rather than passed through.
+`ConversionMode::BibTeXMinimal` and `ConversionMode::BibLaTeXMinimal` map only
+characters marked minimal in the SSV and explicit ASCII or character-map overrides.
+Other characters pass through.
+The final output is always normalized to Unicode NFC.
 
 For HTML or restricted pseudo-HTML input, `Transform` provides formatting,
 case protection, title casing, configured quotation delimiters, and per-call
@@ -224,6 +219,9 @@ cargo xtask test-rust
 ### Unicode Mapping Data
 
 The parser and its Unicode-to-LaTeX module use `data/unicode2latex.ssv` as their shared source. The build-time generator in `build/unicode_mapping_generator.rs` produces the mappings. Cargo compiles the parser's Unicode-to-LaTeX data into the crate at build time.
+
+The Unicode-to-LaTeX generator serializes character, package, and combining-recipe
+maps in deterministic key order. At runtime, they are decoded into indexed maps.
 
 The parser's `build.rs` normalizes shared text/math mappings and merges combining accents, then uses `postcard::to_allocvec` and `miniz_oxide::deflate::compress_to_vec` (level 9) to write `OUT_DIR/unicode_tables.deflate`. Cargo reruns the build script when the configuration or generator changes. Building the parser requires a C compiler for the bundled SQLite used by the generator.
 

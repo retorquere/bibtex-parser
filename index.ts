@@ -405,12 +405,10 @@ export interface TeXMap {
 /**
  * Unicode-to-LaTeX conversion styles.
  *
- * `bibtex-minimal` and `biblatex-minimal` preserve Unicode letters, marks, numbers,
- * and punctuation unless they appear in the minimal table, mapping other characters
- * using their respective tables. `minimal` uses the legacy minimal
- * table; `bibtex-creator` adds grouping for creator names.
+ * The minimal modes map only entries marked minimal and explicit overrides;
+ * `bibtex-creator` adds creator grouping.
  */
-export type TranslationMode = 'minimal' | 'bibtex-minimal' | 'biblatex-minimal' | 'biblatex' | 'bibtex' | 'bibtex-creator'
+export type TranslationMode = 'bibtex-minimal' | 'biblatex-minimal' | 'biblatex' | 'bibtex' | 'bibtex-creator'
 /** TeX output context selected for a character mapping. */
 export type OutputMode = 'text' | 'math'
 
@@ -460,8 +458,6 @@ export interface TransformConfig {
   braceProtection?: boolean
   quotes?: string
   mappings?: MapOptions
-  /** Normalize the resulting LaTeX to Unicode NFC; defaults to false. */
-  normalize?: boolean
 }
 
 /** Per-conversion settings; title casing defaults to true when case protection is enabled. */
@@ -496,7 +492,7 @@ export class Transform {
   /** Configure the output mode, mappings, case protection, and quotation delimiters. */
   constructor(config: TransformConfig = {}) {
     const mode = config.mode ?? 'biblatex'
-    this.#transform = new JsTransform(mode, config.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), config.braceProtection ?? false, config.quotes ?? '', config.normalize ?? false, config.mappings ?? {})
+    this.#transform = new JsTransform(mode, config.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), config.braceProtection ?? false, config.quotes ?? '', config.mappings ?? {})
   }
 
   /** Convert input, returning the LaTeX and required packages for that call. */

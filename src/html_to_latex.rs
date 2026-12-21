@@ -77,9 +77,8 @@ pub struct JsTransform(Transform);
 impl JsTransform {
   /// Construct a converter from JavaScript configuration and mapping overrides.
   #[wasm_bindgen(constructor)]
-  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, normalize: bool, mappings: JsValue) -> Result<JsTransform, JsError> {
+  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, mappings: JsValue) -> Result<JsTransform, JsError> {
     let mode = match mode {
-      "minimal" => ConversionMode::Minimal,
       "bibtex-minimal" => ConversionMode::BibTeXMinimal,
       "biblatex-minimal" => ConversionMode::BibLaTeXMinimal,
       "bibtex" => ConversionMode::BibTeX,
@@ -88,7 +87,7 @@ impl JsTransform {
       _ => return Err(JsError::new(&format!("unknown transform mode: {mode}"))),
     };
     let mappings = serde_wasm_bindgen::from_value(mappings).map_err(|error| JsError::new(&error.to_string()))?;
-    let config = TransformConfig { mode, bibtex, brace_protection, normalize, quotes: quotes.to_owned(), mappings };
+    let config = TransformConfig { mode, bibtex, brace_protection, quotes: quotes.to_owned(), mappings };
     Ok(Self(Transform::new(config).map_err(|error| JsError::new(&error))?))
   }
 
@@ -520,10 +519,10 @@ impl Builder<'_> {
     }
   }
 
-  /// Append text with its title offset, expanding ligatures except in category-minimal modes.
+  /// Append text with its title offset, expanding ligatures before title casing in full modes.
   fn plain(&mut self, children: &mut Vec<Fragment>, text: &str, title_case: bool) {
-    // Category-minimal modes retain letter characters instead of expanding ligatures.
-    let text = if self.transform.conversion_mode().is_category_minimal() { text.to_owned() } else { expand_compatibility_ligatures(text) };
+    // Minimal modes apply their flagged ligature mappings during conversion instead.
+    let text = if self.transform.conversion_mode().is_minimal() { text.to_owned() } else { expand_compatibility_ligatures(text) };
     let offset = self.title.chars().count();
     self.title.push_str(&text);
     if let Some(Fragment::Text { value, .. }) = children.last_mut() {
@@ -639,7 +638,7 @@ mod tests {
     .into_iter()
     .collect();
     let converter = Transform::new(TransformConfig {
-      mode: ConversionMode::Minimal,
+      mode: ConversionMode::BibLaTeXMinimal,
       mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() },
       ..TransformConfig::default()
     })
@@ -669,7 +668,7 @@ mod tests {
   #[test]
   fn expands_ligatures_before_mapping() {
     let converter = Transform::new(TransformConfig {
-      mode: ConversionMode::Minimal,
+      mode: ConversionMode::BibLaTeXMinimal,
       ..TransformConfig::default()
     })
     .unwrap();
@@ -785,14 +784,14 @@ mod tests {
     let title = "Implementation of the kier & hall χ descriptors";
     let options = TransformOptions { case_protection: true, ..TransformOptions::default() };
     for (mode, expected) in [
-      (ConversionMode::Minimal, "Implementation of the Kier \\& Hall χ Descriptors"),
+      (ConversionMode::BibLaTeXMinimal, "Implementation of the Kier \\& Hall χ Descriptors"),
       (ConversionMode::BibTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
       (ConversionMode::BibLaTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
     ] {
       let converter = Transform::new(TransformConfig { mode, ..TransformConfig::default() }).unwrap();
       assert_eq!(converter.tolatex(title, options.clone()).unwrap().latex, expected);
     }
-    let converter = Transform::new(TransformConfig { mode: ConversionMode::Minimal, ..TransformConfig::default() }).unwrap();
+    let converter = Transform::new(TransformConfig { mode: ConversionMode::BibLaTeXMinimal, ..TransformConfig::default() }).unwrap();
     assert_eq!(converter.tolatex("α particles: β rays", options).unwrap().latex, "α Particles: β Rays");
   }
 
@@ -864,7 +863,7 @@ mod tests {
   #[test]
   fn html_character_references() {
     let converter = Transform::new(TransformConfig {
-      mode: ConversionMode::Minimal,
+      mode: ConversionMode::BibLaTeXMinimal,
       ..TransformConfig::default()
     })
     .unwrap();

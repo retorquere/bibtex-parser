@@ -21,19 +21,22 @@ test('exported mapping tables are available', () => {
 
 test('all translation modes use Transform', () => {
   const plain = { markup: 'none', bracemath: false }
-  assert.equal(new Transform({ normalize: true, mode: 'minimal' }).tolatex('ñ', plain).latex, 'ñ')
-  assert.equal(new Transform({ normalize: true, mode: 'biblatex' }).tolatex('2 > 1', plain).latex, '2 $>$ 1')
-  assert.equal(new Transform({ normalize: true, mode: 'bibtex' }).tolatex('Pető', plain).latex, 'Pet\\H o')
-  assert.equal(new Transform({ normalize: true, mode: 'bibtex-creator' }).tolatex('Pérez}', plain).latex, "P{\\'e}rez{\\textbraceright}")
-  assert.throws(() => new Transform({ normalize: true, mode: 'unknown' }))
+  assert.equal(new Transform({ mode: 'biblatex-minimal' }).tolatex('ñ', plain).latex, 'ñ')
+  assert.equal(new Transform({ mode: 'bibtex-minimal' }).tolatex('{', plain).latex, '\\textbraceleft')
+  assert.equal(new Transform({ mode: 'biblatex-minimal' }).tolatex('{', plain).latex, '\\{')
+  assert.equal(new Transform({ mode: 'biblatex' }).tolatex('2 > 1', plain).latex, '2 $>$ 1')
+  assert.equal(new Transform({ mode: 'bibtex' }).tolatex('Pető', plain).latex, 'Pet\\H o')
+  assert.equal(new Transform({ mode: 'bibtex-creator' }).tolatex('Pérez}', plain).latex, "P{\\'e}rez{\\textbraceright}")
+  assert.throws(() => new Transform({ mode: 'minimal' }), /unknown transform mode/)
+  assert.throws(() => new Transform({ mode: 'unknown' }))
 })
 
 test('custom maps, math bracing, and package hints are preserved', () => {
-  const custom = new Transform({ normalize: true, mode: 'minimal', mappings: { charmap: { '☃': { text: 'SNOW' } } } })
+  const custom = new Transform({ mode: 'biblatex-minimal', mappings: { charmap: { '☃': { text: 'SNOW' } } } })
   assert.equal(custom.tolatex('☃').latex, 'SNOW')
 
   const packages = new Set(['already-present'])
-  const converter = new Transform({ normalize: true, mode: 'biblatex' })
+  const converter = new Transform({ mode: 'biblatex' })
   assert.equal(converter.tolatex('→', { markup: 'none', bracemath: true, packages }).latex, '{$\\rightarrow$}')
   assert.deepEqual([...packages], ['already-present'])
 })
@@ -43,7 +46,7 @@ test('package hints accumulate in the supplied set across calls', () => {
     x: { text: 'A', alt: ['package-a'] },
     y: { text: 'B', alt: ['package-b'] },
   } }
-  const converter = new Transform({ normalize: true, mode: 'minimal', mappings: options })
+  const converter = new Transform({ mode: 'biblatex-minimal', mappings: options })
   const packages = new Set(['existing'])
   assert.equal(converter.tolatex('xx', { packages }).latex, 'AA')
   assert.equal(converter.tolatex('y', { packages }).latex, 'B')
@@ -59,7 +62,7 @@ test('control sequence spacer helper follows ordered TeX-safe replacements', () 
 })
 
 test('custom control sequence spacers can be retained across the WASM boundary', () => {
-  const converter = new Transform({ normalize: true, mode: 'minimal', mappings: {
+  const converter = new Transform({ mode: 'biblatex-minimal', mappings: {
     charmap: { '☃': { text: '\\snow{}', controlsequencespacer: true } },
   } })
   assert.equal(converter.tolatex('☃a', { markup: 'none' }).latex, '\\snow{} a')
@@ -69,7 +72,7 @@ test('custom control sequence spacers can be retained across the WASM boundary',
 })
 
 test('math bracing and package accumulation work in every markup mode', () => {
-  const converter = new Transform({ normalize: true, mode: 'minimal', mappings: {
+  const converter = new Transform({ mode: 'biblatex-minimal', mappings: {
     charmap: { '☃': { math: '\\snow', alt: ['snow-package'] } },
   } })
   const packages = new Set(['existing'])
@@ -81,11 +84,11 @@ test('math bracing and package accumulation work in every markup mode', () => {
   assert.throws(() => converter.tolatex('☃', { markup: 'unknown' }), /unknown markup mode/)
 })
 
-test('output normalization is configured independently of markup mode', () => {
-  const unchanged = new Transform({ normalize: true, mode: 'bibtex-minimal' })
-  const normalized = new Transform({ normalize: true, mode: 'bibtex-minimal', normalize: true })
-  for (const markup of ['none', 'minimal', 'full']) {
-    assert.equal(unchanged.tolatex('u\u0308', { markup }).latex, 'u\u0308')
-    assert.equal(normalized.tolatex('u\u0308', { markup }).latex, '\u00fc')
+test('output is NFC in every conversion and markup mode', () => {
+  for (const mode of ['bibtex-minimal', 'biblatex-minimal', 'bibtex', 'biblatex', 'bibtex-creator']) {
+    const converter = new Transform({ mode, mappings: { charmap: { '☃': { text: 'u\u0308' } } } })
+    for (const markup of ['none', 'minimal', 'full']) {
+      assert.equal(converter.tolatex('☃', { markup }).latex, 'ü')
+    }
   }
 })

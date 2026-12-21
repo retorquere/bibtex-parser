@@ -16,16 +16,20 @@ pub struct TeX {
   pub alt: Option<Vec<String>>,
 }
 
-/// A serializable package map: (character, entry).
-pub type CharacterMap = Vec<(String, TeX)>;
+/// A serializable character map with deterministic key order.
+pub type CharacterMap = BTreeMap<String, TeX>;
+
+/// Package names mapped to their character overrides.
+pub type PackageMaps = BTreeMap<String, CharacterMap>;
 
 /// All compressed Unicode-to-LaTeX mapping tables.
 #[derive(Serialize, Deserialize)]
 pub struct UnicodeTables {
-  pub minimal: (CharacterMap, Vec<(String, CharacterMap)>),
-  pub bibtex: (CharacterMap, Vec<(String, CharacterMap)>),
-  pub biblatex: (CharacterMap, Vec<(String, CharacterMap)>),
-  pub combining: Vec<(String, String, String)>, // (unicode, mode, control sequence)
+  pub minimal: (CharacterMap, PackageMaps),
+  pub bibtex: (CharacterMap, PackageMaps),
+  pub biblatex: (CharacterMap, PackageMaps),
+  /// Mark sequences mapped to their mode and control sequence.
+  pub combining: BTreeMap<String, (String, String)>,
 }
 
 /// Serialize Unicode-to-LaTeX mappings into compressed binary format.
@@ -35,7 +39,7 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
     minimal: Default::default(),
     bibtex: Default::default(),
     biblatex: Default::default(),
-    combining: Vec::new(),
+    combining: BTreeMap::new(),
   };
 
   for (name, table) in tables {
@@ -64,7 +68,7 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
             }
           }
         }
-        unicode_tables.combining = entries.into_iter().map(|(unicode, (mode, control_sequence))| (unicode, mode, control_sequence)).collect();
+        unicode_tables.combining = entries;
       }
       _ => {}
     }
@@ -102,14 +106,14 @@ fn extract_character_map(map: &Value) -> Result<CharacterMap> {
       }
     }
   }
-  Ok(entries.into_iter().collect())
+  Ok(entries)
 }
 
 /// Extract package-specific character maps.
-fn extract_package_maps(packages: &Value) -> Result<Vec<(String, CharacterMap)>> {
-  let mut maps = Vec::new();
+fn extract_package_maps(packages: &Value) -> Result<PackageMaps> {
+  let mut maps = BTreeMap::new();
   for (package, map) in packages.as_object().unwrap() {
-    maps.push((package.clone(), extract_character_map(map)?));
+    maps.insert(package.clone(), extract_character_map(map)?);
   }
   Ok(maps)
 }

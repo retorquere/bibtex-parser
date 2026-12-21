@@ -5,7 +5,6 @@ use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::Deserialize;
 use std::sync::OnceLock;
-use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 use wasm_bindgen::prelude::*;
 
@@ -37,15 +36,15 @@ pub enum Markup {
   Full,
 }
 
-/// Unicode-to-TeX map sorted by Unicode input for binary search.
-type UnicodeToTeXMap = Vec<(String, TeX)>;
-
 /// Named package overrides, each containing a Unicode-to-TeX map.
-type PackageOverrides = Vec<(String, UnicodeToTeXMap)>;
+type PackageOverrides = IndexMap<String, CharMap>;
+
+/// Combining mark sequences mapped to their mode and control sequence.
+type CombiningMap = IndexMap<String, (String, String)>;
 
 /// Default Unicode-to-TeX map and package-specific overrides for one conversion mode.
 struct CharacterTable {
-  default_map: UnicodeToTeXMap,
+  default_map: CharMap,
   package_overrides: PackageOverrides,
 }
 
@@ -54,16 +53,16 @@ struct UnicodeTables {
   minimal: CharacterTable,
   bibtex: CharacterTable,
   biblatex: CharacterTable,
-  combining_marks: Vec<(String, String, String)>,
+  combining_marks: CombiningMap,
 }
 
 /// Compact serialized representation emitted by the table generator.
 #[derive(Deserialize)]
 struct SerializedUnicodeTables {
-  minimal: (UnicodeToTeXMap, PackageOverrides),
-  bibtex: (UnicodeToTeXMap, PackageOverrides),
-  biblatex: (UnicodeToTeXMap, PackageOverrides),
-  combining_marks: Vec<(String, String, String)>,
+  minimal: (CharMap, PackageOverrides),
+  bibtex: (CharMap, PackageOverrides),
+  biblatex: (CharMap, PackageOverrides),
+  combining_marks: CombiningMap,
 }
 
 /// Unicode mappings decompressed and indexed once for the current process.
@@ -106,8 +105,8 @@ pub(crate) fn expand_compatibility_ligatures(text: &str) -> String {
       continue;
     }
     let chr = character.to_string();
-    let replacement = map.binary_search_by_key(&chr.as_str(), |(chr, _)| chr.as_str()).ok()
-      .and_then(|index| map[index].1.text.as_deref())
+    let replacement = map.get(&chr)
+      .and_then(|entry| entry.text.as_deref())
       .filter(|value| value.len() > 1 && value.bytes().all(|byte| byte.is_ascii_alphabetic()));
     // The minimal table limits these plain alphabetic expansions to compatibility ligatures.
     if let Some(replacement) = replacement { output.push_str(replacement); } else { output.push(character); }
@@ -274,6 +273,32 @@ fn chars(text: &str) -> impl Iterator<Item = Char<'_>> {
   })
 }
 
+/// Split normalized input into longest mapped keys or individual unmapped scalars.
+///
+/// Minimal modes only translate flagged entries and explicit overrides. Returning
+/// unmatched scalars separately ensures a marked character is still translated
+/// when followed by an otherwise untouched combining mark.
+fn minimal_chars<'a>(mut text: &'a str, map: &'a CharMap) -> impl Iterator<Item = Char<'a>> + 'a {
+  let max_key_bytes = map.keys().map(String::len).max().unwrap_or(0);
+  std::iter::from_fn(move || {
+    let first = text.chars().next()?;
+    // Test only UTF-8 boundaries within the longest mapping key, preferring
+    // longer explicit sequence overrides over their constituent characters.
+    let end = text
+      .char_indices()
+      .skip(1)
+      .map(|(index, _)| index)
+      .chain(std::iter::once(text.len()))
+      .take_while(|end| *end <= max_key_bytes)
+      .filter(|end| map.contains_key(&text[..*end]))
+      .last()
+      .unwrap_or(first.len_utf8());
+    let (matched, rest) = text.split_at(end);
+    text = rest;
+    Some(Char::Single(matched))
+  })
+}
+
 /// The script kind of a classified text or math mapping.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Script {
@@ -423,34 +448,17 @@ pub enum ConversionMode {
   BibTeXCreator,
   /// Use the BibLaTeX mapping table.
   BibLaTeX,
-  /// Use the legacy minimal mapping table.
-  Minimal,
-  /// Preserve letters, marks, numbers, and punctuation unless explicitly mapped
-  /// by the minimal table; map other characters as BibTeX.
+  /// Use BibTeX mappings only for entries flagged minimal and explicit overrides.
   BibTeXMinimal,
-  /// Preserve letters, marks, numbers, and punctuation unless explicitly mapped
-  /// by the minimal table; map other characters as BibLaTeX.
+  /// Use BibLaTeX mappings only for entries flagged minimal and explicit overrides.
   BibLaTeXMinimal,
 }
 
 impl ConversionMode {
-  /// Whether this mode preserves the specified Unicode categories.
-  pub(crate) fn is_category_minimal(self) -> bool {
+  /// Whether this mode restricts mapping to minimal entries and explicit overrides.
+  pub(crate) fn is_minimal(self) -> bool {
     matches!(self, Self::BibTeXMinimal | Self::BibLaTeXMinimal)
   }
-}
-
-/// Identify characters whose Unicode categories are passed through by minimal modes.
-fn minimal_passthrough(character: char) -> bool {
-  use GeneralCategory::*;
-  matches!(
-    get_general_category(character),
-    UppercaseLetter | LowercaseLetter | TitlecaseLetter | ModifierLetter | OtherLetter
-      | NonspacingMark | SpacingMark | EnclosingMark
-      | DecimalNumber | LetterNumber | OtherNumber
-      | ConnectorPunctuation | DashPunctuation | OpenPunctuation | ClosePunctuation
-      | InitialPunctuation | FinalPunctuation | OtherPunctuation
-  )
 }
 
 /// A Unicode-to-TeX map with its selected conversion policy.
@@ -491,8 +499,6 @@ fn minimal_passthrough(character: char) -> bool {
 /// from a following ASCII letter, preventing e.g. `\alpha` plus `b` becoming `\alphab`.
 pub struct Transform {
   map: CharMap,
-  overrides: IndexSet<String>,
-  minimal: IndexSet<String>,
   math_script: IndexMap<String, ScriptMapping>,
   text_script: IndexMap<String, ScriptMapping>,
   mode: ConversionMode,
@@ -515,18 +521,14 @@ impl Transform {
     let selected_table = match mode {
       ConversionMode::BibTeX | ConversionMode::BibTeXCreator | ConversionMode::BibTeXMinimal => &tables.bibtex,
       ConversionMode::BibLaTeX | ConversionMode::BibLaTeXMinimal => &tables.biblatex,
-      ConversionMode::Minimal => &tables.minimal,
     };
-    // Exempt explicit minimal mappings from category-based passthrough in the minimal modes.
-    let minimal = if mode.is_category_minimal() {
-      tables.minimal.default_map.iter().map(|(chr, _)| chr.clone()).collect()
-    } else {
-      IndexSet::new()
-    };
+    // The generated minimal table contains precisely the SSV-flagged keys.
+    let allowed = |key: &str| !mode.is_minimal() || tables.minimal.default_map.contains_key(key);
     // Alternative packages are not required by the base mapping's TeX.
     let mut map: CharMap = selected_table
       .default_map
       .iter()
+      .filter(|(chr, _)| allowed(chr))
       .map(|(chr, tex)| {
         let mut tex = tex.clone();
         tex.alt = None;
@@ -535,8 +537,8 @@ impl Transform {
       .collect();
     // Package overrides are layered in the requested order; later ones win.
     for package in options.packages {
-      if let Ok(index) = selected_table.package_overrides.binary_search_by_key(&package.as_str(), |(name, _)| name.as_str()) {
-        map.extend(selected_table.package_overrides[index].1.iter().map(|(chr, tex)| {
+      if let Some(overrides) = selected_table.package_overrides.get(&package) {
+        map.extend(overrides.iter().filter(|(chr, _)| allowed(chr)).map(|(chr, tex)| {
           let mut tex = tex.clone();
           tex.alt = Some(vec![package.clone()]);
           (chr.clone(), tex)
@@ -559,22 +561,19 @@ impl Transform {
       }
     }
     // ASCII overrides restore default BibTeX mappings even when another table was selected.
-    let mut overrides = IndexSet::new();
     for character in options.ascii.unwrap_or_default().chars() {
       let chr = character.to_string();
-      if let Ok(index) = tables.bibtex.default_map.binary_search_by_key(&chr.as_str(), |(chr, _)| chr.as_str()) {
-        overrides.insert(ordered_nfd(&chr));
-        let mut tex = tables.bibtex.default_map[index].1.clone();
+      if let Some(entry) = tables.bibtex.default_map.get(&chr) {
+        let mut tex = entry.clone();
         tex.alt = None;
         map.insert(chr, tex);
       }
     }
     if let Some(custom) = options.charmap {
-      // Store custom entries under both normalization forms used by conversion.
+      // Match canonical variants in minimal mode without altering passed-through input.
       for (unicode, entry) in custom {
         map.insert(unicode.nfc().collect(), entry.clone());
-        let chr = ordered_nfd(&unicode);
-        overrides.insert(chr.clone());
+        let chr = if mode.is_minimal() { unicode.nfd().collect() } else { ordered_nfd(&unicode) };
         map.insert(chr, entry);
       }
     }
@@ -592,7 +591,7 @@ impl Transform {
         entry.controlsequencespacer = true;
       }
     }
-    Ok(Self { map, overrides, minimal, math_script: math_scripts, text_script, mode })
+    Ok(Self { map, math_script: math_scripts, text_script, mode })
   }
 
   /// Create a translation context that borrows this map and owns its options.
@@ -615,16 +614,11 @@ impl Transform {
   /// Passthrough characters, ASCII, control sequences and mappings requiring packages retain normal conversion.
   pub(crate) fn script_mapping(&self, character: char) -> Option<(&'static str, &str)> {
     let chr = ordered_nfd(&character.to_string());
-    // Return no script mapping for minimal mode, ASCII, and category-passthrough characters.
-    // These characters are still translated later; minimal-table entries and overrides
-    // remain eligible for script grouping in category-minimal modes (except ASCII).
-    if self.mode == ConversionMode::Minimal
-      || character.is_ascii()
-      || (self.mode.is_category_minimal() && !self.minimal.contains(&chr) && minimal_passthrough(character) && !self.overrides.contains(&chr))
-    {
+    // ASCII is left to ordinary conversion; minimal-mode maps already exclude
+    // unflagged characters unless explicitly overridden.
+    if character.is_ascii() {
       return None;
     }
-    let chr = character.to_string();
     let entry = self.map.get(&chr)?;
     if entry.alt.as_ref().is_some_and(|packages| !packages.is_empty()) {
       return None;
@@ -715,9 +709,7 @@ impl Transform {
 /// Look up a mark sequence and return its declared mode and TeX control sequence.
 fn combining_entry(marks: &str) -> Option<(Mode, &'static str)> {
   let combining_marks = &load_unicode_tables().combining_marks;
-  // Find `marks` in the sorted list. If it is not found, `.ok()?` returns None.
-  // Otherwise, take the mode and control sequence from the matching entry.
-  let (_, mode, control_sequence) = combining_marks.get(combining_marks.binary_search_by_key(&marks, |(chr, _, _)| chr.as_str()).ok()?)?;
+  let (mode, control_sequence) = combining_marks.get(marks)?;
   // Keep the stored mode so incompatible marks can be emitted with matching delimiters.
   let mode = match mode.as_str() {
     "Text" => Mode::Text,
@@ -761,7 +753,7 @@ fn transform_combined(entry: &mut TeX, transform: impl Fn(&str) -> String) {
 impl Translation<'_> {
   /// Convert text or markup to NFC LaTeX, accumulating package suggestions across calls.
   pub fn tolatex(&mut self, text: &str) -> String {
-    match self.options.markup {
+    let latex = match self.options.markup {
       Markup::Full | Markup::Minimal => {
         // Markup conversion shares the HTML renderer while retaining this transform's maps and options.
         let output = crate::html_to_latex::translate_markup(
@@ -777,12 +769,13 @@ impl Translation<'_> {
       }
       Markup::None => {
         // Plain text must bypass HTML escaping to avoid translating entity spellings.
-        return self.text_to_latex(text);
+        self.text_to_latex(text)
       }
-    }
+    };
+    latex.nfc().collect()
   }
 
-  /// Convert text using ordered-NFD lookup keys, accumulating package suggestions.
+  /// Convert text, using ordered-NFD lookup keys in full modes, and accumulate packages.
   fn text_to_latex(&mut self, text: &str) -> String {
     // Output starts in text mode; each mapping may require switching modes.
     let mut mode = Mode::Text;
@@ -796,39 +789,25 @@ impl Translation<'_> {
     };
     let mut latex = String::new();
     let mut script = ScriptRun::default();
-    for chr in chars(&ordered_nfd(text)) {
+    // Minimal input must remain unchanged until final NFC, including equal-class marks.
+    let normalized = if self.transform.mode.is_minimal() { std::borrow::Cow::Borrowed(text) } else { std::borrow::Cow::Owned(ordered_nfd(text)) };
+    // Minimal modes match only their filtered table; other modes also synthesize
+    // combining sequences using the full Unicode mapping and accent recipes.
+    let units: Box<dyn Iterator<Item = Char<'_>> + '_> = if self.transform.mode.is_minimal() {
+      Box::new(minimal_chars(&normalized, &self.transform.map))
+    } else {
+      Box::new(chars(&normalized))
+    };
+    for chr in units {
       let mut following = Vec::new();
       let mapped = match chr {
-        Char::Single(single) => {
-          // In category-minimal modes, retain allowed characters verbatim unless the
-          // minimal table or an explicit ASCII/custom override requires a mapping.
-          // Other modes always look up the normalized input. A missing mapping is
-          // retained verbatim by the fallback below.
-          let preserve = self.transform.mode.is_category_minimal()
-            && !self.transform.minimal.contains(single)
-            && single.chars().all(minimal_passthrough)
-            && !self.transform.overrides.contains(single);
-          if preserve { None } else { self.transform.map.get(single).cloned() }
-        }
-
-        Char::Tie(_) if self.transform.mode == ConversionMode::Minimal => None,
+        // The minimal table is already filtered; absent keys pass through below.
+        Char::Single(single) => self.transform.map.get(single).cloned(),
         Char::Tie(tie) => {
           // The tie sequence has a readable fallback when no explicit tie mapping exists.
           Some(self.transform.map.get(tie).cloned().unwrap_or_else(|| TeX::in_mode(Mode::Text, "ia".into())))
         }
 
-        // Legacy minimal mode passes combined sequences through unchanged.
-        Char::Combined { .. } if self.transform.mode == ConversionMode::Minimal => None,
-        Char::Combined { base, .. }
-          if self.transform.mode.is_category_minimal()
-            && matches!(
-              get_general_category(base.chars().next().expect("a combined character has a base")),
-              GeneralCategory::LowercaseLetter | GeneralCategory::OtherLetter | GeneralCategory::UppercaseLetter | GeneralCategory::TitlecaseLetter
-            ) =>
-        {
-          // Category-minimal modes retain letter-plus-mark sequences instead of applying accents.
-          None
-        }
         Char::Combined { matched, base, marks } => {
           let mapped_base = self.transform.map.get(base);
           // An unmapped base can follow the first resolved mark's mode. Keep both
@@ -919,14 +898,14 @@ impl Translation<'_> {
         } else if matches!(chr, Char::Combined { .. }) {
           // Combined mappings need the freshly classified script argument.
           combined_script.as_ref()
-        } else if was_mapped || !self.transform.mode.is_category_minimal() {
+        } else if was_mapped {
           // Single-character mappings can use their precomputed classification.
           match mode {
             Mode::Math => self.transform.math_script.get(chr.matched()),
             Mode::Text => self.transform.text_script.get(chr.matched()),
           }
         } else {
-          // Category-minimal passthrough must not acquire a script mapping.
+          // Passed-through text must not acquire a script mapping.
           None
         };
         if let Some(script_mapping) = script_mapping {
@@ -967,9 +946,9 @@ mod tests {
       (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
       (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
-      (ConversionMode::Minimal, "ñ", "n\u{0303}"),
-      (ConversionMode::BibTeXMinimal, "+<=>`|", "+$<$=$>$`\\textbar"),
-      (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+$<$=$>$`\\textbar"),
+      (ConversionMode::BibLaTeXMinimal, "ñ", "ñ"),
+      (ConversionMode::BibTeXMinimal, "+<=>`|", "+$<$=$>$`|"),
+      (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+$<$=$>$`|"),
       (ConversionMode::BibTeXMinimal, "ǳ Ω {", "dz Ω \\textbraceleft"),
       (ConversionMode::BibLaTeXMinimal, "ǳ Ω {", "dz Ω \\{"),
       (ConversionMode::BibLaTeX, "\u{1d43}\u{1d47}", "\\textsuperscript{ab}"),
@@ -981,30 +960,35 @@ mod tests {
     }
   }
 
-  /// Preserve combined letter categories in minimal modes while still mapping symbols.
+  /// Map only flagged characters and explicit overrides, preserving other input until NFC.
   #[test]
-  fn minimal_combined_letter_categories() {
+  fn minimal_mappings_and_normalization() {
     let charmap: CharMap = [
       ("x\u{0301}".into(), TeX::in_mode(Mode::Text, "override".into())),
+      ("x\u{0301}y".into(), TeX::in_mode(Mode::Text, "longer".into())),
       ("=\u{0338}".into(), TeX::in_mode(Mode::Math, "mapped".into())),
     ]
     .into_iter()
     .collect();
-    for mode in [ConversionMode::Minimal, ConversionMode::BibTeXMinimal, ConversionMode::BibLaTeXMinimal] {
+    for mode in [ConversionMode::BibTeXMinimal, ConversionMode::BibLaTeXMinimal] {
       let transform = Transform::new(mode, MapOptions { charmap: Some(charmap.clone()), ..MapOptions::default() }).unwrap();
       let mut translated = transform.with_options(TranslateOptions::default());
       for (input, expected) in [
-        ("é", "e\u{0301}"),
-        ("Ω\u{0301}", "Ω\u{0301}"),
+        ("é", "é"),
+        ("e\u{0301}", "é"),
+        ("Ω\u{0301}", "Ώ"),
         ("漢\u{0301}", "漢\u{0301}"),
         ("ǅ\u{0301}", "ǅ\u{0301}"),
-        ("x\u{0301}", "x\u{0301}"),
+        ("x\u{0301}", "override"),
+        ("x\u{0301}y", "longer"),
+        ("#\u{0301}", "\\#\u{0301}"),
+        ("a\u{0301}\u{0300}", "á\u{0300}"),
+        ("a\u{0300}\u{0301}", "à\u{0301}"),
+        ("≮", "≮"),
       ] {
         assert_eq!(translated.tolatex(input), expected);
       }
-      if mode.is_category_minimal() {
-        assert_eq!(translated.tolatex("=\u{0338}"), "$mapped$");
-      }
+      assert_eq!(translated.tolatex("=\u{0338}"), "$mapped$");
       if mode == ConversionMode::BibTeXMinimal {
         let mut markup = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
         assert_eq!(markup.tolatex("<i>é & Ω</i>").nfc().collect::<String>(), "\\emph{é \\& Ω}");
@@ -1013,6 +997,15 @@ mod tests {
 
     let transform = Transform::new(ConversionMode::BibTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
     assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("x\u{0301}"), "override");
+  }
+
+  /// Honor explicit ASCII overrides after selecting each minimal mapping table.
+  #[test]
+  fn minimal_ascii_overrides() {
+    for mode in [ConversionMode::BibTeXMinimal, ConversionMode::BibLaTeXMinimal] {
+      let transform = Transform::new(mode, MapOptions { ascii: Some("{".into()), ..MapOptions::default() }).unwrap();
+      assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("{"), "\\textbraceleft");
+    }
   }
 
   /// Report the package of a selected mapping, not packages offering unused alternatives.
@@ -1145,26 +1138,23 @@ mod tests {
     assert_eq!(translated.tolatex("x\u{0315}y"), "$^a$ \u{0315}$^b$");
   }
 
-  /// Check that generated keys use deterministic mark order and remain binary-search sorted.
+  /// Check that generated map keys use deterministic mark order.
   #[test]
-  fn generated_unicode_tables_are_ordered_and_sorted() {
+  fn generated_unicode_table_keys_are_ordered() {
     let tables = load_unicode_tables();
     for table in [&tables.minimal, &tables.bibtex, &tables.biblatex] {
       for (chr, _) in &table.default_map {
         assert_eq!(ordered_nfd(chr), *chr, "misordered mapping key: {chr:?}");
       }
-      assert!(table.default_map.windows(2).all(|pair| pair[0].0 < pair[1].0));
       for (_, map) in &table.package_overrides {
         for (chr, _) in map {
           assert_eq!(ordered_nfd(chr), *chr, "misordered package mapping key: {chr:?}");
         }
-        assert!(map.windows(2).all(|pair| pair[0].0 < pair[1].0));
       }
     }
-    for (chr, _, _) in &tables.combining_marks {
+    for chr in tables.combining_marks.keys() {
       assert_eq!(ordered_nfd(chr), *chr, "misordered combining recipe key: {chr:?}");
     }
-    assert!(tables.combining_marks.windows(2).all(|pair| pair[0].0 < pair[1].0));
   }
 
   /// Ensure both public APIs use the same HTML renderer and preserve the caller's transform.
@@ -1262,7 +1252,7 @@ mod tests {
   /// Expand compatibility ligatures for every mode while preserving the reverse IJ control sequence.
   #[test]
   fn ligatures_are_unidirectional() {
-    for mode in [ConversionMode::Minimal, ConversionMode::BibTeX, ConversionMode::BibLaTeX] {
+    for mode in [ConversionMode::BibLaTeXMinimal, ConversionMode::BibTeX, ConversionMode::BibLaTeX] {
       let transform = Transform::new(mode, MapOptions::default()).unwrap();
       assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ"), "dz ff fi fl ffi ffl st ij lj nj");
     }

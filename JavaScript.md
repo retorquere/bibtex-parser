@@ -84,20 +84,16 @@ console.log(biblatex.base['→'])  // Output: \rightarrow
 
 `Transform` accepts these `TranslationMode` values:
 
-- `'bibtex-minimal'` – Preserve Unicode letters, marks, numbers and punctuation unless
-  listed in the minimal table; use BibTeX mappings for other characters.
-- `'biblatex-minimal'` – Preserve the same Unicode classes; use BibLaTeX mappings for other characters.
-- `'minimal'` – Apply the original minimal mapping set, leaving unmapped characters as Unicode.
+- `'bibtex-minimal'` – Map entries marked minimal using BibTeX mappings.
+- `'biblatex-minimal'` – Map entries marked minimal using BibLaTeX mappings.
 - `'biblatex'` – Use BibLaTeX mappings.
 - `'bibtex'` – Use classic BibTeX mappings.
 - `'bibtex-creator'` – Use BibTeX mappings with additional grouping for creator names.
 
 The mode is selected in the constructor, not on each `tolatex` call. `MapOptions` can
 provide package preferences and custom text, math, ASCII, or character mappings.
-Explicit `ascii` and `charmap` overrides can also map characters normally preserved
-by the new minimal modes. Unmapped characters pass through. The new minimal modes
-preserve the original normalization of passed-through text.
-Minimal-table characters, including TeX-special punctuation, are mapped rather than passed through.
+Explicit `ascii` and `charmap` overrides can also map other characters. All other
+characters pass through, and the final output is normalized to Unicode NFC.
 `TransformOptions` supports bracing math output with `bracemath` and collecting required
 package names into a supplied `Set` with `packages`. Package alternatives on base mappings
 are not reported unless their package mapping is selected. Custom mapping `alt` entries
@@ -138,12 +134,12 @@ modes, consecutive Unicode subscript or superscript characters are grouped into
 one argument; for example, `O₇₋ₓ` becomes `O{\textsubscript{7-x}}` with case
 protection enabled.
 
-For `Transform` in minimal mode, set `bibtex: true` to use BibTeX markup control
-sequences while retaining minimal Unicode mappings. The default is `bibtex: false`
-(BibLaTeX markup). The new minimal modes default to the markup style named by the mode.
+For `Transform` in a minimal mode, set `bibtex` to choose BibTeX or BibLaTeX
+markup control sequences independently of the Unicode mappings. The default
+markup style is the one named by the mode.
 
 ```js
-const converter = new Transform({ mode: 'minimal', bibtex: true })
+const converter = new Transform({ mode: 'biblatex-minimal', bibtex: true })
 ```
 
 ## API Reference
@@ -155,7 +151,7 @@ The package exports the following functions and types:
 - `Transform` – Unicode and HTML-to-LaTeX converter
   - `new Transform(preferences?: TransformConfig)`
   - `tolatex(text: string, options?: TransformOptions): TransformResult`
-- `TranslationMode` – `'minimal'`, `'bibtex-minimal'`, `'biblatex-minimal'`, `'biblatex'`, `'bibtex'`, or `'bibtex-creator'`
+- `TranslationMode` – `'bibtex-minimal'`, `'biblatex-minimal'`, `'biblatex'`, `'bibtex'`, or `'bibtex-creator'`
 - `Options` – Parser configuration class
 - `MapOptions` – Converter mapping options
 - `TransformOptions` – Per-conversion options

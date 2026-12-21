@@ -38,8 +38,6 @@ pub struct TransformConfig {
   pub quotes: String,
   /// Character maps, package preferences and overrides.
   pub mappings: MapOptions,
-  /// normalize output to nfc
-  pub normalize: bool,
 }
 
 impl Default for TransformConfig {
@@ -51,7 +49,6 @@ impl Default for TransformConfig {
       brace_protection: false,
       quotes: String::new(),
       mappings: MapOptions::default(),
-      normalize: false,
     }
   }
 }
@@ -73,7 +70,7 @@ impl Transform {
     Ok(Self { text, creator, config })
   }
 
-  /// Convert input and return LaTeX and required packages, including the supplied packages.
+  /// Convert input to NFC LaTeX and return required packages, including supplied packages.
   pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
     let transform = if options.creator { &self.creator } else { &self.text };
     // Explicit markup selection takes precedence over the legacy HTML switch throughout rendering.
@@ -98,9 +95,8 @@ impl Transform {
     let mut packages: indexmap::IndexSet<String> = options.packages.into_iter().collect();
     packages.extend(output.packages);
     output.packages = packages.into_iter().collect();
-    if self.config.normalize {
-      output.latex = output.latex.nfc().collect()
-    }
+    // Normalize after all markup fragments and control-sequence spacers are joined.
+    output.latex = output.latex.nfc().collect();
     Ok(output)
   }
 }

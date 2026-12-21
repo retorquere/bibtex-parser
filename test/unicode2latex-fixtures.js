@@ -16,7 +16,7 @@ before(async () => {
 })
 
 test('transform exposes formatting, options, and package hints', () => {
-  const converter = new Transform({ normalize: true, mode: 'bibtex', quotes: '“”' })
+  const converter = new Transform({ mode: 'bibtex', quotes: '“”' })
   assert.deepEqual(converter.tolatex('<i>word</i>'), { latex: '\\emph{word}', packages: [] })
   assert.equal(converter.tolatex('<strong>word</strong>', { html: true }).latex, '\\textbf{word}')
   assert.equal(converter.tolatex('“ word ”').latex, '\\enquote{word}')
@@ -27,9 +27,9 @@ test('transform exposes formatting, options, and package hints', () => {
   assert.ok(converter.tolatex('£a', { controlsequencespacers: true }).latex.includes('\0'))
   assert.deepEqual(converter.tolatex('→').packages, [])
   assert.deepEqual(converter.tolatex('plain').packages, [])
-  const custom = new Transform({ normalize: true, mode: 'minimal', mappings: { charmap: { '☃': { text: 'SNOW', alt: ['custom'] } } } })
+  const custom = new Transform({ mode: 'biblatex-minimal', mappings: { charmap: { '☃': { text: 'SNOW', alt: ['custom'] } } } })
   assert.deepEqual(custom.tolatex('☃'), { latex: 'SNOW', packages: ['custom'] })
-  assert.throws(() => new Transform({ normalize: true, mode: 'unknown' }), /unknown transform mode/)
+  assert.throws(() => new Transform({ mode: 'unknown' }), /unknown transform mode/)
 })
 
 // Initialization copies parser data into independent fixtures without overwriting existing files.
@@ -90,30 +90,30 @@ test('updating mode expectations preserves fallback and unselected modes', () =>
 
 test('minimal Unicode mapping supports both markup styles', () => {
   const source = '<i>café</i> “quote”'
-  const bibtex = new Transform({ normalize: true, mode: 'minimal', bibtex: true, quotes: '“”' })
-  const biblatex = new Transform({ normalize: true, mode: 'minimal', bibtex: false, quotes: '“”' })
-  const defaultMarkup = new Transform({ normalize: true, mode: 'minimal', quotes: '“”' })
+  const bibtex = new Transform({ mode: 'biblatex-minimal', bibtex: true, quotes: '“”' })
+  const biblatex = new Transform({ mode: 'biblatex-minimal', bibtex: false, quotes: '“”' })
+  const defaultMarkup = new Transform({ mode: 'biblatex-minimal', quotes: '“”' })
   assert.equal(bibtex.tolatex(source).latex, '\\emph{café} \\enquote{quote}')
   assert.equal(biblatex.tolatex(source).latex, '\\mkbibemph{café} \\mkbibquote{quote}')
   assert.equal(defaultMarkup.tolatex(source).latex, biblatex.tolatex(source).latex)
 })
 
 test('disabling title casing preserves case protection', () => {
-  const converter = new Transform({ normalize: true, mode: 'bibtex', braceProtection: true })
+  const converter = new Transform({ mode: 'bibtex', braceProtection: true })
   const title = '<span class="nocase">iPhone</span> app'
   assert.equal(converter.tolatex(title, { applyCaseProtection: true, applyTitleCase: true }).latex, '{{iPhone}} App')
   assert.equal(converter.tolatex(title, { applyCaseProtection: true, applyTitleCase: false }).latex, '{{iPhone}} app')
 })
 
 test('fixture case protection defaults on and can be disabled', () => {
-  const converter = new Transform({ normalize: true, mode: 'bibtex', braceProtection: true })
+  const converter = new Transform({ mode: 'bibtex', braceProtection: true })
   const title = 'iPhone'
   assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({}) }).latex, '{{iPhone}}')
   assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({ caseprotection: false }) }).latex, 'iPhone')
 })
 
 test('creator conversion formats parsed names in BibTeX order', () => {
-  const converter = new Transform({ normalize: true, mode: 'bibtex' })
+  const converter = new Transform({ mode: 'bibtex' })
   assert.equal(creatorToLatex([
     { firstName: 'Mario', lastName: 'Bunge' },
     { firstName: 'José', prefix: 'de', lastName: 'Silva', suffix: 'Jr.' },
@@ -153,7 +153,7 @@ for (const fixture of fixtures) {
         }
       }
       test(`${fixture}: ${index} (bibtex-creator)`, () => {
-        creatorConverter ??= new Transform({ normalize: true, mode: 'bibtex' })
+        creatorConverter ??= new Transform({ mode: 'bibtex' })
         const actual = creatorToLatex(entry.author, creatorConverter)
         if (args.snap && args.force) {
           if (entry.authors !== actual) {
@@ -200,8 +200,9 @@ for (const fixture of fixtures) {
       assert.equal(typeof match, 'string', `Expected a ${mode} string in ${expectedPath} at entry ${index}`)
       cases++
       test(`${fixture}: ${index} (${mode})`, () => {
+        // Existing fixture labels use "minimal" for the BibTeX minimal conversion mode.
         const conversionMode = mode === 'minimal' ? 'bibtex-minimal' : mode
-        if (!converters.has(mode)) converters.set(mode, new Transform({ normalize: true, mode: conversionMode, braceProtection: true }))
+        if (!converters.has(mode)) converters.set(mode, new Transform({ mode: conversionMode, braceProtection: true }))
         const converter = converters.get(mode)
         const actual = converter.tolatex(entry.title, { applyCaseProtection: caseProtectionFor(entry), applyTitleCase: titleCaseFor(entry) }).latex
         if (args.snap && args.force) {
