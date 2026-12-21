@@ -694,10 +694,12 @@ impl Transform {
       if uses_control_word && is_single {
         // A space terminates a control word before its single-token argument.
         format!("\\{control_sequence} {character}")
-      } else if uses_control_word || !is_single {
+      }
+      else if uses_control_word || !is_single {
         // Braces keep a multi-token argument together after the command.
         format!("\\{control_sequence}{{{character}}}")
-      } else {
+      }
+      else {
         // A control symbol can take its single-token argument directly.
         format!("\\{control_sequence}{character}")
       }
