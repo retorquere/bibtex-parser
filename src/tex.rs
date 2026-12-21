@@ -4,6 +4,7 @@
 //! afterward, using temporary root-group markers to restore author-supplied case protection.
 
 use crate::tokenizer::{TitleToken, TokenKind, TokenSubtype, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
+use regex::Regex;
 use std::{
   collections::{HashMap, HashSet},
   sync::LazyLock,
@@ -1079,10 +1080,9 @@ impl LibraryRenderer {
 /// Whitespace between equal wrappers is retained inside the merged span.
 pub(crate) fn collapse_markup(text: &str) -> String {
   let mut output = text.to_string();
-  let wrappers = [("<i>", "</i>"), ("<b>", "</b>"), ("<code>", "</code>"), ("<smallcaps>", "</smallcaps>"), ("<nocase>", "</nocase>")];
   // Merging protection can expose adjacent formatting, and vice versa, so repeat all wrappers.
   loop {
-    let collapsed = wrappers.iter().fold(output.clone(), |text, (open, close)| collapse_markup_pairs(&text, open, close));
+    let collapsed = MARKUP_WRAPPERS.iter().zip(MARKUP_PAIR_PATTERNS.iter()).fold(output.clone(), |text, (_, pattern)| collapse_markup_pairs(&text, pattern));
     if collapsed == output {
       break;
     }
@@ -1102,46 +1102,37 @@ pub(crate) fn finalize_markup(text: &str, collapse: bool) -> String {
     .replace("</smallcaps>", "</span>")
 }
 
-/// Remove matching close/open tag pairs separated only by whitespace, preserving all other text.
-/// Repeat to a fixed point because removing tags may expose another merge opportunity.
-fn collapse_markup_pairs(text: &str, open: &str, close: &str) -> String {
+const MARKUP_WRAPPERS: [(&str, &str); 5] = [("<i>", "</i>"), ("<b>", "</b>"), ("<code>", "</code>"), ("<smallcaps>", "</smallcaps>"), ("<nocase>", "</nocase>")];
+static MARKUP_PAIR_PATTERNS: LazyLock<[Regex; 5]> = LazyLock::new(|| MARKUP_WRAPPERS.map(|(open, close)| Regex::new(&format!("{}(\\s*){}", regex::escape(close), regex::escape(open))).expect("markup pair pattern is valid")));
+/// Remove matching close/open tag pairs separated only by whitespace, preserving that whitespace.
+/// Repeat to a fixed point because each replacement can expose another matching pair.
+fn collapse_markup_pairs(text: &str, pattern: &Regex) -> String {
   let mut current = text.to_string();
   loop {
-    let mut output = String::with_capacity(current.len());
-    let mut cursor = 0;
-    let mut replaced = false;
-    while let Some(relative_close) = current[cursor..].find(close) {
-      let close_start = cursor + relative_close;
-      let after_close = close_start + close.len();
-      let mut next_open = after_close;
-      for (offset, character) in current[after_close..].char_indices() {
-        if character.is_whitespace() {
-          // Keep the separator, but look past it for an equal wrapper to merge.
-          next_open = after_close + offset + character.len_utf8();
-        }
-        else {
-          break;
-        }
-      }
-      output.push_str(&current[cursor..close_start]);
-      if current[next_open..].starts_with(open) {
-        // Drop only the repeated tags; their contents and intervening whitespace remain.
-        output.push_str(&current[after_close..next_open]);
-        cursor = next_open + open.len();
-        replaced = true;
-      }
-      else {
-        // A different tag or non-whitespace content ends this merge opportunity.
-        output.push_str(close);
-        cursor = after_close;
-      }
-    }
-    output.push_str(&current[cursor..]);
-    if !replaced {
+    let collapsed = pattern.replace_all(&current, "$1").into_owned();
+    if collapsed == current {
       return current;
     }
-    // A merge may expose another adjacent pair, so scan again until the text stabilizes.
-    current = output;
+    current = collapsed;
+  }
+}
+
+#[cfg(test)]
+mod markup_collapse_tests {
+  use super::collapse_markup;
+
+  /// Preserve all Unicode whitespace while merging matching wrappers.
+  #[test]
+  fn collapses_matching_wrappers_and_retains_whitespace() {
+    assert_eq!(collapse_markup("<i>one</i> \n\u{00a0}<i>two</i>"), "<i>one \n\u{00a0}two</i>");
+    assert_eq!(collapse_markup("<i>one</i>  <b>two</b>"), "<i>one</i>  <b>two</b>");
+    assert_eq!(collapse_markup("<i>one</i> x <i>two</i>"), "<i>one</i> x <i>two</i>");
+  }
+
+  /// Repeat wrapper passes when collapsing one kind exposes another merge opportunity.
+  #[test]
+  fn repeats_until_markup_is_stable() {
+    assert_eq!(collapse_markup("<b><i>a</i></b><b><i>b</i></b>"), "<b><i>ab</i></b>");
   }
 }
 

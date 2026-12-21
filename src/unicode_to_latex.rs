@@ -48,7 +48,8 @@
 //! `ScriptMapping::math` on available math strings. These identify complete
 //! script mappings and cache their kind, argument, brace and control-word
 //! information separately for each mode. `Translation::text_to_latex` uses
-//! this information to join mapped scripts without parsing finished output.
+//! this information to join mapped scripts.
+//!
 //! For a combined character, `transform_combined` applies a combining mark
 //! inside the script argument, and `Translation::text_to_latex` classifies the
 //! resulting mapping again because that argument may have changed.
