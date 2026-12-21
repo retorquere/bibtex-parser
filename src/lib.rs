@@ -18,6 +18,8 @@ mod tokenizer;
 mod html_to_latex;
 #[path = "../shared/canonical_order.rs"]
 mod canonical_order;
+#[path = "../shared/combining_mode.rs"]
+mod combining_mode;
 /// Source-spanned HTML fragment tokenizer, parser and serializer.
 pub mod html5parser;
 mod unicode_to_latex;

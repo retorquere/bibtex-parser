@@ -1,4 +1,5 @@
 use crate::canonical_order::ordered_nfd;
+use crate::combining_mode::Mode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, error::Error, fs, path::Path};
@@ -29,7 +30,7 @@ pub struct UnicodeTables {
   pub bibtex: (CharacterMap, PackageMaps),
   pub biblatex: (CharacterMap, PackageMaps),
   /// Mark sequences mapped to their mode and control sequence.
-  pub combining: BTreeMap<String, (String, String)>,
+  pub combining: BTreeMap<String, (Mode, String)>,
 }
 
 /// Serialize Unicode-to-LaTeX mappings into compressed binary format.
@@ -58,8 +59,12 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
       "combining" => {
         let mut entries = BTreeMap::new();
         for (unicode, recipe) in table["tolatex"].as_object().unwrap() {
-          let mode = if recipe["mode"] == "text" { "Text" } else { "Math" };
-          let entry = (mode.to_string(), recipe["control_sequence"].as_str().unwrap().to_string());
+          let mode = match recipe["mode"].as_str() {
+            Some("text") => Mode::Text,
+            Some("math") => Mode::Math,
+            _ => return Err(format!("invalid combining mode: {:?}", recipe["mode"]).into()),
+          };
+          let entry = (mode, recipe["control_sequence"].as_str().unwrap().to_string());
           let chr = ordered_nfd(unicode);
           if let Some(previous) = entries.insert(chr.clone(), entry.clone()) {
             // Equivalent ordered keys must agree rather than depend on source iteration order.

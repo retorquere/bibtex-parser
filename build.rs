@@ -11,6 +11,8 @@ mod crossref_generator;
 mod unicode_mapping_generator;
 #[path = "shared/unicode_mapping.rs"]
 mod unicode_tables;
+#[path = "shared/combining_mode.rs"]
+mod combining_mode;
 #[path = "build/unicode_to_latex.rs"]
 mod unicode_to_latex_generator;
 #[path = "shared/canonical_order.rs"]
@@ -29,6 +31,7 @@ fn main() {
 
   // Track shared schema to ensure rebuild when the serialization format changes
   println!("cargo:rerun-if-changed={}/shared/unicode_mapping.rs", manifest.display());
+  println!("cargo:rerun-if-changed={}/shared/combining_mode.rs", manifest.display());
 
   crossref_generator::generate(&manifest).expect("cross-reference data generation succeeds");
   generate_parser_data(&manifest);

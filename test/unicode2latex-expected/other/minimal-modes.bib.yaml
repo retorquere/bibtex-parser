@@ -1,0 +1,25 @@
+- title: é é x́̀ Ω 漢 ǳ ₓ ½ ² ١ &_%{}–’
+  titlecase: false
+  minimal: 'é é x́̀ {{Ω}} 漢 dz ₓ ½ ² ١ \&\_\%\textbraceleft\textbraceright –’'
+  bibtex: '\''e \''e {\''{\`x}} {{\textohm}} 漢 dz \textsubscript{x} {$\frac{1}{2}$} {$^2$} ١ \&\_\%\textbraceleft\textbraceright --'''
+  biblatex: '\''e \''e {\''{\`x}} {{\textohm}} 漢 dz \textsubscript{x} {$\frac{1}{2}$} {$^2$} ١ \&\_\%\{\}--'''
+- title: ≠ →́ ~
+  minimal: '≠ →́ \textasciitilde'
+  bibtex: '{$\neq$} {$\rightarrow$}{\''{}} \textasciitilde'
+- title: "☃\u00a0!"
+  minimal: "☃~!"
+- title: "\u2126"
+  minimal: "Ω"
+  bibtex: '\textohm'
+- title: '<i>é & Ω</i>'
+  titlecase: false
+  caseprotection: false
+  minimal: '\emph{é \& Ω}'
+  bibtex: "\\emph{\\'e \\& \\textohm}"
+  biblatex: "\\mkbibemph{\\'e \\& \\textohm}"
+- title: '<i>ǳ</i>'
+  titlecase: false
+  caseprotection: false
+  minimal: '\emph{dz}'
+  bibtex: '\emph{dz}'
+  biblatex: '\mkbibemph{dz}'
