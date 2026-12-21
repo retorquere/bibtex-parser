@@ -1,4 +1,99 @@
 //! Unicode-to-LaTeX conversion using mappings compiled from the shared configuration.
+//!
+//! # Conversion flow
+//!
+//! The converter replaces Unicode characters with LaTeX equivalents, passes
+//! unmapped characters through, and records packages needed by selected
+//! mappings. Combining marks can require separate handling. Depending on the
+//! options, it can also convert markup and apply creator-specific grouping.
+//!
+//! `Transform::new` builds a character map from the selected BibTeX or BibLaTeX
+//! table, package layers, preferences, and custom overrides. A `TeX` entry can
+//! provide different LaTeX strings for text and math, or a string for only one
+//! of those modes. `Transform::with_options` creates a `Translation` with its
+//! own settings and package set.
+//!
+//! `Translation::tolatex` sends plain input to `Translation::text_to_latex`.
+//! For minimal or full markup it calls `html_to_latex::translate_markup`, which
+//! delegates to `html_to_latex::convert`. It NFC-normalizes the result.
+//!
+//! `Translation::text_to_latex` starts in text mode. In minimal modes,
+//! `minimal_chars` finds mapped keys without otherwise decomposing the input;
+//! in other modes, `ordered_nfd` and `chars` expose combining marks so they can
+//! be mapped. For a combined character, exact mappings take precedence at each
+//! attempted mark-prefix length; otherwise `Transform::apply` can apply a known
+//! combining mark to the base.
+//!
+//! For each mapping, `Translation::text_to_latex` uses `TeX::get` to select the
+//! string for the current mode. If it is unavailable, `Mode::other` switches
+//! mode and a `$` delimiter is added, optionally inside braces. If neither mode
+//! has a string, the mapping is skipped. When both strings exist, staying in
+//! the current mode avoids unnecessary math delimiters.
+//!
+//! `Transform::braceorspace` applies grouping required for accents or BibTeX
+//! creator names. It can leave NUL markers after control words;
+//! `replace_control_sequence_spacers` resolves them after adjacent LaTeX has
+//! been joined, so following characters do not extend a control word. The
+//! caller can request that these markers be preserved for later resolution.
+//!
+//! # Script grouping and mode switches
+//!
+//! Unicode has individual superscript and subscript characters, such as `ᵃ` and
+//! `ᵇ`. Their LaTeX mappings need special handling when adjacent: text-mode
+//! superscripts can be joined as `\textsuperscript{ab}`, while math-mode
+//! superscripts must be joined as `^{ab}` to avoid giving the same base two
+//! superscripts as in `^a^b`.
+//!
+//! `Transform::new` calls `ScriptMapping::text` on available text strings and
+//! `ScriptMapping::math` on available math strings. These identify complete
+//! script mappings and cache their kind, argument, brace and control-word
+//! information separately for each mode. `Translation::text_to_latex` uses
+//! this information to join mapped scripts without parsing finished output.
+//! For a combined character, `transform_combined` applies a combining mark
+//! inside the script argument, and `Translation::text_to_latex` classifies the
+//! resulting mapping again because that argument may have changed.
+//!
+//! Mode selection also determines which script mapping is used. For example,
+//! with `Markup::None`, `bracemath` disabled, and custom mappings where `x` has
+//! text `\textsubscript{a}` and math `_a`, and `y` has only math `_b`,
+//! converting `xy` yields `\textsubscript{a}$_b$`. Converting `yx` yields
+//! `$_{ba}$`: `y` enters math first, so `x` uses its math mapping too.
+//!
+//! `ScriptRun::append` holds adjacent script arguments until their mode or kind
+//! changes. Joining math `_a` and `_b` as `_{ab}` avoids emitting two subscripts
+//! for the same base; joining text scripts puts their arguments in one command.
+//! It inserts `{}` between a trailing control word and a following ASCII letter
+//! so `\alpha` and `b` do not become `\alphab`. An ordinary mapping, a mode
+//! switch, a different script kind, or the end of the call triggers
+//! `ScriptRun::flush`.
+//!
+//! `ScriptRun::flush` writes the appropriate `_`, `^`, `\textsubscript`, or
+//! `\textsuperscript` wrapper. Merged math arguments are braced; an isolated math
+//! script keeps its mapping's braces, except that leaving math can unbrace one
+//! UTF-16 code unit other than a line terminator. Text-script arguments remain
+//! braced and pass through `Transform::braceorspace`, which can add creator-mode
+//! grouping so BibTeX counts a composite character as one character.
+//!
+//! `ScriptRun::append` can also place control-word NUL markers inside a script
+//! argument. `Translation::text_to_latex` resolves them with
+//! `replace_control_sequence_spacers` after emitting the run, unless the caller
+//! requests their preservation.
+//!
+//! # Markup conversion
+//!
+//! `html_to_latex::Builder::text` uses `Transform::script_mapping` to identify
+//! consecutive simple Unicode scripts of the same kind before case protection
+//! and title casing. It creates a text-script element and passes its arguments
+//! to `Builder::plain` with title casing disabled, so script letters are not
+//! title-cased and the preceding base is handled separately. This can turn
+//! math-only mappings into a text-script element; isolated scripts and mappings
+//! that `Transform::script_mapping` cannot use follow ordinary conversion.
+//!
+//! `html_to_latex::Renderer::walk` calls `Translation::tolatex` separately for
+//! each text fragment. Each call has its own `ScriptRun`, so scripts do not join
+//! across those calls. After rendering, `html_to_latex::convert` resolves
+//! control-word markers unless the caller requests their preservation, and
+//! normalizes paragraph and line breaks.
 
 use crate::canonical_order::ordered_nfd;
 use crate::combining_mode::Mode;
