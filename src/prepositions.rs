@@ -37,6 +37,7 @@ pub(crate) const PREPOSITIONS: &[&str] = &[
   "but",
   "by",
   "close to",
+  "de",
   "down",
   "due to",
   "during",

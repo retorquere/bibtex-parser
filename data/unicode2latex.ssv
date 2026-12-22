@@ -32,12 +32,10 @@ $ = \$ minimal
 ? < \mathquestion math.unicode-math
 \u0040 < \mathatsign math.unicode-math
 [ < \lbrack math
-[ > {[} text minimal
 \\ < \
 \\ = \backslash math minimal
 \\ = \textbackslash text minimal
 ] < \rbrack math
-] > {]} text minimal
 ^ = \textasciicircum text minimal
 _ < \textunderscore text.textcomp
 _ = \_ minimal
