@@ -263,7 +263,7 @@ impl TeX {
 /// Recognize a complete ASCII TeX control word, excluding its argument or suffix.
 fn is_control_word(text: &str) -> bool {
   static CONTROL_WORD: OnceLock<Regex> = OnceLock::new();
-  CONTROL_WORD.get_or_init(|| Regex::new(r"\A\\[A-Za-z]+\z").expect("control word pattern is valid")).is_match(text)
+  CONTROL_WORD.get_or_init(|| Regex::new(r"^\\[A-Za-z]+$").expect("control word pattern is valid")).is_match(text)
 }
 
 /// Match a trailing backslash followed by ASCII letters, `0`, or `1` for separator placement.
@@ -272,7 +272,7 @@ fn is_control_word(text: &str) -> bool {
 /// treated as letters when parsing TeX control words.
 fn needs_control_sequence_separator(text: &str) -> bool {
   static CONTROL_SEQUENCE_SUFFIX: OnceLock<Regex> = OnceLock::new();
-  CONTROL_SEQUENCE_SUFFIX.get_or_init(|| Regex::new(r"\\[0-1A-Za-z]+\z").expect("control sequence suffix pattern is valid")).is_match(text)
+  CONTROL_SEQUENCE_SUFFIX.get_or_init(|| Regex::new(r"\\[0-1A-Za-z]+$").expect("control sequence suffix pattern is valid")).is_match(text)
 }
 
 /// Identify line terminators that must remain separate from adjacent combining marks.
@@ -284,16 +284,16 @@ fn is_line_terminator(character: char) -> bool {
 fn grouped_accent(text: &str) -> bool {
   // Original regex: /^\\[`\'^~"=.](?:\{.*\}|\\[a-z]+)$/i
   static GROUPED_ACCENT: OnceLock<Regex> = OnceLock::new();
-  GROUPED_ACCENT.get_or_init(|| Regex::new(r#"^\\[`'^~"=.](?:\{[^\r\n\u{2028}\u{2029}]*\}|\\[A-Za-z]+)\z"#).expect("grouped accent pattern is valid")).is_match(text)
+  GROUPED_ACCENT.get_or_init(|| Regex::new(r#"^\\[`'^~"=.](?:\{[^\r\n\u{2028}\u{2029}]*\}|\\[A-Za-z]+)$"#).expect("grouped accent pattern is valid")).is_match(text)
 }
 
 /// Identify the creator forms that must count as one BibTeX character.
-fn creator_group(text: &str) -> bool {
-  static CREATOR_GROUP: OnceLock<Regex> = OnceLock::new();
+fn needs_creator_bracing(text: &str) -> bool {
+  static NEEDS_CREATOR_BRACING: OnceLock<Regex> = OnceLock::new();
   // Keep the accent alternative ASCII-case-insensitive and the other shape alternatives lowercase-only.
-  CREATOR_GROUP
+  NEEDS_CREATOR_BRACING
     .get_or_init(|| {
-      Regex::new(r#"[^{]\{|\A\\[`'~"=.][A-Za-z]\z|\A\\\^\\[ij]\z|\A\\[kr]\{[A-Za-z]\}\z"#)
+      Regex::new(r#"[^{]\{|^\\[`'~"=.][A-Za-z]$|^\\\^\\[ij]$|^\\[kr]\{[A-Za-z]\}$"#)
         .expect("creator group pattern is valid")
     })
     .is_match(text)
@@ -735,7 +735,7 @@ impl Transform {
     // that these have turned up.
     if mode == Mode::Text && self.mode == ConversionMode::BibTeXCreator {
       // These patterns identify TeX forms that bibtex creator must count as one unit.
-      if creator_group(text) {
+      if needs_creator_bracing(text) {
         return format!("{{{text}}}");
       }
       // Empty accent arguments count as a single character when wrapped as a group.
@@ -1041,7 +1041,7 @@ mod tests {
       ("prefix\\Alpha", true),
       ("\\", false),
     ] {
-      assert_eq!(creator_group(text), expected, "{text:?}");
+      assert_eq!(needs_creator_bracing(text), expected, "{text:?}");
     }
   }
 
