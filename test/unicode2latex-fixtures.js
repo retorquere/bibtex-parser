@@ -48,9 +48,22 @@ function expectedForMode(entry, mode) {
 
 function updateModeExpectations(entry, actual) {
   const expected = Object.fromEntries(modes.map(mode => [mode, actual[mode] ?? expectedForMode(entry, mode)]))
+  let changed = false
   for (const mode of modes) {
-    if (Object.hasOwn(entry, mode) || expectedForMode(entry, mode) !== expected[mode]) entry[mode] = expected[mode]
+    if ((Object.hasOwn(entry, mode) || expectedForMode(entry, mode) !== expected[mode]) && entry[mode] !== expected[mode]) {
+      entry[mode] = expected[mode]
+      changed = true
+    }
   }
+  if (Object.hasOwn(entry, 'biblatex') && entry.biblatex === expectedForMode(entry, 'bibtex')) {
+    delete entry.biblatex
+    changed = true
+  }
+  if (Object.hasOwn(entry, 'bibtex') && entry.bibtex === entry.minimal) {
+    delete entry.bibtex
+    changed = true
+  }
+  return changed
 }
 
 function caseProtectionFor(entry) {
@@ -84,8 +97,31 @@ test('mode expectations fall back from biblatex to bibtex to minimal', () => {
 
 test('updating mode expectations preserves fallback and unselected modes', () => {
   const entry = { minimal: 'old' }
-  updateModeExpectations(entry, { minimal: 'new', biblatex: 'new' })
+  assert.equal(updateModeExpectations(entry, { minimal: 'new', biblatex: 'new' }), true)
   assert.deepEqual(entry, { minimal: 'new', bibtex: 'old', biblatex: 'new' })
+})
+
+test('updating mode expectations removes redundant overrides in fallback order', () => {
+  const allEqual = { minimal: 'same', bibtex: 'same', biblatex: 'same' }
+  assert.equal(updateModeExpectations(allEqual, {}), true)
+  assert.deepEqual(allEqual, { minimal: 'same' })
+  assert.equal(updateModeExpectations(allEqual, {}), false)
+
+  const biblatexMatchesBibtex = { minimal: 'base', bibtex: 'other', biblatex: 'other' }
+  assert.equal(updateModeExpectations(biblatexMatchesBibtex, {}), true)
+  assert.deepEqual(biblatexMatchesBibtex, { minimal: 'base', bibtex: 'other' })
+
+  const bibtexMatchesMinimal = { minimal: 'base', bibtex: 'base', biblatex: 'other' }
+  assert.equal(updateModeExpectations(bibtexMatchesMinimal, {}), true)
+  assert.deepEqual(bibtexMatchesMinimal, { minimal: 'base', biblatex: 'other' })
+
+  const biblatexMatchesMinimal = { minimal: 'base', bibtex: 'other', biblatex: 'base' }
+  assert.equal(updateModeExpectations(biblatexMatchesMinimal, {}), false)
+  assert.deepEqual(biblatexMatchesMinimal, { minimal: 'base', bibtex: 'other', biblatex: 'base' })
+
+  const updated = { minimal: 'base', bibtex: 'old', biblatex: 'old' }
+  assert.equal(updateModeExpectations(updated, { bibtex: 'base', biblatex: 'base' }), true)
+  assert.deepEqual(updated, { minimal: 'base' })
 })
 
 test('minimal Unicode mapping supports both markup styles', () => {
@@ -130,7 +166,9 @@ for (const fixture of fixtures) {
 
   if (args.snap && args.force) {
     after(() => {
-      for (const [entry, actual] of actualModes) updateModeExpectations(entry, actual)
+      for (const [entry, actual] of actualModes) {
+        if (updateModeExpectations(entry, actual)) changed = true
+      }
       if (changed) {
         writeFileSync(expectedPath, yaml.dump(expected, { lineWidth: -1 }))
         console.log(`Created snapshot: ${expectedPath}`)

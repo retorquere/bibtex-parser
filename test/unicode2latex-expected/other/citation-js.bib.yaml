@@ -1,11 +1,8 @@
 - title: åı and íTitle string a string b string c
   minimal: Åı and {{íTitle}} String a String B String C
   bibtex: \AA\i{} and {{\'iTitle}} String a String B String C
-  biblatex: \AA\i{} and {{\'iTitle}} String a String B String C
 - title: ı
   minimal: I
-  bibtex: I
-  biblatex: I
 - title: Stability Analysis and <i>optimization</i>
   minimal: Stability {{Analysis}} and {\emph{Optimization}}
   biblatex: Stability {{Analysis}} and {\mkbibemph{Optimization}}
@@ -17,4 +14,3 @@
 - title: ½ and ⁿ⁄₂
   minimal: ½ And ⁿ⁄₂
   bibtex: '{$\frac{1}{2}$} And {$^n$}\textfractionsolidus{$_{2}$}'
-  biblatex: '{$\frac{1}{2}$} And {$^n$}\textfractionsolidus{$_{2}$}'

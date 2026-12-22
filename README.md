@@ -18,7 +18,7 @@ Choose the guide that matches your use case:
 
 ## Updating Unicode-to-LaTeX fixtures
 
-Run `npm run test:unicode2latex -- --snap --force` to regenerate existing fixture expectations.
+Run `npm run test:unicode2latex -- --snap --force` to regenerate existing fixture expectations. Redundant `biblatex` and `bibtex` overrides are removed when they match their respective fallback values.
 Review the resulting changes before committing them.
 
 ## About This Project

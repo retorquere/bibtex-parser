@@ -1,9 +1,7 @@
 - title: NEC µPC577H Tri state hex buffers
   minimal: '{{NEC µPC577H Tri}} State Hex Buffers'
   bibtex: '{{NEC \textmu PC577H Tri}} State Hex Buffers'
-  biblatex: '{{NEC \textmu PC577H Tri}} State Hex Buffers'
 - title: A-D test title with lower case greek letter 𝜇PC4570, which is not the same as 1µF
   titlecase: false
   minimal: A-{{D}} test title with lower case greek letter {{𝜇PC4570}}, which is not the same as {{1µF}}
   bibtex: A-{{D}} test title with lower case greek letter {{$\mu$PC4570}}, which is not the same as {{1\textmu F}}
-  biblatex: A-{{D}} test title with lower case greek letter {{$\mu$PC4570}}, which is not the same as {{1\textmu F}}
