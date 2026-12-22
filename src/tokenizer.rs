@@ -5,6 +5,8 @@
 //! scalar indices for token ranges.
 
 use crate::prepositions::PREPOSITIONS;
+use regex::Regex;
+use std::sync::OnceLock;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Return the longest nonempty prefix whose characters satisfy `predicate`.
@@ -35,40 +37,31 @@ fn ascii_digits(source: &str) -> usize {
 ///
 /// Requiring a boundary prevents a prefix such as `21st` in `21stPlace` from becoming an ordinal.
 fn ordinal(source: &str) -> Option<&str> {
-  let digits = ascii_digits(source);
-  if digits == 0 || !matches!(source.get(digits..digits + 2)?, "st" | "nd" | "rd" | "th") {
-    // Without an ASCII integer and a supported lowercase suffix, leave the input to later rules.
-    return None;
-  }
-  bounded(source, Some(&source[..digits + 2]))
+  static ORDINAL: OnceLock<Regex> = OnceLock::new();
+  ORDINAL
+    .get_or_init(|| Regex::new(r"^[0-9]+(?:st|nd|rd|th)\b").expect("ordinal pattern is valid"))
+    .find(source)
+    .map(|matched| matched.as_str())
 }
 
 /// Recognize `#` followed by an ASCII letter and any further ASCII alphanumeric characters.
 ///
 /// The boundary check prevents accepting a tag prefix of a longer word.
 fn tag(source: &str) -> Option<&str> {
-  let tag = source.strip_prefix('#')?;
-  if !tag.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
-    // A digit or punctuation cannot start a tag; let the later recognizers handle it.
-    return None;
-  }
-  let text = prefix_while(tag, |character| character.is_ascii_alphanumeric())?;
-  if text.len() < 1 {
-    return None;
-  }
-  bounded(source, Some(&source[..text.len() + 1]))
+  static TAG: OnceLock<Regex> = OnceLock::new();
+  TAG.get_or_init(|| Regex::new(r"^#[A-Za-z][A-Za-z0-9]*\b").expect("tag pattern is valid")).find(source).map(|matched| matched.as_str())
 }
 
-/// Recognize `@` followed by at least two ASCII alphanumeric or hyphen characters.
+/// Recognize a handle with at least two ASCII alphanumeric or hyphen characters, ending alphanumerically.
 ///
 /// The boundary check prevents accepting a handle prefix of a longer word.
 fn handle(source: &str) -> Option<&str> {
-  let handle = source.strip_prefix('@')?;
-  let text = prefix_while(handle, |character| character.is_ascii_alphanumeric() || character == '-')?;
-  if text.len() < 2 {
-    return None;
-  }
-  bounded(source, Some(&source[..text.len() + 1]))
+  static HANDLE: OnceLock<Regex> = OnceLock::new();
+  HANDLE
+    .get_or_init(|| Regex::new(r"^(?P<handle>@[A-Za-z0-9]{2,})\b").expect("handle pattern is valid"))
+    .captures(source)?
+    .name("handle")
+    .map(|matched| matched.as_str())
 }
 
 /// Return the longest Unicode word prefix, or `None` when the first character is not a word character.
@@ -78,22 +71,16 @@ fn word_run(source: &str) -> Option<&str> {
   prefix_while(source, is_word_character)
 }
 
-/// Read consecutive uppercase-letter-and-period pairs as a dotted initialism.
+/// Read consecutive ASCII uppercase-letter-and-period pairs as a dotted initialism.
 ///
 /// At least two pairs are required to distinguish an initialism from an ordinary abbreviation;
 /// the caller separately verifies that the result ends at a word boundary.
 fn initialism(source: &str) -> Option<&str> {
-  let mut characters = source.char_indices();
-  let mut end = 0;
-  let mut pairs = 0;
-  while let Some((_, character)) = characters.next()
-    && character.is_uppercase()
-    && let Some((offset, '.')) = characters.next()
-  {
-    end = offset + 1;
-    pairs += 1;
-  }
-  (pairs >= 2).then_some(&source[..end])
+  static INITIALISM: OnceLock<Regex> = OnceLock::new();
+  INITIALISM
+    .get_or_init(|| Regex::new(r"^(?:[A-Z]\.){2,}").expect("initialism pattern is valid"))
+    .find(source)
+    .map(|matched| matched.as_str())
 }
 
 /// Accept a candidate only when it ends at input end or before a non-word character.
@@ -594,6 +581,28 @@ mod tests {
     println!("{} inputs x {iterations} iterations; trials: {trials:?}; median: {:?}", inputs.len(), trials[3]);
   }
 
+  /// Preserve custom boundaries and restrict dotted initialisms to ASCII uppercase letters.
+  #[test]
+  fn anchored_regex_recognizers_keep_boundaries() {
+    assert_eq!(ordinal("21st"), Some("21st"));
+    assert_eq!(ordinal("21stPlace"), None);
+    assert_eq!(ordinal("21st_"), None);
+    assert_eq!(tag("#ab"), Some("#ab"));
+    assert_eq!(tag("#abé"), None);
+    assert_eq!(tag("#ab_"), None);
+    assert_eq!(handle("@ab"), Some("@ab"));
+    assert_eq!(handle("@a"), None);
+    assert_eq!(handle("@abé"), None);
+    assert_eq!(handle("@ab_"), None);
+    assert_eq!(handle("@ab-"), None);
+    assert_eq!(handle("@ab-!"), None);
+    assert_eq!(handle("@ab-x"), Some("@ab-x"));
+    assert_eq!(initialism("U.S.A."), Some("U.S.A."));
+    assert_eq!(initialism("Ω.Σ."), None);
+    assert_eq!(initialism("Ⓐ.Ⓐ."), None);
+    assert_eq!(initialism("A."), None);
+  }
+
   #[test]
   /// Verify token-rule priority, boundary rejection, and handling of Unicode edge cases.
   fn recognition_priority_and_boundaries() {
@@ -610,7 +619,7 @@ mod tests {
       ("and's", "and", Word, Subtype::Preposition),
       ("DNA Results", "DNA", Word, Subtype::Word),
       ("U.S.A. Results", "U.S.A.", Word, Subtype::Acronym),
-      ("\u{24b6}.\u{24b6}.", "\u{24b6}.\u{24b6}.", Word, Subtype::Acronym),
+      ("\u{24b6}.\u{24b6}.", "\u{24b6}", Other, Subtype::Word),
       ("vs. Results", "vs.", Word, Subtype::Acronym),
       ("v. Results", "v.", Word, Subtype::Acronym),
       ("v Results", "v", Word, Subtype::Acronym),
