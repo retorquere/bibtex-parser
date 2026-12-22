@@ -21,16 +21,8 @@ fn prefix_while(source: &str, mut predicate: impl FnMut(char) -> bool) -> Option
 ///
 /// An unfinished tag opener is left for ordinary tokenization rather than consuming the rest.
 fn markup(source: &str) -> Option<&str> {
-  source.strip_prefix('<')?;
-  let end = source.find('>')?;
-  Some(&source[..end + 1])
-}
-
-/// Count leading ASCII digits and return their byte length.
-///
-/// ASCII digits occupy one byte each, so this count can also be used as a UTF-8 slice offset.
-fn ascii_digits(source: &str) -> usize {
-  source.bytes().take_while(u8::is_ascii_digit).count()
+  static MARKUP: OnceLock<Regex> = OnceLock::new();
+  MARKUP.get_or_init(|| Regex::new(r"^<[^>]*>").expect("markup pattern is valid")).find(source).map(|matched| matched.as_str())
 }
 
 /// Recognize an ASCII integer followed by a lowercase ordinal suffix at a word boundary.
@@ -44,12 +36,16 @@ fn ordinal(source: &str) -> Option<&str> {
     .map(|matched| matched.as_str())
 }
 
-/// Recognize `#` followed by an ASCII letter and any further ASCII alphanumeric characters.
+/// Recognize `#` followed by ASCII alphanumerics, ending before a tokenizer word character.
 ///
-/// The boundary check prevents accepting a tag prefix of a longer word.
+/// Underscores are separators here, matching the tokenizer's word-character definition.
 fn tag(source: &str) -> Option<&str> {
   static TAG: OnceLock<Regex> = OnceLock::new();
-  TAG.get_or_init(|| Regex::new(r"^#[A-Za-z][A-Za-z0-9]*\b").expect("tag pattern is valid")).find(source).map(|matched| matched.as_str())
+  TAG
+    .get_or_init(|| Regex::new(r"^(?P<tag>#[A-Za-z][A-Za-z0-9]*)(?:[^\p{L}\p{N}\p{M}\u{00ad}\u{2060}]|$)").expect("tag pattern is valid"))
+    .captures(source)?
+    .name("tag")
+    .map(|matched| matched.as_str())
 }
 
 /// Recognize a handle with at least two ASCII alphanumeric or hyphen characters, ending alphanumerically.
@@ -58,37 +54,24 @@ fn tag(source: &str) -> Option<&str> {
 fn handle(source: &str) -> Option<&str> {
   static HANDLE: OnceLock<Regex> = OnceLock::new();
   HANDLE
-    .get_or_init(|| Regex::new(r"^(?P<handle>@[A-Za-z0-9]{2,})\b").expect("handle pattern is valid"))
+    .get_or_init(|| Regex::new(r"^(?P<handle>@[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9])(?:[^\w\p{N}\u{00ad}\u{2060}-]|$)").expect("handle pattern is valid"))
     .captures(source)?
     .name("handle")
     .map(|matched| matched.as_str())
 }
 
-/// Return the longest Unicode word prefix, or `None` when the first character is not a word character.
-///
-/// The shared predicate keeps word recognition consistent with token-boundary checks.
-fn word_run(source: &str) -> Option<&str> {
-  prefix_while(source, is_word_character)
-}
-
 /// Read consecutive ASCII uppercase-letter-and-period pairs as a dotted initialism.
 ///
-/// At least two pairs are required to distinguish an initialism from an ordinary abbreviation;
-/// the caller separately verifies that the result ends at a word boundary.
+/// At least two pairs are required to distinguish an initialism from an ordinary abbreviation.
+/// Since the match ends in punctuation, require an explicit non-word delimiter or input end
+/// rather than using `\b`, which can also match between the final period and a following word.
 fn initialism(source: &str) -> Option<&str> {
   static INITIALISM: OnceLock<Regex> = OnceLock::new();
   INITIALISM
-    .get_or_init(|| Regex::new(r"^(?:[A-Z]\.){2,}").expect("initialism pattern is valid"))
-    .find(source)
+    .get_or_init(|| Regex::new(r"^(?P<initialism>(?:[A-Z]\.){2,})(?:[^\w\p{N}\u{00ad}]|$)").expect("initialism pattern is valid"))
+    .captures(source)?
+    .name("initialism")
     .map(|matched| matched.as_str())
-}
-
-/// Accept a candidate only when it ends at input end or before a non-word character.
-///
-/// The boundary is checked but not consumed, leaving it available to the next token.
-fn bounded<'source>(source: &'source str, text: Option<&'source str>) -> Option<&'source str> {
-  let text = text?;
-  (!source[text.len()..].chars().next().is_some_and(is_word_character)).then_some(text)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -264,33 +247,25 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   }
 }
 
-/// Recognize a Unicode word containing a letter, optionally followed by a contraction or domain.
+/// Recognize a letter-bearing Unicode word, optional contraction, and letter-bearing domain labels.
 ///
-/// Requiring a letter rejects runs made only of digits or marks. Domain labels must also contain a
-/// letter, and a domain keeps the subtype of its initial word.
+/// The single pattern keeps the shared Unicode word shape consistent across the base, contraction,
+/// and domain labels. Only the base and domain labels require a letter; contraction suffixes may be
+/// numeric-only, matching the tokenizer's existing behavior.
 fn word(source: &str) -> Option<(&str, TokenKind, TokenSubtype)> {
-  let text = word_run(source)?;
-  if !text.chars().any(is_unicode_letter) {
-    return None;
-  }
-  let mut end = text.len();
-  let mut subtype = TokenSubtype::Word;
-  if let Some(quote @ ('\'' | '\u{2019}')) = source[end..].chars().next()
-    && let Some(contraction) = word_run(&source[end + quote.len_utf8()..])
-  {
-    // Treat any following word run as the contraction suffix, including a numeric-only suffix.
-    end += quote.len_utf8() + contraction.len();
-    subtype = TokenSubtype::Contraction;
-  }
-  let mut kind = TokenKind::Word;
-  while let Some(suffix) = source[end..].strip_prefix('.')
-    && let Some(label) = word_run(suffix)
-    && label.chars().any(is_unicode_letter)
-  {
-    end += 1 + label.len();
-    kind = TokenKind::Domain;
-  }
-  Some((&source[..end], kind, subtype))
+  static WORD: OnceLock<Regex> = OnceLock::new();
+  let captures = WORD
+    .get_or_init(|| {
+      Regex::new(
+        r"^(?P<base>[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)(?P<contraction>['’][\p{L}\p{N}\p{M}\u{00ad}\u{2060}]+)?(?P<domain>(?:\.[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)*)",
+      )
+      .expect("word pattern is valid")
+    })
+    .captures(source)?;
+  let text = captures.get(0)?.as_str();
+  let kind = if captures.name("domain").is_some_and(|domain| !domain.is_empty()) { TokenKind::Domain } else { TokenKind::Word };
+  let subtype = if captures.name("contraction").is_some() { TokenSubtype::Contraction } else { TokenSubtype::Word };
+  Some((text, kind, subtype))
 }
 
 /// Determine whether the scalar offset is inside an HTML-style markup element.
@@ -351,7 +326,7 @@ fn token_shape(characters: &[char]) -> String {
   let mut shape = String::new();
   for character in characters {
     let category = category_flags(*character);
-    shape.push(if is_unicode_number(*character) {
+    shape.push(if category & CATEGORY_NUMBER != 0 {
       'd'
     }
     else if character.to_lowercase().eq(character.to_uppercase()) {
@@ -430,7 +405,7 @@ fn acronym(source: &str) -> Option<&str> {
   if source.starts_with('v') && word(source).is_some_and(|(text, kind, _)| text == "v" && kind == TokenKind::Word) {
     return Some(&source[..1]);
   }
-  bounded(source, initialism(source))
+  initialism(source)
 }
 
 /// Recognize an ASCII integer or dotted version at a word boundary.
@@ -438,19 +413,11 @@ fn acronym(source: &str) -> Option<&str> {
 /// Letter-started forms such as `v2` are left to word recognition. A following Unicode numeric
 /// character rejects the candidate rather than allowing a misleading ASCII-only prefix.
 fn number(source: &str) -> Option<&str> {
-  let mut end = ascii_digits(source);
-  if end == 0 {
-    return None;
-  }
-  while let Some(suffix) = source[end..].strip_prefix('.') {
-    let digits = ascii_digits(suffix);
-    if digits == 0 {
-      // Leave a trailing period as punctuation; a Unicode numeric after it is rejected below.
-      break;
-    }
-    end += 1 + digits;
-  }
-  let text = bounded(source, Some(&source[..end]))?;
+  static NUMBER: OnceLock<Regex> = OnceLock::new();
+  let captures = NUMBER
+    .get_or_init(|| Regex::new(r"^(?P<number>[0-9]+(?:\.[0-9]+)*)\b").expect("number pattern is valid"))
+    .captures(source)?;
+  let text = captures.name("number")?.as_str();
   if let Some(remainder) = source[text.len()..].strip_prefix('.')
     && remainder.chars().next().is_some_and(char::is_numeric)
   {
@@ -476,7 +443,8 @@ fn email(source: &str) -> Option<&str> {
 /// Combining marks and soft/word joiners remain attached to neighboring letters instead of
 /// creating separate punctuation tokens.
 fn is_word_character(character: char) -> bool {
-  is_unicode_letter(character) || is_unicode_number(character) || is_unicode_mark(character) || matches!(character, '\u{00ad}' | '\u{2060}')
+  let categories = category_flags(character);
+  categories & (CATEGORY_LETTER | CATEGORY_NUMBER | CATEGORY_MARK) != 0 || matches!(character, '\u{00ad}' | '\u{2060}')
 }
 
 const CATEGORY_LETTER: u8 = 1;
@@ -502,16 +470,6 @@ fn category_flags(character: char) -> u8 {
 /// Return whether a character belongs to any Unicode letter category.
 fn is_unicode_letter(character: char) -> bool {
   category_flags(character) & CATEGORY_LETTER != 0
-}
-
-/// Return whether a character belongs to any Unicode number category.
-fn is_unicode_number(character: char) -> bool {
-  category_flags(character) & CATEGORY_NUMBER != 0
-}
-
-/// Return whether a character is a nonspacing, spacing, or enclosing mark.
-fn is_unicode_mark(character: char) -> bool {
-  category_flags(character) & CATEGORY_MARK != 0
 }
 
 /// Identify whitespace characters treated as token separators by this tokenizer.
@@ -588,8 +546,9 @@ mod tests {
     assert_eq!(ordinal("21stPlace"), None);
     assert_eq!(ordinal("21st_"), None);
     assert_eq!(tag("#ab"), Some("#ab"));
+    assert_eq!(tag("#e_f"), Some("#e"));
     assert_eq!(tag("#abé"), None);
-    assert_eq!(tag("#ab_"), None);
+    assert_eq!(tag("#ab_"), Some("#ab"));
     assert_eq!(handle("@ab"), Some("@ab"));
     assert_eq!(handle("@a"), None);
     assert_eq!(handle("@abé"), None);
@@ -597,10 +556,61 @@ mod tests {
     assert_eq!(handle("@ab-"), None);
     assert_eq!(handle("@ab-!"), None);
     assert_eq!(handle("@ab-x"), Some("@ab-x"));
+  }
+
+  /// Ensure dotted initialisms and numeric tokens do not stop at word-character prefixes.
+  #[test]
+  fn initialism_and_number_regexes_enforce_boundaries() {
     assert_eq!(initialism("U.S.A."), Some("U.S.A."));
     assert_eq!(initialism("Ω.Σ."), None);
     assert_eq!(initialism("Ⓐ.Ⓐ."), None);
     assert_eq!(initialism("A."), None);
+    assert_eq!(initialism("U.S.A.word"), None);
+    assert_eq!(initialism("U.S.A._"), None);
+    assert_eq!(number("21"), Some("21"));
+    assert_eq!(number("21_"), None);
+    assert_eq!(number("2.1."), Some("2.1"));
+    assert_eq!(number("2.\u{0663}"), None);
+  }
+
+  /// Keep markup matching through the first closing angle bracket, including across lines.
+  #[test]
+  fn markup_regex_matches_complete_tags_only() {
+    assert_eq!(markup("<>"), Some("<>"));
+    assert_eq!(markup("<a\nb>tail"), Some("<a\nb>"));
+    assert_eq!(markup("<a"), None);
+    assert_eq!(markup("text<a>"), None);
+  }
+
+  /// Match words, numeric contraction suffixes, and Unicode domain labels.
+  #[test]
+  fn word_regex_matches_unicode_components() {
+    let word_text = "\u{0301}2\u{00ad}\u{2060}é";
+    assert_eq!(word(&format!("{word_text}!")), Some((word_text, TokenKind::Word, TokenSubtype::Word)));
+    assert_eq!(word("12\u{0301}"), None);
+    assert_eq!(word("x'123"), Some(("x'123", TokenKind::Word, TokenSubtype::Contraction)));
+    assert_eq!(word("don't.example"), Some(("don't.example", TokenKind::Domain, TokenSubtype::Contraction)));
+    assert_eq!(word("α.例"), Some(("α.例", TokenKind::Domain, TokenSubtype::Word)));
+  }
+
+  /// Keep category flags equivalent to the Unicode general-category mapping.
+  #[test]
+  fn category_flags_preserve_token_shapes() {
+    use unicode_general_category::{GeneralCategory as Category, get_general_category};
+
+    for character in ['A', 'a', 'ǅ', 'ʰ', '漢', '7', '²', 'Ⅻ', '\u{0301}', '\u{0903}', '\u{20dd}', '_', '\u{00ad}', '\u{2060}', 'Ⓐ'] {
+      let category = get_general_category(character);
+      let expected = u8::from(matches!(
+        category,
+        Category::UppercaseLetter | Category::LowercaseLetter | Category::TitlecaseLetter | Category::ModifierLetter | Category::OtherLetter
+      )) | (u8::from(matches!(category, Category::DecimalNumber | Category::LetterNumber | Category::OtherNumber)) << 1)
+        | (u8::from(matches!(category, Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark)) << 2)
+        | (u8::from(matches!(category, Category::UppercaseLetter | Category::TitlecaseLetter)) << 3)
+        | (u8::from(matches!(category, Category::LowercaseLetter | Category::ModifierLetter | Category::OtherLetter)) << 4);
+      assert_eq!(category_flags(character), expected, "U+{:04X}", character as u32);
+    }
+
+    assert_eq!(token_shape(&['7', 'A', 'a', 'ǅ', 'ʰ', '漢', '²', '\u{0301}', '_']), "dXxXʰ漢d\u{0301}_");
   }
 
   #[test]

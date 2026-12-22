@@ -271,6 +271,12 @@ test('Rust tokenizer exports the requested token fields', () => {
     segmentStart: true,
   })
   assert.deepEqual(Object.keys(tokens[0]).sort(), ['segmentStart', 'shape', 'text', 'type'])
+  assert.deepEqual(tokenize('#e_f')[0], {
+    type: 'tag',
+    text: '#e',
+    shape: '#x',
+    segmentStart: false,
+  })
   const words = tokenize('a title: in practice. next part').filter(token => token.type === 'word')
   assert.deepEqual(words.map(({ segmentStart }) => segmentStart), [true, false, true, false, true, false])
   assert.equal(tokenize('one, in practice').find(token => token.text === 'in').segmentStart, false)
