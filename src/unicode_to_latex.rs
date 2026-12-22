@@ -289,17 +289,14 @@ fn grouped_accent(text: &str) -> bool {
 
 /// Identify the creator forms that must count as one BibTeX character.
 fn creator_group(text: &str) -> bool {
-  // Original regexes, in order:
-  // /[^{]\{/
-  // /^\\[`\'~"=.][a-z]$/i
-  // /^\\[\^]\\[ij]$/
-  // /^\\[kr]\{[a-zA-Z]\}$/
-  // /\\[0-1a-z]+$/i
-  let bytes = text.as_bytes();
-  bytes.windows(2).any(|pair| pair[0] != b'{' && pair[1] == b'{')
-    || matches!(bytes, [b'\\', accent, letter] if b"`'~\"=.".contains(accent) && letter.is_ascii_alphabetic())
-    || matches!(bytes, [b'\\', b'^', b'\\', b'i' | b'j'])
-    || matches!(bytes, [b'\\', b'k' | b'r', b'{', letter, b'}'] if letter.is_ascii_alphabetic())
+  static CREATOR_GROUP: OnceLock<Regex> = OnceLock::new();
+  // Keep the accent alternative ASCII-case-insensitive and the other shape alternatives lowercase-only.
+  CREATOR_GROUP
+    .get_or_init(|| {
+      Regex::new(r#"[^{]\{|\A\\[`'~"=.][A-Za-z]\z|\A\\\^\\[ij]\z|\A\\[kr]\{[A-Za-z]\}\z"#)
+        .expect("creator group pattern is valid")
+    })
+    .is_match(text)
     || needs_control_sequence_separator(text)
 }
 
@@ -1025,6 +1022,28 @@ impl Translation<'_> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Preserve the distinct case rules of creator forms and the shared control-word suffix check.
+  #[test]
+  fn creator_group_patterns_preserve_case_and_separator_rules() {
+    for (text, expected) in [
+      ("x{", true),
+      ("{{", false),
+      ("\\'e", true),
+      ("\\'E", true),
+      ("\\'é", false),
+      ("\\^\\i", true),
+      ("\\^\\j", true),
+      ("\\^i", false),
+      ("\\^I", false),
+      ("\\^\\I", true),
+      ("\\alpha", true),
+      ("prefix\\Alpha", true),
+      ("\\", false),
+    ] {
+      assert_eq!(creator_group(text), expected, "{text:?}");
+    }
+  }
 
   /// Cover grouping, normalization, math transitions, minimal passthrough, and spacing.
   #[test]
