@@ -19,15 +19,6 @@ use std::{
 /// The returned character-index range excludes both delimiters; `range.end + 1` is the
 /// first character after the control sequence. Missing delimiters return `None` without consuming input.
 ///
-/// Locate the literal contents of `\verb` or `\path` starting at a backslash.
-///
-/// The character immediately after the name must be non-alphanumeric. It closes its own
-/// literal, except that braces nest in `\path{...}` and a backslash protects the following
-/// character from affecting that nesting. For other delimiters, the first closing delimiter wins;
-/// backslashes do not escape delimiters, and `*` is a delimiter.
-/// The returned character-index range excludes both delimiters; `range.end + 1` is the
-/// first character after the control sequence. Missing delimiters return `None` without consuming input.
-///
 /// Both BibTeX value scanning and TeX AST construction use this rule so literal braces,
 /// quotes, dollars, and comments cannot be interpreted before the TeX parser sees them.
 pub(crate) fn verbatim_range(chars: &[char], start: usize) -> Option<std::ops::Range<usize>> {

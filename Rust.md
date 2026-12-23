@@ -163,6 +163,10 @@ misnested-tag recovery is not provided. Preferences select BibTeX, BibLaTeX, or 
 Unicode mappings, character overrides, quote pairs, and inferred brace
 protection. Per-call options select creator handling, case protection, title
 casing, and whether to retain control sequence-spacing markers for later joining.
+Title casing defaults to enabled, even when case protection is off; set
+`TransformOptions::title_case` to `false` to preserve input capitalization.
+Case protection controls inferred protection and formatting-command protection;
+explicit `<nc>` and `nocase` markup remains active either way.
 Title casing preserves Greek letters, which may represent case-sensitive symbols.
 
 `TeX::controlsequencespacer` marks output that needs a separator after concatenation.

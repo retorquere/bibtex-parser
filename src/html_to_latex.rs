@@ -33,7 +33,7 @@ pub struct TransformOptions {
   pub packages: Vec<String>,
   /// Apply case-protection inference and formatting-control sequence protection.
   pub case_protection: bool,
-  /// Title-case eligible text when case protection is enabled.
+  /// Title-case eligible text when enabled.
   pub title_case: bool,
   /// Use creator-specific BibTeX character grouping.
   pub creator: bool,
@@ -42,7 +42,7 @@ pub struct TransformOptions {
 }
 
 impl Default for TransformOptions {
-  /// Disable optional transformations while allowing title casing when protection is enabled.
+  /// Disable optional transformations except title casing, which is enabled by default.
   fn default() -> Self {
     Self {
       html: false,
@@ -211,7 +211,7 @@ pub(crate) fn convert(
   for node in &dom {
     root.children.extend(builder.fragment(node, false, true));
   }
-  let title = if options.case_protection && options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
+  let title = if options.title_case { crate::to_title_case(&builder.title) } else { String::new() };
   let translation = transform.with_options(TranslateOptions {
     bracemath: options.bracemath,
     preservecontrolsequencespacers: true,
@@ -658,9 +658,9 @@ mod tests {
   #[test]
   fn explicit_markup_selects_parser_and_renderer() {
     let converter = Transform::new(TransformConfig::default()).unwrap();
-    let full = TransformOptions { markup: Some(Markup::Full), ..TransformOptions::default() };
+    let full = TransformOptions { markup: Some(Markup::Full), title_case: false, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("<strong>x</strong> &amp;", full).unwrap().latex, "\\textbf{x} \\&");
-    let minimal = TransformOptions { html: true, markup: Some(Markup::Minimal), ..TransformOptions::default() };
+    let minimal = TransformOptions { html: true, markup: Some(Markup::Minimal), title_case: false, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("<i>x</i> &amp;", minimal).unwrap().latex, "\\mkbibemph{x} \\&amp;");
   }
 
@@ -672,16 +672,16 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ", TransformOptions::default()).unwrap().latex, "dz ff fi fl ffi ffl st ij lj nj");
+    assert_eq!(converter.tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "dz ff fi fl ffi ffl st ij lj nj");
   }
 
   /// Cover pseudo-HTML markup, literal unsupported tags, and escaped HTML entities.
   #[test]
   fn pseudo_html_and_html() {
     let converter = Transform::new(TransformConfig::default()).unwrap();
-    let pseudo = converter.tolatex("<i>word</i> &amp; <strong>text</strong>", TransformOptions::default()).unwrap();
+    let pseudo = converter.tolatex("<i>word</i> &amp; <strong>text</strong>", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap();
     assert_eq!(pseudo.latex, "\\mkbibemph{word} \\&amp; {$<$}strong{$>$}text{$<$}/strong{$>$}");
-    let html = converter.tolatex("<I>word</I> &amp; <strong>text</strong>", TransformOptions { html: true, ..TransformOptions::default() }).unwrap();
+    let html = converter.tolatex("<I>word</I> &amp; <strong>text</strong>", TransformOptions { html: true, title_case: false, ..TransformOptions::default() }).unwrap();
     assert_eq!(html.latex, "\\mkbibemph{word} \\& \\textbf{text}");
   }
 
@@ -689,17 +689,17 @@ mod tests {
   #[test]
   fn numbered_heading_tags() {
     let converter = Transform::new(TransformConfig::default()).unwrap();
-    let options = TransformOptions { html: true, ..TransformOptions::default() };
+    let options = TransformOptions { html: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("<h1>Intro</h1><h2>Methods</h2><h0>Zero</h0><h>Plain</h>", options).unwrap().latex, "\n\n\\section{Intro}\n\n\\subsection{Methods}\n\nZeroPlain");
   }
 
   /// Preserve raw script and pseudo-HTML pre while supporting HTML pre and attributes.
   #[test]
   fn formatting_and_raw_content() {
-    assert_eq!(bibtex("<script>\\alpha</script> <pre>$x$</pre> <sc>word</sc>", TransformOptions::default()).latex, "\\alpha $x$ \\textsc{word}");
-    assert_eq!(bibtex("<pre>a & b</pre>", TransformOptions::default()).latex, "a &amp; b");
-    assert_eq!(bibtex("<script>a & b</script>", TransformOptions::default()).latex, "a &amp; b");
-    let options = TransformOptions { html: true, ..TransformOptions::default() };
+    assert_eq!(bibtex("<script>\\alpha</script> <pre>$x$</pre> <sc>word</sc>", TransformOptions { title_case: false, ..TransformOptions::default() }).latex, "\\alpha $x$ \\textsc{word}");
+    assert_eq!(bibtex("<pre>a & b</pre>", TransformOptions { title_case: false, ..TransformOptions::default() }).latex, "a &amp; b");
+    assert_eq!(bibtex("<script>a & b</script>", TransformOptions { title_case: false, ..TransformOptions::default() }).latex, "a &amp; b");
+    let options = TransformOptions { html: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(bibtex("<pre>x</pre><span class=\"relax enquote smallcaps\">test</span>", options.clone()).latex, "\\texttt{x}\\enquote{{\\relax \\textsc{test}}}");
     assert_eq!(bibtex("<SPAN CLASS=\"smallcaps\">word</SPAN>", options).latex, "\\textsc{word}");
   }
@@ -707,18 +707,18 @@ mod tests {
   /// Preserve source-spanned raw script and preformatted contents without consuming siblings.
   #[test]
   fn raw_html_source_ranges() {
-    let html = TransformOptions { html: true, ..TransformOptions::default() };
+    let html = TransformOptions { html: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(bibtex("<script data-x='>'>a</not-script>b</script><b>word</b>", html.clone()).latex, "a</not-script>b\\textbf{word}");
     assert_eq!(bibtex("<script/>after", html.clone()).latex, "after");
     assert_eq!(bibtex("<pre class=math><b>x</b><!-- a & b --></pre>", html).latex, "<b>x</b><!-- a & b -->");
-    assert_eq!(bibtex("<script>a & b</script><b>word</b>", TransformOptions::default()).latex, "a &amp; b\\textbf{word}");
+    assert_eq!(bibtex("<script>a & b</script><b>word</b>", TransformOptions { title_case: false, ..TransformOptions::default() }).latex, "a &amp; b\\textbf{word}");
   }
 
   /// Keep pseudo-HTML entities literal while full HTML decodes text and attributes.
   #[test]
   fn parser_modes_preserve_entities() {
-    let pseudo = TransformOptions::default();
-    let html = TransformOptions { html: true, ..TransformOptions::default() };
+    let pseudo = TransformOptions { title_case: false, ..TransformOptions::default() };
+    let html = TransformOptions { html: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(bibtex("<span class='no&#99;ase'>x</span> &amp;", pseudo).latex, "x \\&amp;");
     assert_eq!(bibtex("<span class='no&#99;ase'>x</span> &amp;", html).latex, "{{x}} \\&");
   }
@@ -751,6 +751,23 @@ mod tests {
     };
     assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "Growth on R-{{Plane}} Sapphire");
     assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "Growth on E-{{Commerce}} Sites");
+  }
+
+  /// Title-case text without enabling case-protection inference.
+  #[test]
+  fn title_case_without_case_protection() {
+    let converter = Transform::new(TransformConfig::default()).unwrap();
+    assert_eq!(converter.tolatex("the lord of the rings", TransformOptions::default()).unwrap().latex, "The Lord of the Rings");
+    assert_eq!(
+      converter
+        .tolatex(
+          "the lord of the rings",
+          TransformOptions { title_case: false, ..TransformOptions::default() },
+        )
+        .unwrap()
+        .latex,
+      "the lord of the rings"
+    );
   }
 
   /// Protect a BibLaTeX formatting command even when it begins the title.
@@ -836,8 +853,8 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("x <nc>x</nc>", TransformOptions::default()).unwrap().latex, "{$X$} {{$X$}}");
-    let creator = TransformOptions { creator: true, ..TransformOptions::default() };
+    assert_eq!(converter.tolatex("x <nc>x</nc>", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "{$X$} {{$X$}}");
+    let creator = TransformOptions { creator: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("Nguyễn", creator).unwrap().latex, "Nguy{\\~{\\^e}}n");
   }
 
@@ -851,9 +868,10 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("“ test ”", TransformOptions::default()).unwrap().latex, "\\enquote{test}");
+    assert_eq!(converter.tolatex("“ test ”", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "\\enquote{test}");
     let options = TransformOptions {
       control_sequence_spacers: true,
+      title_case: false,
       ..TransformOptions::default()
     };
     assert!(converter.tolatex("£a", options).unwrap().latex.contains('\0'));
@@ -867,7 +885,7 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    let options = TransformOptions { html: true, ..TransformOptions::default() };
+    let options = TransformOptions { html: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(
       converter.tolatex("&copy; &notin; &#x1f600; &amp", options.clone()).unwrap().latex.nfc().collect::<String>(),
       "© ∉ 😀 \\&".nfc().collect::<String>()
@@ -902,7 +920,7 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    let output = converter.tolatex("ﬁ", TransformOptions::default()).unwrap();
+    let output = converter.tolatex("ﬁ", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap();
     assert_eq!(output.latex, "\\foo i");
     assert_eq!(output.packages, ["package-a"]);
   }

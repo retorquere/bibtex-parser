@@ -460,7 +460,7 @@ export interface TransformConfig {
   mappings?: MapOptions
 }
 
-/** Per-conversion settings; title casing defaults to true when case protection is enabled. */
+/** Per-conversion settings; title casing defaults to enabled. */
 export interface TransformOptions {
   /** Select plain text, minimal HTML, or full HTML; defaults to minimal HTML. */
   markup?: 'none' | 'minimal' | 'full'
@@ -468,7 +468,9 @@ export interface TransformOptions {
   html?: boolean
   /** Wrap math output in braces; defaults to true. */
   bracemath?: boolean
+  /** Infer case protection and protect formatting commands; defaults to false. Explicit nocase markup remains active. */
   applyCaseProtection?: boolean
+  /** Title-case eligible text; defaults to true. */
   applyTitleCase?: boolean
   creator?: boolean
   /** Retain NUL control-sequence separators for resolution after joining results. */

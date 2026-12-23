@@ -1280,7 +1280,7 @@ mod tests {
     })
     .unwrap();
     let expected = converter
-      .tolatex(source, crate::html_to_latex::TransformOptions { html: true, ..crate::html_to_latex::TransformOptions::default() })
+      .tolatex(source, crate::html_to_latex::TransformOptions { html: true, title_case: false, ..crate::html_to_latex::TransformOptions::default() })
       .unwrap()
       .latex;
     assert_eq!(actual, expected);

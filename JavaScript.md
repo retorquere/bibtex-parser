@@ -123,6 +123,11 @@ const title = titleConverter.tolatex('a <i>formatted</i> title', { applyCaseProt
 console.log(title.latex, title.packages)
 ```
 
+Title casing is enabled by default, even when case protection is off. Set
+`applyTitleCase: false` to preserve input capitalization; `applyCaseProtection`
+controls inferred protection and formatting-command protection. Explicit `<nc>`
+and `nocase` markup remains active either way.
+
 Set `markup: 'none'` for plain text, `markup: 'minimal'` for restricted pseudo-HTML
 (the default), or `markup: 'full'` for full HTML. `html: true` also selects full HTML
 unless `markup` is specified. Malformed HTML5 nesting recovery is not supported.
