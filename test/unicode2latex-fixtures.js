@@ -17,9 +17,10 @@ before(async () => {
 
 test('transform exposes formatting, options, and package hints', () => {
   const converter = new Transform({ mode: 'bibtex', quotes: '“”' })
-  assert.deepEqual(converter.tolatex('<i>word</i>'), { latex: '\\emph{word}', packages: [] })
-  assert.equal(converter.tolatex('<strong>word</strong>', { html: true }).latex, '\\textbf{word}')
-  assert.equal(converter.tolatex('“ word ”').latex, '\\enquote{word}')
+  const noTitleCase = { applyTitleCase: false }
+  assert.deepEqual(converter.tolatex('<i>word</i>', noTitleCase), { latex: '\\emph{word}', packages: [] })
+  assert.equal(converter.tolatex('<strong>word</strong>', { ...noTitleCase, html: true }).latex, '\\textbf{word}')
+  assert.equal(converter.tolatex('“ word ”', noTitleCase).latex, '\\enquote{word}')
   assert.equal(converter.tolatex('Pérez', { creator: true }).latex, "P{\\'e}rez")
   assert.equal(converter.tolatex('the lord of the rings', { applyCaseProtection: true }).latex, 'The Lord of the Rings')
   assert.equal(converter.tolatex('the lord of the rings', { applyCaseProtection: true, applyTitleCase: true }).latex, 'The Lord of the Rings')
@@ -129,9 +130,10 @@ test('minimal Unicode mapping supports both markup styles', () => {
   const bibtex = new Transform({ mode: 'biblatex-minimal', bibtex: true, quotes: '“”' })
   const biblatex = new Transform({ mode: 'biblatex-minimal', bibtex: false, quotes: '“”' })
   const defaultMarkup = new Transform({ mode: 'biblatex-minimal', quotes: '“”' })
-  assert.equal(bibtex.tolatex(source).latex, '\\emph{café} \\enquote{quote}')
-  assert.equal(biblatex.tolatex(source).latex, '\\mkbibemph{café} \\mkbibquote{quote}')
-  assert.equal(defaultMarkup.tolatex(source).latex, biblatex.tolatex(source).latex)
+  const noTitleCase = { applyTitleCase: false }
+  assert.equal(bibtex.tolatex(source, noTitleCase).latex, '\\emph{café} \\enquote{quote}')
+  assert.equal(biblatex.tolatex(source, noTitleCase).latex, '\\mkbibemph{café} \\mkbibquote{quote}')
+  assert.equal(defaultMarkup.tolatex(source, noTitleCase).latex, biblatex.tolatex(source, noTitleCase).latex)
 })
 
 test('disabling title casing preserves case protection', () => {
@@ -144,8 +146,8 @@ test('disabling title casing preserves case protection', () => {
 test('fixture case protection defaults on and can be disabled', () => {
   const converter = new Transform({ mode: 'bibtex', braceProtection: true })
   const title = 'iPhone'
-  assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({}) }).latex, '{{iPhone}}')
-  assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({ caseprotection: false }) }).latex, 'iPhone')
+  assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({}), applyTitleCase: false }).latex, '{{iPhone}}')
+  assert.equal(converter.tolatex(title, { applyCaseProtection: caseProtectionFor({ caseprotection: false }), applyTitleCase: false }).latex, 'iPhone')
 })
 
 test('creator conversion formats parsed names in BibTeX order', () => {

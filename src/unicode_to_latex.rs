@@ -1022,6 +1022,33 @@ impl Translation<'_> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::hint::black_box;
+  use std::time::Instant;
+
+  /// Compare indexed-map and sorted-vector lookup using the loaded recipe table.
+  #[test]
+  #[ignore]
+  fn benchmark_combining_recipe_lookups() {
+    let map = &load_unicode_tables().combining_marks;
+    let mut sorted: Vec<_> = map.iter().collect();
+    sorted.sort_unstable_by_key(|(key, _)| key.as_str());
+    let queries: Vec<_> = map.keys().map(String::as_str).chain(["\u{0301}\u{0300}", "\u{0338}", "\u{10ffff}"]).collect();
+    let iterations = 1_000_000;
+
+    let start = Instant::now();
+    for index in 0..iterations {
+      black_box(map.get(black_box(queries[index % queries.len()])));
+    }
+    let map_elapsed = start.elapsed();
+
+    let start = Instant::now();
+    for index in 0..iterations {
+      let query = black_box(queries[index % queries.len()]);
+      black_box(sorted.binary_search_by(|(key, _)| key.as_str().cmp(query)).ok().map(|index| sorted[index].1));
+    }
+    let vec_elapsed = start.elapsed();
+    eprintln!("{} recipes; map={map_elapsed:?}; sorted_vec={vec_elapsed:?}", map.len());
+  }
 
   /// Preserve the distinct case rules of creator forms and the shared control-word suffix check.
   #[test]

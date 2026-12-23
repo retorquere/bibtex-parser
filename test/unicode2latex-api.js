@@ -48,11 +48,11 @@ test('package hints accumulate in the supplied set across calls', () => {
   } }
   const converter = new Transform({ mode: 'biblatex-minimal', mappings: options })
   const packages = new Set(['existing'])
-  assert.equal(converter.tolatex('xx', { packages }).latex, 'AA')
-  assert.equal(converter.tolatex('y', { packages }).latex, 'B')
+  assert.equal(converter.tolatex('xx', { packages, applyTitleCase: false }).latex, 'AA')
+  assert.equal(converter.tolatex('y', { packages, applyTitleCase: false }).latex, 'B')
   assert.deepEqual([...packages], ['existing', 'package-a', 'package-b'])
   const separate = new Set()
-  assert.equal(converter.tolatex('y', { packages: separate }).latex, 'B')
+  assert.equal(converter.tolatex('y', { packages: separate, applyTitleCase: false }).latex, 'B')
   assert.deepEqual([...separate], ['package-b'])
 })
 

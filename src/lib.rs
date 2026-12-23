@@ -75,6 +75,10 @@ impl Transform {
   /// Convert input to NFC LaTeX and return required packages, including supplied packages.
   pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
     let transform = if options.creator { &self.creator } else { &self.text };
+    // Creator input is a person or organization name, never a title to be title-cased.
+    if options.creator {
+      options.title_case = false;
+    }
     // Explicit markup selection takes precedence over the legacy HTML switch throughout rendering.
     match options.markup {
       Some(Markup::Minimal) => options.html = false,

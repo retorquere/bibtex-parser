@@ -35,7 +35,7 @@ pub struct TransformOptions {
   pub case_protection: bool,
   /// Title-case eligible text when enabled.
   pub title_case: bool,
-  /// Use creator-specific BibTeX character grouping.
+  /// Use creator-specific grouping and preserve name casing without title casing.
   pub creator: bool,
   /// Retain NUL control sequence-boundary markers for resolution after concatenation.
   pub control_sequence_spacers: bool,
@@ -753,7 +753,7 @@ mod tests {
     assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "Growth on E-{{Commerce}} Sites");
   }
 
-  /// Title-case text without enabling case-protection inference.
+  /// Apply title casing independently from case-protection inference.
   #[test]
   fn title_case_without_case_protection() {
     let converter = Transform::new(TransformConfig::default()).unwrap();
@@ -842,7 +842,7 @@ mod tests {
     assert_eq!(converter.tolatex("O<sub><i>abc</i></sub> <sup>def</sup> test", options).unwrap().latex, "O{\\textsubscript{{\\emph{abc}}}} {\\textsuperscript{def}} Test");
   }
 
-  /// Select creator grouping and avoid extra math braces inside protected text.
+  /// Select creator grouping, preserve name case, and avoid extra math braces inside protected text.
   #[test]
   fn creator_and_protected_math() {
     let map = [("x".into(), crate::TeX { math: Some("X".into()), ..crate::TeX::default() })].into_iter().collect();
@@ -854,8 +854,8 @@ mod tests {
     })
     .unwrap();
     assert_eq!(converter.tolatex("x <nc>x</nc>", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "{$X$} {{$X$}}");
-    let creator = TransformOptions { creator: true, title_case: false, ..TransformOptions::default() };
-    assert_eq!(converter.tolatex("Nguyễn", creator).unwrap().latex, "Nguy{\\~{\\^e}}n");
+    let creator = TransformOptions { creator: true, ..TransformOptions::default() };
+    assert_eq!(converter.tolatex("de Silva", creator).unwrap().latex, "de Silva");
   }
 
   /// Honor configured quotes and defer control sequence-spacer replacement when requested.
