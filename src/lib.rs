@@ -116,7 +116,7 @@ pub struct Entry {
   /// The entry type, normalized to lowercase.
   #[serde(rename = "type")]
   pub entry: String,
-  /// The citation key, preserved as written.
+  /// The citation key, preserved as written; whitespace and `\"#%'(),={}~` delimit it.
   pub key: String,
   /// Field names are lowercase; duplicate fields use a `+duplicate-N` suffix.
   pub fields: HashMap<String, String>,
@@ -712,6 +712,23 @@ impl Parser {
     Ok(self.text(start, self.pos))
   }
 
+  /// Read a citation key up to whitespace or a reserved BibTeX syntax character.
+  ///
+  /// Reaching end-of-input before a delimiter is a runaway key, as for other identifiers.
+  fn citation_key(&mut self) -> Result<String, String> {
+    let start = self.pos;
+    loop {
+      let Some(ch) = self.chars.get(self.pos).copied() else {
+        return Err(self.error("Runaway key"));
+      };
+      if ch.is_whitespace() || matches!(ch, '\\' | '"' | '#' | '%' | '\'' | '(' | ')' | ',' | '=' | '{' | '}' | '~') {
+        break;
+      }
+      self.pos += 1;
+    }
+    Ok(self.text(start, self.pos))
+  }
+
   /// Read the entry delimiter and return its matching closing character.
   fn guard(&mut self) -> Result<char, String> {
     // BibTeX permits either brace or parenthesis entry delimiters.
@@ -865,9 +882,22 @@ impl Parser {
     if self.next_is(&end.to_string()) {
       return Ok(());
     }
-    // A leading comma represents a keyless entry; an equals sign instead marks a keyless field.
-    let key = if self.consume(",") { String::new() } else { self.key("[]*\"")? };
-    if self.next_is("=") {
+    // Detect keyless fields with the existing field-identifier rules before reading a citation key.
+    let (key, keyless_field) = if self.consume(",") {
+      (String::new(), false)
+    }
+    else {
+      let start = self.pos;
+      let candidate = self.key("[]*\"")?;
+      if self.next_is("=") {
+        (candidate, true)
+      }
+      else {
+        self.pos = start;
+        (self.citation_key()?, false)
+      }
+    };
+    if keyless_field {
       self.field(Some(key))?;
     }
     else if let Some(entry) = self.library.entries.last_mut() {
@@ -2207,6 +2237,59 @@ mod tests {
     assert_eq!(fields["title"], "A {nested} title");
     assert_eq!(fields["journal"], "Journal ! ");
     assert_eq!(fields["note+duplicate-1"], "two");
+  }
+
+  #[test]
+  /// Preserve punctuation and Unicode in citation keys without losing following fields or entries.
+  fn parses_citation_keys_with_punctuation() {
+    let mut keys: Vec<String> = ['!', '?', '$', '@'].into_iter().map(|character| format!("{character}start")).collect();
+    keys.extend(["end!".into(), "cafe\u{301}".into(), "a[*]b".into(), "张三2024".into(), "中文!引文".into(), "文献٢".into(), "😀研究".into(), "\u{301}key".into()]);
+    keys.extend((b'!'..=b'~').map(char::from).filter(|character| !r##"\"#%'(),={}~"##.contains(*character)).map(|character| format!("a{character}b")));
+    for key in keys {
+      let source = format!("@misc{{{key}, title={{T}}}}\n@misc{{next,title={{Next}}}}");
+      let result = parse(&source, Options::default());
+      assert!(result.errors.is_empty(), "{key}: {:?}", result.errors);
+      assert_eq!(result.entries.len(), 2, "{key}");
+      assert_eq!(result.entries[0].key, key);
+      assert_eq!(result.entries[0].fields["title"], FieldValue::Text("T".into()));
+      assert_eq!(result.entries[1].key, "next");
+    }
+    let result = parse("@misc(a!b, title={T}) @misc(end!)", Options::default());
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.entries[0].key, "a!b");
+    assert_eq!(result.entries[0].fields["title"], FieldValue::Text("T".into()));
+    assert_eq!(result.entries[1].key, "end!");
+  }
+
+  #[test]
+  /// Report reserved syntax characters instead of accepting them inside citation keys.
+  fn citation_keys_reject_reserved_characters() {
+    for character in ['\\', '"', '#', '\'', '(', ')', '~'] {
+      let source = format!("@misc{{a{character}b,title={{T}}}}");
+      let result = parse_verbatim(&source, Options::default());
+      assert!(!result.errors.is_empty(), "{source}");
+    }
+  }
+
+  #[test]
+  /// Retain keyless entries, comments between tokens, and malformed-entry recovery.
+  fn citation_key_boundaries_preserve_entry_parsing() {
+    let result = parse_verbatim("@misc{title={T}} @misc{,title={U}} @misc{key% comment\n,title={V}} @misc{a'b={X}}", Options::default());
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.entries.len(), 4);
+    assert_eq!(result.entries[0].key, "");
+    assert_eq!(result.entries[0].fields["title"], "T");
+    assert_eq!(result.entries[1].key, "");
+    assert_eq!(result.entries[1].fields["title"], "U");
+    assert_eq!(result.entries[2].key, "key");
+    assert_eq!(result.entries[2].fields["title"], "V");
+    assert_eq!(result.entries[3].key, "");
+    assert_eq!(result.entries[3].fields["a'b"], "X");
+
+    let result = parse_verbatim("@misc{broken!key\n@misc{next,title={Next}}", Options::default());
+    assert!(!result.errors.is_empty());
+    assert_eq!(result.entries.last().unwrap().key, "next");
+    assert_eq!(result.entries.last().unwrap().fields["title"], "Next");
   }
 
   #[test]
