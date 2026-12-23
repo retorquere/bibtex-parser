@@ -60,7 +60,7 @@ fn handle(source: &str) -> Option<&str> {
     .map(|matched| matched.as_str())
 }
 
-/// Read consecutive ASCII uppercase-letter-and-period pairs as a dotted initialism.
+/// Read consecutive ASCII letter-and-period pairs as a dotted initialism.
 ///
 /// At least two pairs are required to distinguish an initialism from an ordinary abbreviation.
 /// Since the match ends in punctuation, require an explicit non-word delimiter or input end
@@ -68,7 +68,7 @@ fn handle(source: &str) -> Option<&str> {
 fn initialism(source: &str) -> Option<&str> {
   static INITIALISM: OnceLock<Regex> = OnceLock::new();
   INITIALISM
-    .get_or_init(|| Regex::new(r"^(?P<initialism>(?:[A-Z]\.){2,})(?:[^\w\p{N}\u{00ad}]|$)").expect("initialism pattern is valid"))
+    .get_or_init(|| Regex::new(r"^(?P<initialism>(?:[A-Za-z]\.){2,})(?:[^\w\p{N}\u{00ad}]|$)").expect("initialism pattern is valid"))
     .captures(source)?
     .name("initialism")
     .map(|matched| matched.as_str())
@@ -157,12 +157,8 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     };
     let token_text = token.text(characters);
     if kind == TokenKind::Other {
-      // These abbreviations introduce examples, not new title segments.
-      let abbreviation = characters[start] == '.' && tokens.last().is_some_and(|previous: &TitleToken| {
-        previous.end == start && previous.kind == TokenKind::Domain && matches!(previous.text(characters).to_ascii_lowercase().as_str(), "i.e" | "e.g")
-      });
       // These punctuation marks start a new segment even when compactly joined to the next word.
-      if !abbreviation && token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') {
+      if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') {
         segment_start = true;
       }
     }
@@ -175,7 +171,8 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     position = end.max(position + 1);
   }
 
-  // A `v` in a hyphenated word is a component, not the versus abbreviation.
+  // Recognizers see only the remaining suffix, so a `v` can look like versus
+  // before the whole hyphenated word is known. Restore its ordinary-word casing here.
   let mut index = 0;
   while index < tokens.len() {
     if let Some(run) = hyphenated_run(&tokens, characters, index) {
@@ -220,14 +217,13 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   else if let Some(text) = tag(source) {
     (text, Kind::Tag, Subtype::Word)
   }
-  else if !inside_markup(characters, position) && let Some(text) = preposition(source) {
-    // Inside markup, leave text to ordinary word recognition; elsewhere, identify prepositions
-    // before domains and contractions can absorb the same prefix.
-    (text, Kind::Word, Subtype::Preposition)
-  }
-  // Classify letter-based forms before numeric and general-word rules can consume their prefixes.
+  // Versus abbreviations and initialisms take precedence over overlapping prepositions.
   else if let Some(text) = acronym(source) {
     (text, Kind::Word, Subtype::Acronym)
+  }
+  else if !inside_markup(characters, position) && let Some(text) = preposition(source) {
+    // Inside markup, leave text to ordinary word recognition.
+    (text, Kind::Word, Subtype::Preposition)
   }
   // An ordinal is a specialized form of an integer and must take precedence over the number rule.
   else if let Some(text) = ordinal(source) {
@@ -350,44 +346,12 @@ pub(crate) fn token_text(token: &TitleToken, characters: &[char]) -> String {
   token.text(characters)
 }
 
-/// Match the longest English preposition or multiword preposition at the current position.
-///
-/// Checking every candidate allows a shorter valid phrase to match when a longer phrase fails its
-/// word boundary.
+/// Match the longest preposition at the current position, leaving its delimiter unconsumed.
 fn preposition(source: &str) -> Option<&str> {
-  // The candidate table contains words, so non-letter starts cannot match any entry.
-  if !source.chars().next()?.is_alphabetic() {
-    return None;
-  }
-  PREPOSITIONS.iter().filter_map(|preposition| match_preposition(source, preposition)).max_by_key(|text| text.len())
-}
-
-/// Match a preposition without regard to case, allowing supported whitespace between its words.
-///
-/// Require a word boundary after the phrase so a preposition is not taken from the start of a
-/// longer word.
-fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option<&'source str> {
-  let mut remaining = source;
-  for expected in preposition.chars() {
-    if expected == ' ' {
-      // Require a separator between phrase words and consume all supported spacing there.
-      let rest = remaining.trim_start_matches(is_case_whitespace);
-      if rest.len() == remaining.len() {
-        return None;
-      }
-      remaining = rest;
-    }
-    else {
-      let actual = remaining.chars().next()?;
-      if !actual.eq_ignore_ascii_case(&expected) {
-        // A partial phrase is not a match; the caller can try another candidate instead.
-        return None;
-      }
-      remaining = &remaining[actual.len_utf8()..];
-    }
-  }
-  // Accept only if the next character is not part of a word; leave that boundary unconsumed.
-  (!remaining.chars().next().is_some_and(is_word_character)).then_some(&source[..source.len() - remaining.len()])
+  PREPOSITIONS
+    .captures(source)?
+    .name("preposition")
+    .map(|matched| matched.as_str())
 }
 
 /// Recognize dotted initialisms and lowercase versus abbreviations.
@@ -395,6 +359,7 @@ fn match_preposition<'source>(source: &'source str, preposition: &str) -> Option
 /// Dotted `v.` and `vs.` require following whitespace; standalone `v` may end at any word
 /// boundary. Uppercase aliases and a terminal `vs.` follow ordinary word and punctuation rules.
 fn acronym(source: &str) -> Option<&str> {
+  // Require a separator after the period so it is not consumed as sentence punctuation.
   for abbreviation in ["vs.", "v."] {
     if let Some(remainder) = source.strip_prefix(abbreviation)
       && remainder.chars().next().is_some_and(is_case_whitespace)
@@ -402,6 +367,7 @@ fn acronym(source: &str) -> Option<&str> {
       return Some(&source[..abbreviation.len()]);
     }
   }
+  // Use word recognition to avoid taking the `v` prefix of a word or domain.
   if source.starts_with('v') && word(source).is_some_and(|(text, kind, _)| text == "v" && kind == TokenKind::Word) {
     return Some(&source[..1]);
   }
@@ -539,7 +505,7 @@ mod tests {
     println!("{} inputs x {iterations} iterations; trials: {trials:?}; median: {:?}", inputs.len(), trials[3]);
   }
 
-  /// Preserve custom boundaries and restrict dotted initialisms to ASCII uppercase letters.
+  /// Preserve custom boundaries for anchored recognizers.
   #[test]
   fn anchored_regex_recognizers_keep_boundaries() {
     assert_eq!(ordinal("21st"), Some("21st"));
@@ -558,10 +524,39 @@ mod tests {
     assert_eq!(handle("@ab-x"), Some("@ab-x"));
   }
 
+  /// Require tokenizer whitespace after prepositions while preserving phrase precedence.
+  #[test]
+  fn preposition_regex_handles_phrases_and_boundaries() {
+    for (source, expected) in [
+      ("according\tto Results", Some("according\tto")),
+      ("as long asx", Some("as")),
+      ("d' results", Some("d'")),
+      ("d'x", None),
+      ("v.example", None),
+      ("in", Some("in")),
+      ("in.", None),
+      ("in,", None),
+      ("in\t", Some("in")),
+      ("in\u{00a0}", Some("in")),
+      ("in\u{2003}", None),
+      ("INémuri", None),
+      ("in\u{0301}", None),
+      ("in\u{2060}", None),
+      ("in_", None),
+      ("vis-à-vis ", Some("vis-à-vis")),
+      ("VIS-À-VIS ", None),
+    ] {
+      assert_eq!(preposition(source), expected, "{source:?}");
+    }
+  }
+
   /// Ensure dotted initialisms and numeric tokens do not stop at word-character prefixes.
   #[test]
   fn initialism_and_number_regexes_enforce_boundaries() {
     assert_eq!(initialism("U.S.A."), Some("U.S.A."));
+    assert_eq!(initialism("q.r."), Some("q.r."));
+    assert_eq!(initialism("Q.r. example"), Some("Q.r."));
+    assert_eq!(initialism("q.r.example"), None);
     assert_eq!(initialism("Ω.Σ."), None);
     assert_eq!(initialism("Ⓐ.Ⓐ."), None);
     assert_eq!(initialism("A."), None);
@@ -623,10 +618,10 @@ mod tests {
       ("according\tto Results", "according\tto", Word, Subtype::Preposition),
       ("as long asx", "as", Word, Subtype::Preposition),
       ("of", "of", Word, Subtype::Preposition),
-      ("a-Plane", "a", Word, Subtype::Preposition),
-      ("in, cells", "in", Word, Subtype::Preposition),
-      ("inside.example", "inside", Word, Subtype::Preposition),
-      ("and's", "and", Word, Subtype::Preposition),
+      ("a-Plane", "a", Word, Subtype::Word),
+      ("in, cells", "in", Word, Subtype::Word),
+      ("inside.example", "inside.example", Domain, Subtype::Word),
+      ("and's", "and's", Word, Subtype::Contraction),
       ("DNA Results", "DNA", Word, Subtype::Word),
       ("U.S.A. Results", "U.S.A.", Word, Subtype::Acronym),
       ("\u{24b6}.\u{24b6}.", "\u{24b6}", Other, Subtype::Word),
@@ -637,13 +632,17 @@ mod tests {
       ("v-shaped", "v", Word, Subtype::Word),
       ("v.example", "v.example", Domain, Subtype::Word),
       ("V Results", "V", Word, Subtype::Word),
+      ("V\tResults", "V", Word, Subtype::Word),
+      ("V", "V", Word, Subtype::Word),
+      ("V, Results", "V", Word, Subtype::Word),
+      ("V.example", "V.example", Domain, Subtype::Word),
       ("vs.", "vs", Word, Subtype::Word),
       ("VS. Results", "VS", Word, Subtype::Word),
-      ("i.e. Results", "i.e", Domain, Subtype::Word),
-      ("e.g. Results", "e.g", Domain, Subtype::Word),
-      ("i.e.\tResults", "i.e", Domain, Subtype::Word),
-      ("i.e.", "i.e", Domain, Subtype::Word),
-      ("i.e., Results", "i.e", Domain, Subtype::Word),
+      ("i.e. Results", "i.e.", Word, Subtype::Acronym),
+      ("e.g. Results", "e.g.", Word, Subtype::Acronym),
+      ("i.e.\tResults", "i.e.", Word, Subtype::Acronym),
+      ("i.e.", "i.e.", Word, Subtype::Acronym),
+      ("i.e., Results", "i.e.", Word, Subtype::Acronym),
       ("i.e.example", "i.e.example", Domain, Subtype::Word),
       ("21st Results", "21st", Word, Subtype::Ordinal),
       ("21ST Results", "21ST", Word, Subtype::Word),
@@ -670,6 +669,19 @@ mod tests {
     let characters: Vec<_> = "plane-v".chars().collect();
     let tokens = tokenize_title(&characters, true);
     assert_eq!(tokens[2].subtype, Subtype::Word);
+    let characters: Vec<_> = "plane-V Results".chars().collect();
+    let tokens = tokenize_title(&characters, true);
+    assert_eq!(tokens[2].subtype, Subtype::Word);
+  }
+
+  #[test]
+  /// Recognize versus abbreviations before overlapping entries in the preposition table.
+  fn acronyms_precede_prepositions() {
+    for (source, expected) in [("v Results", "v"), ("v. Results", "v."), ("vs. Results", "vs.")] {
+      let characters: Vec<_> = source.chars().collect();
+      let tokens = tokenize_title(&characters, true);
+      assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].subtype), (expected, TokenSubtype::Acronym), "{source}");
+    }
   }
 
   #[test]
@@ -695,10 +707,14 @@ mod tests {
   }
 
   #[test]
-  /// Punctuation starts a segment with or without whitespace, and quotes do not consume that start.
+  /// Unambiguous punctuation starts a segment, and quotes do not consume that start.
   fn punctuation_marks_segment_starts() {
     for punctuation in [".", "?", "!", ":"] {
       for separator in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
+        // A period joining two words forms a domain rather than a segment boundary.
+        if punctuation == "." && separator.is_empty() {
+          continue;
+        }
         let source = format!("the{punctuation}{separator}in practice");
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
@@ -716,6 +732,9 @@ mod tests {
     let tokens = tokenize_title(&characters, false);
     assert_eq!(tokens[0].kind, TokenKind::Website);
     assert!(!tokens.iter().find(|token| token.text(&characters) == "after").unwrap().segment_start);
+    let characters: Vec<_> = "the.in practice".chars().collect();
+    let tokens = tokenize_title(&characters, false);
+    assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].kind), ("the.in", TokenKind::Domain));
     for source in ["one,in practice", "one, in practice"] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
@@ -726,7 +745,7 @@ mod tests {
   #[test]
   /// Example abbreviations do not start a new segment, including before a comma.
   fn example_abbreviations_preserve_segment() {
-    for abbreviation in ["i.e.", "e.g.", "I.E.", "E.G."] {
+    for abbreviation in ["i.e.", "e.g.", "I.E.", "E.G.", "q.r.", "Q.r."] {
       for separator in [" ", ", "] {
         let source = format!("examples {abbreviation}{separator}in practice");
         let characters: Vec<_> = source.chars().collect();

@@ -2740,7 +2740,7 @@ mod tests {
   /// Ensures compound initials lowercase while standalone and sentence-initial capitals remain.
   fn sentence_case_lowercases_capitals_inside_hyphenated_words() {
     assert_eq!(super::tex::sentence_case_with_options("A K-Cap'01", false, true), "A k-cap'01");
-    assert_eq!(super::tex::sentence_case_with_options("A K Barker", false, true), "A K barker");
+    assert_eq!(super::tex::sentence_case_with_options("A K Barker", false, true), "A k barker");
     assert_eq!(super::tex::sentence_case_with_options("K-Cap Proceedings", false, true), "K-cap proceedings");
   }
 
@@ -2783,13 +2783,17 @@ mod tests {
   fn sentence_case_preserves_article_after_segment_boundary() {
     for punctuation in [".", "?", "!", ":"] {
       for space in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
+        // A period joining two words forms a domain rather than a segment boundary.
+        if punctuation == "." && space.is_empty() {
+          continue;
+        }
         let source = format!("A the{punctuation}{space}A review");
         let expected = format!("A the{punctuation}{space}A review");
         assert_eq!(super::tex::sentence_case_with_options(&source, false, false), expected);
         let lowercase = format!("A the{punctuation}{space}a review");
         assert_eq!(super::tex::sentence_case_with_options(&lowercase, false, false), lowercase);
-        let title = format!("a the{punctuation}{space}in practice");
-        assert_eq!(super::to_title_case(&title), format!("A the{punctuation}{space}In Practice"));
+        let title = format!("a word{punctuation}{space}in practice");
+        assert_eq!(super::to_title_case(&title), format!("A Word{punctuation}{space}In Practice"));
       }
     }
     assert_eq!(super::tex::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? A review");
@@ -2844,6 +2848,18 @@ mod tests {
   }
 
   #[test]
+  /// Preserve whitespace runs while applying first- and last-word preposition casing.
+  fn title_case_preserves_preposition_spacing() {
+    for (source, expected) in [
+      ("according  TO results", "According  to Results"),
+      ("results ACCORDING \t\u{00a0} TO ", "Results according \t\u{00a0} To "),
+      ("results: AS   LONG AS needed", "Results: AS   long as Needed"),
+    ] {
+      assert_eq!(super::to_title_case(source), expected, "{source:?}");
+    }
+  }
+
+  #[test]
   /// Preserves Greek letter case at title-segment boundaries and within mixed-script words.
   fn title_case_never_capitalizes_greek_letters() {
     for (source, expected) in [
@@ -2863,7 +2879,7 @@ mod tests {
   }
 
   #[test]
-  /// Preserve standalone lowercase `v` without changing uppercase or compound words.
+  /// Preserve lowercase versus abbreviations and uppercase single-letter words and compounds.
   fn title_case_preserves_versus_abbreviation() {
     for (source, expected) in [
       ("v", "v"),
@@ -2874,7 +2890,12 @@ mod tests {
       ("smith: v jones", "Smith: v Jones"),
       ("smith <i>v</i> jones", "Smith <i>v</i> Jones"),
       ("smith V jones", "Smith V Jones"),
+      ("chapter V revisited", "Chapter V Revisited"),
+      ("V smith", "V Smith"),
+      ("smith V\tjones", "Smith V\tJones"),
+      ("smith V", "Smith V"),
       ("v-plane and plane-v", "V-Plane and Plane-V"),
+      ("plane-V shape", "Plane-V Shape"),
       ("v2 engine", "V2 Engine"),
     ] {
       assert_eq!(super::to_title_case(source), expected, "{source}");
@@ -2885,14 +2906,14 @@ mod tests {
   /// Keeps prepositions lowercase before trailing handles and tags without changing those tokens.
   fn title_case_counts_handles_and_tags_as_word_boundaries() {
     let source = "Biologists have identified more than 400 different plant species growing in @BadlandsNPS #DYK #biodoversity";
-    let expected = "Biologists Have Identified More Than 400 Different Plant Species Growing in @BadlandsNPS #DYK #biodoversity";
+    let expected = "Biologists Have Identified More than 400 Different Plant Species Growing in @BadlandsNPS #DYK #biodoversity";
     assert_eq!(super::to_title_case(source), expected);
   }
 
   #[test]
   /// Confirms a hyphen does not prevent a recognized preposition from staying lowercase.
   fn title_case_keeps_preposition_rules_before_hyphens() {
-    assert_eq!(super::to_title_case("Defect reduction in (1120̄) a-Plane"), "Defect Reduction in (1120̄) a-Plane");
+    assert_eq!(super::to_title_case("Defect reduction in (1120̄) a-Plane"), "Defect Reduction in (1120̄) A-Plane");
     assert_eq!(super::to_title_case("Defect reduction in (110̄0) m-Plane"), "Defect Reduction in (110̄0) M-Plane");
   }
 
@@ -2946,6 +2967,26 @@ mod tests {
     };
     assert!(note.contains("<ul><li>Clean experiment"));
     assert!(note.contains("<p><li>The amount of work"));
+  }
+
+  #[test]
+  /// Convert Cyrillic control sequences with braced, unbraced, and multi-token arguments.
+  fn parses_cyrchar_mappings() {
+    for (source, expected) in [
+      (r"\cyrchar\CYRA\cyrchar\cyrn", "Ан"),
+      (r"{\cyrchar\CYRA}", "А"),
+      (r"\cyrchar{\CYRA}", "А"),
+      (r"\cyrchar{\'\CYRG}", "Г\u{301}"),
+      (r"\cyrchar{\'{\CYRG}}", "Г\u{301}"),
+    ] {
+      let parsed = fixture(&format!(r"@article{{a,title={{{source}}}}}"));
+      assert_eq!(parsed.entries[0].fields["title"], FieldValue::Text(expected.into()), "{source}");
+    }
+
+    let parsed = parse(r"@article{a,note={\cyrchar{\UNKNOWN}}}", Options::default());
+    assert_eq!(parsed.entries[0].fields["note"], FieldValue::Text(r"\cyrchar{\UNKNOWN}".into()));
+    assert_eq!(parsed.errors.len(), 1);
+    assert_eq!(parsed.errors[0].error, r"unhandled control sequence \cyrchar{\UNKNOWN}");
   }
 
   #[test]

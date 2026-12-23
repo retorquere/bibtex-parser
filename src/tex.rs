@@ -132,9 +132,12 @@ enum MathDelimiter {
   Bracket,
 }
 
+#[path = "../shared/tex_mapping_key.rs"]
+mod tex_mapping_key;
+
 include!("../shared/unicode_mapping.rs");
 const UNICODE_TABLES_COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unicode_tables.deflate"));
-static DECODED_UNICODE_MAPPINGS: LazyLock<Vec<UnicodeMapping>> = LazyLock::new(decode_unicode_mappings);
+static DECODED_UNICODE_MAPPINGS: LazyLock<HashMap<String, UnicodeMapping>> = LazyLock::new(decode_unicode_mappings);
 
 /// Recursive-descent parser state for one TeX fragment.
 struct Parser {
@@ -1702,6 +1705,11 @@ fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyp
 }
 
 /// Case one title token, capitalizing segment initials and applying small-word exceptions.
+///
+/// `token` provides the subtype and case shape; `text` is its original spelling. `start` and
+/// `end` mark the first and last word, domain, handle, or tag in the title. `segment_start`
+/// marks the first word of a segment. `all_caps` is true when the title has at least one
+/// non-preposition word and none of those words have a lowercase shape marker.
 fn title_case_word(token: &TitleToken, text: &str, start: bool, end: bool, segment_start: bool, all_caps: bool) -> String {
   if token.subtype == TokenSubtype::Acronym {
     return text.to_string();
@@ -1729,38 +1737,28 @@ fn title_case_word(token: &TitleToken, text: &str, start: bool, end: bool, segme
 
 /// Case a tokenizer-classified preposition token, which may contain one word or a multiword phrase
 /// such as `according to`; each component follows title-segment and title-boundary rules.
+/// Tokens start and end with a component; intervening whitespace is preserved exactly.
+///
+/// `text` is the original token. `start` and `end` indicate whether it is the first or last
+/// word, domain, handle, or tag in the title. `segment_start` marks the first word of a segment;
+/// it takes precedence over title-boundary casing for the first component.
 fn title_case_preposition(text: &str, start: bool, end: bool, segment_start: bool) -> String {
-  let mut output = String::new();
-  let mut word_start = 0;
-  let mut word_index = 0;
-  let words: Vec<_> = text.match_indices(|character: char| is_case_whitespace(character)).collect();
-  let component_count = words.len() + 1;
-  for (separator_start, separator) in words {
-    let component = &text[word_start..separator_start];
-    output.push_str(&if segment_start && word_index == 0 {
+  static COMPONENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\x20\t\n\r\u{00a0}]+").expect("preposition component pattern is valid"));
+  COMPONENT.replace_all(text, |captures: &regex::Captures<'_>| {
+    let matched = captures.get(0).expect("component regex always has a full match");
+    let component = matched.as_str();
+    let first = matched.start() == 0;
+    let last = matched.end() == text.len();
+    if segment_start && first {
       capitalize_initial(component)
     }
-    else if (start && word_index == 0) || (end && word_index + 1 == component_count) {
+    else if (start && first) || (end && last) {
       capitalize_word(component)
     }
     else {
       component.chars().flat_map(char::to_lowercase).collect()
-    });
-    output.push_str(separator);
-    word_start = separator_start + separator.len();
-    word_index += 1;
-  }
-  let component = &text[word_start..];
-  output.push_str(&if segment_start && word_index == 0 {
-    capitalize_initial(component)
-  }
-  else if (start && word_index == 0) || (end && word_index + 1 == component_count) {
-    capitalize_word(component)
-  }
-  else {
-    component.chars().flat_map(char::to_lowercase).collect()
-  });
-  output
+    }
+  }).into_owned()
 }
 
 static GREEK: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\p{Greek}$").expect("Greek script pattern is valid"));
@@ -2316,7 +2314,7 @@ impl LibraryRenderer {
       }
     }
 
-    // Exact TeX spellings use the generated Unicode map only after structural visitor cases.
+    // The lookup normalizes both the generated keys and reconstructed arguments.
     let latex = serialize_control_sequence(name, arguments);
     if let Some(mapping) = unicode_mapping(&latex) {
       // Use only a mapping defined for the active text or math mode.
@@ -2367,7 +2365,7 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
     Node::ControlSequence { name, arguments, .. } => {
       let latex = serialize_control_sequence(name, arguments);
       if let Some(mapping) = unicode_mapping(&latex) {
-        if mode == RenderMode::Math { mapping.math.as_deref().or(mapping.text.as_deref())?.to_string() } else { mapping.text.clone()? }
+        if mode == RenderMode::Math { mapping.math.as_deref().or(mapping.text.as_deref())?.to_string() } else { mapping.text.as_deref()?.to_string() }
       // Legacy one-letter base control words are accepted only in this accent-argument position.
       }
       else if arguments.is_empty() && name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
@@ -2467,101 +2465,115 @@ fn script_text(value: &str, script_prefix: &str) -> Option<String> {
     .collect()
 }
 
-/// Inflate and deserialize build-generated Postcard once for the shared LazyLock.
-fn decode_unicode_mappings() -> Vec<UnicodeMapping> {
-  let bytes = miniz_oxide::inflate::decompress_to_vec(UNICODE_TABLES_COMPRESSED).expect("generated Unicode table must be a valid raw DEFLATE stream");
-  parse_unicode_mappings(&bytes).expect("generated Unicode table must contain sorted Postcard mappings")
-}
-
-/// Deserialize the shared Postcard schema, validating complete consumption and key order.
-fn parse_unicode_mappings(source: &[u8]) -> Result<Vec<UnicodeMapping>, &'static str> {
-  let (mappings, remaining): (Vec<UnicodeMapping>, _) = postcard::take_from_bytes(source).map_err(|_| "Unicode mapping Postcard data is invalid")?;
-  // An embedded table is exactly one message, not a prefix of a concatenated stream.
-  if !remaining.is_empty() {
-    return Err("Unicode mapping data has trailing bytes");
+/// Deserialize a mapping list and construct its lookup map.
+///
+/// Invalid, truncated, or trailing data returns an error rather than a partial lookup table.
+fn deserialize_unicode_mappings(encoded: &[u8]) -> Result<HashMap<String, UnicodeMapping>, &'static str> {
+  let (entries, trailing): (Vec<(String, UnicodeMapping)>, _) = postcard::take_from_bytes(encoded).map_err(|_| "invalid Postcard Unicode table")?;
+  if !trailing.is_empty() {
+    return Err("trailing bytes in Unicode table");
   }
-  // Binary search requires keys to remain unique and bytewise sorted.
-  if mappings.windows(2).any(|pair| pair[0].key >= pair[1].key) {
-    return Err("Unicode mapping keys are not strictly sorted");
+  let mut mappings = HashMap::with_capacity(entries.len());
+  for (key, value) in entries {
+    // A corrupted table must not silently replace an earlier mapping.
+    if mappings.insert(key, value).is_some() {
+      return Err("duplicate Unicode mapping key");
+    }
   }
   Ok(mappings)
 }
 
-/// Binary-search the once-decoded, byte-sorted Unicode mapping table.
+/// Decompress and validate the embedded map once; invalid build artifacts are fatal.
+fn decode_unicode_mappings() -> HashMap<String, UnicodeMapping> {
+  let encoded = miniz_oxide::inflate::decompress_to_vec(UNICODE_TABLES_COMPRESSED).expect("embedded Unicode table decompresses");
+  deserialize_unicode_mappings(&encoded).expect("embedded Unicode table contains valid mappings")
+}
+
+/// Normalize a TeX spelling and look it up in the build-generated Unicode map.
 fn unicode_mapping(latex: &str) -> Option<&'static UnicodeMapping> {
-  DECODED_UNICODE_MAPPINGS.binary_search_by_key(&latex, |mapping| mapping.key.as_str()).ok().map(|index| &DECODED_UNICODE_MAPPINGS[index])
+  let key = tex_mapping_key::normalize_tex_mapping_key(latex);
+  DECODED_UNICODE_MAPPINGS.get(key.as_ref())
 }
 
 #[cfg(test)]
 mod unicode_table_tests {
-  use super::{UnicodeMapping, decode_unicode_mappings, parse_unicode_mappings};
+  use super::{DECODED_UNICODE_MAPPINGS, UnicodeMapping, deserialize_unicode_mappings, tex_mapping_key::normalize_tex_mapping_key, unicode_mapping};
 
-  /// Encode readable JSON test fixtures through the same shared schema as the build-time packer.
-  fn pack_rows(json: &[u8]) -> Vec<u8> {
-    postcard::to_allocvec(&serde_json::from_slice::<Vec<UnicodeMapping>>(json).unwrap()).unwrap()
-  }
-
-  /// Verify that absent, empty, shared, and math-only values survive Postcard decoding.
-  #[test]
-  fn postcard_rows_preserve_nullable_mode_values() {
-    let math_only = parse_unicode_mappings(&pack_rows(br#"[{"key":"k","text":null,"math":"m","combining":null}]"#)).unwrap();
-    assert_eq!(math_only[0].text, None);
-    assert_eq!(math_only[0].math.as_deref(), Some("m"));
-
-    let shared = parse_unicode_mappings(&pack_rows(br#"[{"key":"k","text":"x","math":"x","combining":null}]"#)).unwrap();
-    assert_eq!(shared[0].text.as_deref(), Some("x"));
-    assert_eq!(shared[0].math.as_deref(), Some("x"));
-
-    let empty = parse_unicode_mappings(&pack_rows(br#"[{"key":"k","text":"","math":null,"combining":null}]"#)).unwrap();
-    assert_eq!(empty[0].text.as_deref(), Some(""));
-    assert_eq!(empty[0].math, None);
-  }
-
-  /// Exercise build-time packing and runtime unpacking, including escaped TeX keys and accents.
-  #[test]
-  fn embedded_rows_decode_escaped_keys_and_combining_marks() {
-    let mappings = decode_unicode_mappings();
-    assert!(!mappings.is_empty());
-    let alpha = mappings.iter().find(|mapping| mapping.key == "\\alpha").unwrap();
-    assert_eq!(alpha.math.as_deref(), Some("\u{03b1}"));
-    let acute = mappings.iter().find(|mapping| mapping.key == "\\acute").unwrap();
-    assert_eq!(acute.combining.as_deref(), Some("\u{0301}"));
-    let escaped = parse_unicode_mappings(&pack_rows(br#"[{"key":"\\","text":"\"\n","math":null,"combining":null}]"#)).unwrap();
-    assert_eq!(escaped[0].key, "\\");
-    assert_eq!(escaped[0].text.as_deref(), Some("\"\n"));
-  }
-
-  /// Compare every unpacked key and optional field against the shared generated tables.
+  /// Verify every source spelling resolves to its generated mapping after key normalization.
   #[test]
   fn embedded_rows_match_all_source_mappings() {
     let latex: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/latex2unicode.json"))).unwrap();
     let combining: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/combining.json"))).unwrap();
-    let mut keys: std::collections::BTreeSet<String> = latex.as_object().unwrap().keys().cloned().collect();
+    let mut keys: std::collections::BTreeSet<String> = latex.as_object().unwrap().keys().map(|key| normalize_tex_mapping_key(key).into_owned()).collect();
     keys.extend(combining["tounicode"].as_object().unwrap().keys().map(|name| format!("\\{name}")));
-    let mappings = decode_unicode_mappings();
-    assert_eq!(mappings.len(), keys.len());
-    for mapping in mappings {
-      assert!(keys.remove(&mapping.key));
+    assert_eq!(DECODED_UNICODE_MAPPINGS.len(), keys.len());
+    for key in DECODED_UNICODE_MAPPINGS.keys() {
+      assert!(keys.remove(key));
+    }
+    for (key, value) in latex.as_object().unwrap() {
+      let normalized = normalize_tex_mapping_key(key);
+      assert_eq!(normalize_tex_mapping_key(&normalized), normalized, "{key}: normalization is not idempotent");
+      let mapping = unicode_mapping(key).unwrap_or_else(|| panic!("missing mapping for {key}"));
       for (mode, actual) in [("text", mapping.text.as_deref()), ("math", mapping.math.as_deref())] {
         // A scalar supplies both modes; objects may deliberately omit either mode.
-        let expected = latex.get(&mapping.key).and_then(|value| value.as_str().or_else(|| value.get(mode).and_then(serde_json::Value::as_str)));
-        assert_eq!(actual, expected, "{}: {mode}", mapping.key);
+        let expected = value.as_str().or_else(|| value.get(mode).and_then(serde_json::Value::as_str));
+        assert_eq!(actual, expected, "{key}: {mode}");
       }
-      let mark = mapping.key.strip_prefix('\\').and_then(|name| combining["tounicode"].get(name)).and_then(serde_json::Value::as_str);
-      assert_eq!(mapping.combining.as_deref(), mark, "{}: combining", mapping.key);
+    }
+    for (name, mark) in combining["tounicode"].as_object().unwrap() {
+      let key = format!("\\{name}");
+      assert_eq!(unicode_mapping(&key).and_then(|mapping| mapping.combining.as_deref()), mark.as_str(), "{key}: combining");
     }
     assert!(keys.is_empty());
   }
 
-  /// Reject duplicate or unsorted keys, truncated messages, and trailing data.
+  /// Normalize equivalent control-token arguments without losing required group boundaries.
   #[test]
-  fn postcard_rows_reject_invalid_tables() {
-    assert!(parse_unicode_mappings(&pack_rows(br#"[{"key":"b"},{"key":"a"}]"#)).is_err());
-    assert!(parse_unicode_mappings(&pack_rows(br#"[{"key":"a"},{"key":"a"}]"#)).is_err());
-    let mut packed = pack_rows(br#"[{"key":"a"}]"#);
-    assert!(parse_unicode_mappings(&packed[..packed.len() - 1]).is_err());
-    packed.push(0);
-    assert!(parse_unicode_mappings(&packed).is_err());
+  fn unicode_mapping_keys_normalize_control_arguments() {
+    for (input, expected) in [
+      (r"\mathbb{\Gamma}", r"\mathbb\Gamma"),
+      (r"\cyrchar{\'{\CYRG}}", r"\cyrchar{\'\CYRG}"),
+      (r"\example{\word}next", r"\example\word next"),
+      (r"\example{\word} next", r"\example{\word} next"),
+      (r"\example{\first}{\second}", r"\example\first\second"),
+      (r"\example{\word other}", r"\example{\word other}"),
+      (r"\example{ab}", r"\example{ab}"),
+    ] {
+      let normalized = normalize_tex_mapping_key(input);
+      assert_eq!(normalized, expected, "{input}");
+      assert_eq!(normalize_tex_mapping_key(&normalized), expected, "{input}");
+    }
+    assert_eq!(unicode_mapping(r"\mathbb{\Gamma}").and_then(|mapping| mapping.math.as_deref()), Some("ℾ"));
+    assert_eq!(unicode_mapping(r"\mathbb\Gamma").and_then(|mapping| mapping.math.as_deref()), Some("ℾ"));
+  }
+
+  /// Reject keys absent from the bundled map.
+  #[test]
+  fn unicode_map_rejects_unknown_keys() {
+    for key in [r"\not_a_unicode_mapping", "", "a mapping that does not exist"] {
+      assert!(unicode_mapping(key).is_none(), "{key:?}");
+    }
+  }
+
+  /// Preserve empty values and reject malformed serialized maps instead of accepting partial data.
+  #[test]
+  fn unicode_map_validates_serialized_entries() {
+    let entries = vec![("key", UnicodeMapping { text: Some(String::new()), math: None, combining: None })];
+    let encoded = postcard::to_allocvec(&entries).unwrap();
+    let decoded = deserialize_unicode_mappings(&encoded).unwrap();
+    let entry = decoded.get("key").unwrap();
+    assert_eq!(entry.text.as_deref(), Some(""));
+    assert_eq!(entry.math.as_deref(), None);
+    assert!(decoded.get("other").is_none());
+    assert!(deserialize_unicode_mappings(&encoded[..encoded.len() - 1]).is_err());
+    let mut trailing = encoded;
+    trailing.push(0);
+    assert!(deserialize_unicode_mappings(&trailing).is_err());
+    let duplicates = vec![
+      ("key", UnicodeMapping { text: None, math: None, combining: None }),
+      ("key", UnicodeMapping { text: None, math: None, combining: None }),
+    ];
+    assert!(deserialize_unicode_mappings(&postcard::to_allocvec(&duplicates).unwrap()).is_err());
   }
 }
 

@@ -11,6 +11,8 @@ mod crossref_generator;
 mod unicode_mapping_generator;
 #[path = "shared/unicode_mapping.rs"]
 mod unicode_tables;
+#[path = "shared/tex_mapping_key.rs"]
+mod tex_mapping_key;
 #[path = "shared/combining_mode.rs"]
 mod combining_mode;
 #[path = "build/unicode_to_latex.rs"]
@@ -31,6 +33,7 @@ fn main() {
 
   // Track shared schema to ensure rebuild when the serialization format changes
   println!("cargo:rerun-if-changed={}/shared/unicode_mapping.rs", manifest.display());
+  println!("cargo:rerun-if-changed={}/shared/tex_mapping_key.rs", manifest.display());
   println!("cargo:rerun-if-changed={}/shared/combining_mode.rs", manifest.display());
 
   crossref_generator::generate(&manifest).expect("cross-reference data generation succeeds");
@@ -47,7 +50,7 @@ fn main() {
   unicode_mapping_generator::write_tables(&output, &tables).expect("Unicode mappings write to OUT_DIR");
 
   unicode_to_latex_generator::generate(&tables, &output).expect("Unicode-to-LaTeX tables generate from the shared mappings");
-  pack_unicode_mappings(&tables);
+  generate_unicode_mappings(&tables);
 }
 
 #[derive(Deserialize, Serialize)]
@@ -99,12 +102,12 @@ struct Combining {
   tounicode: BTreeMap<String, String>,
 }
 
-/// Normalize generated tables and write a raw DEFLATE stream containing Postcard rows.
+/// Generate and compress a sorted list of normalized Unicode mappings.
 ///
-/// BTreeMap provides unique UTF-8-byte-sorted keys for runtime binary search. None fields
-/// represent unavailable modes; empty strings remain valid mappings. Build failures identify
-/// invalid source data rather than producing a partially usable runtime table.
-fn pack_unicode_mappings(tables: &[(&str, serde_json::Value)]) {
+/// Conflicting equivalent spellings fail the build; the exported JSON table remains unchanged.
+/// Sorted entries improve compression; the runtime constructs the lookup map once.
+/// Absent modes and empty strings retain their distinct meanings.
+fn generate_unicode_mappings(tables: &[(&str, serde_json::Value)]) {
   let table = |name| tables.iter().find(|(key, _)| *key == name).expect("required Unicode table is generated").1.clone();
   let latex: BTreeMap<String, SourceMapping> = serde_json::from_value(table("latex2unicode")).expect("latex2unicode contains shared or mode-specific mappings");
   let combining: Combining = serde_json::from_value(table("combining")).expect("combining contains a tounicode string map");
@@ -115,16 +118,24 @@ fn pack_unicode_mappings(tables: &[(&str, serde_json::Value)]) {
       SourceMapping::Shared(value) => (Some(value.clone()), Some(value)),
       SourceMapping::Modes { text, math } => (text, math),
     };
-    mappings.insert(key.clone(), UnicodeMapping { key, text, math, combining: None });
+    let normalized = tex_mapping_key::normalize_tex_mapping_key(&key).into_owned();
+    if let Some(existing) = mappings.get(&normalized) {
+      let existing: &UnicodeMapping = existing;
+      assert!(existing.text == text && existing.math == math, "conflicting Unicode mappings for normalized key {normalized:?}: {key:?}");
+    }
+    else {
+      mappings.insert(normalized, UnicodeMapping { text, math, combining: None });
+    }
   }
   for (name, mark) in combining.tounicode {
     let key = format!("\\{name}");
     // Accents supplement existing mode mappings; accent-only control sequences get absent mode values.
-    mappings.entry(key.clone()).or_insert(UnicodeMapping { key, text: None, math: None, combining: None }).combining = Some(mark);
+    mappings.entry(key).or_insert(UnicodeMapping { text: None, math: None, combining: None }).combining = Some(mark);
   }
-  let rows: Vec<_> = mappings.into_values().collect();
-  let encoded = postcard::to_allocvec(&rows).expect("Unicode mappings serialize as Postcard");
+  let entries: Vec<_> = mappings.into_iter().collect();
+  assert!(!entries.is_empty(), "Unicode mapping table must not be empty");
+  let encoded = postcard::to_allocvec(&entries).expect("Unicode mappings serialize as Postcard");
   let packed = miniz_oxide::deflate::compress_to_vec(&encoded, 9);
   let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR")).join("unicode_tables.deflate");
-  fs::write(output, packed).expect("generated Unicode table is writable");
+  fs::write(output, packed).expect("generated Unicode map is writable");
 }

@@ -1,149 +1,68 @@
-/// Words and phrases the tokenizer exempts from title casing.
-pub(crate) const PREPOSITIONS: &[&str] = &[
-  "a",
-  "about",
-  "above",
-  "according to",
-  "across",
-  "afore",
-  "after",
-  "against",
-  "ahead of",
-  "al",
-  "along",
-  "alongside",
-  "although",
-  "amid",
-  "amidst",
-  "among",
-  "amongst",
-  "an",
-  "and",
-  "anenst",
-  "apart from",
-  "apropos",
-  "apud",
-  "around",
-  "as for",
-  "as if",
-  "as long as",
-  "as of",
-  "as per",
-  "as regards",
-  "as soon as",
-  "as",
-  "aside from",
-  "aside",
-  "astride",
-  "at",
-  "athwart",
-  "atop",
-  "back to",
-  "barring",
-  "because of",
-  "because",
-  "before",
-  "behind",
-  "below",
-  "beneath",
-  "beside",
-  "besides",
-  "between",
-  "beyond",
-  "but",
-  "by",
-  "c",
-  "ca",
-  "circa",
-  "close to",
-  "d'",
-  "de",
-  "despite",
-  "down",
-  "due to",
-  "during",
-  "et",
-  "except for",
-  "except",
-  "far from",
-  "for",
-  "forenenst",
-  "from",
-  "given",
-  "if",
-  "in",
-  "inside of",
-  "inside",
-  "instead of",
-  "into",
-  "lest",
-  "like",
-  "modulo",
-  "near to",
-  "near",
-  "next to",
-  "next",
-  "nor",
-  "notwithstanding",
-  "of",
-  "off",
-  "on to",
-  "on",
-  "onto",
-  "or",
-  "out from",
-  "out of",
-  "out",
-  "outside of",
-  "over",
-  "owing to",
-  "per",
-  "plus",
-  "prior to",
-  "pro",
-  "pursuant to",
-  "qua",
-  "rather than",
-  "regardless of",
-  "right of",
-  "sans",
-  "since",
-  "so",
-  "subsequent to",
-  "such as",
-  "than",
-  "that of",
-  "the",
-  "through",
-  "throughout",
-  "thru",
-  "thruout",
-  "till",
-  "to",
-  "toward",
-  "towards",
-  "under",
-  "underneath",
-  "unless",
-  "until",
-  "unto",
-  "up to",
-  "up",
-  "upon",
-  "v.",
-  "v",
-  "van",
-  "versus",
-  "via",
-  "vis-à-vis",
-  "von",
-  "vs.",
-  "vs",
-  "when",
-  "where as",
-  "while",
-  "with",
-  "within",
-  "without",
-  "yet",
-];
+use regex::{Regex, RegexBuilder};
+use std::sync::LazyLock;
+
+/// Title-casing exceptions, longest phrases first so shorter prefixes remain fallbacks.
+///
+/// A match requires tokenizer whitespace or end-of-input; whitespace is excluded from the capture.
+/// ASCII case is ignored; the accented character in `vis-à-vis` remains exact.
+pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
+  let ws = r"(?u:[\x20\t\n\r\u{00a0}]+)";
+  let pattern = r"(?x)
+  ^(?P<preposition>(?i-u:
+      as{ws}long{ws}as
+    | as{ws}soon{ws}as
+    | regardless{ws}of
+    | subsequent{ws}to
+    | according{ws}to
+    | pursuant{ws}to
+    | rather{ws}than
+    | apart{ws}from
+    | as{ws}regards
+    | aside{ws}from
+    | because{ws}of
+    | except{ws}for
+    | instead{ws}of
+    | outside{ws}of
+    | inside{ws}of
+    | ahead{ws}of
+    | close{ws}to
+    | far{ws}from
+    | out{ws}from
+    | owing{ws}to
+    | prior{ws}to
+    | right{ws}of
+    | where{ws}as
+    | back{ws}to
+    | near{ws}to
+    | next{ws}to
+    | such{ws}as
+    | that{ws}of
+    | as{ws}for
+    | as{ws}per
+    | due{ws}to
+    | out{ws}of
+    | as{ws}if
+    | as{ws}of
+    | on{ws}to
+    | up{ws}to
+    | vis\-(?u-i:à)\-vis
+    | notwithstanding | throughout | underneath | alongside | forenenst
+    | although | against | amongst | apropos | astride | athwart | barring
+    | because | beneath | besides | between | despite | through | thruout
+    | towards | without | across | amidst | anenst | around | before
+    | behind | beside | beyond | during | except | inside | modulo
+    | toward | unless | versus | within | about | above | afore | after
+    | along | among | aside | below | circa | given | since | under
+    | until | while | amid | apud | atop | down | from | into | lest
+    | like | near | next | onto | over | plus | sans | than | thru
+    | till | unto | upon | when | with | and | but | for | nor | off
+    | out | per | pro | qua | the | van | via | von | yet | al | an
+    | as | at | by | ca | d' | de | et | if | in | of | on | or | so
+    | to | up | vs | [a-uw-zzA-UW-Z]
+  ))([\x20\t\n\r\u{00a0}]|$)
+".replace("{ws}", ws);
+  RegexBuilder::new(&pattern)
+    .case_insensitive(true)
+    .build()
+    .unwrap()
+});
