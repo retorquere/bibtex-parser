@@ -1269,17 +1269,22 @@ fn clean_name_part(value: &str) -> String {
 }
 
 /// Parse one name using the extended-name, comma-separated, or first-last convention.
-fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer) -> Name {
+///
+/// Raw mode uses the same structural rules but leaves each name component unrendered.
+fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer, raw: bool) -> Name {
+  let render = |text: &str, renderer: &mut tex::LibraryRenderer| {
+    if raw { text.to_string() } else { renderer.render(text, tex::RenderContext::field(tex::RenderMode::Text, false, false)) }
+  };
   // A fully braced name is an indivisible literal rather than a family/given name pair.
   let unwrapped = remove_outer_braces(input);
   if unwrapped != input {
     return Name {
-      name: Some(renderer.render(&unwrapped, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim().to_string()),
+      name: Some(render(&unwrapped, renderer).trim().to_string()),
       ..Name::default()
     };
   }
   let raw_input = input.trim();
-  let input = renderer.render(raw_input, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim().to_string();
+  let input = render(raw_input, renderer).trim().to_string();
   let mut parts = split_top_level(&input, ',');
   if parts.len() == 3 && parts[2].is_empty() {
     // Ignore the trailing empty part before applying BibTeX comma-name rules.
@@ -1349,7 +1354,7 @@ fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer)
 
   let words: Vec<String> = split_name_words(raw_input)
     .iter()
-    .map(|word| renderer.render(word, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim().to_string())
+    .map(|word| render(word, renderer).trim().to_string())
     .filter(|word| !word.is_empty())
     .map(|word| clean_name_part(&word))
     .collect();
@@ -1396,37 +1401,6 @@ fn is_extended_name_key(key: &str) -> bool {
   match key.split_once('-') {
     Some((prefix, suffix)) => is_letters(prefix) && is_letters(suffix) && !suffix.contains('-'),
     None => is_letters(key),
-  }
-}
-
-/// Parse name parts without TeX rendering or outer-brace cleanup.
-///
-/// A two-part comma form is interpreted as family/given name unless every part is an extended
-/// `key=value` property. A two-word unseparated form is interpreted as given/family; other forms
-/// remain a single literal name.
-fn parse_raw_name(input: &str) -> Name {
-  let parts = split_top_level(input, ',');
-  let extended = parts.len() > 1 && parts.iter().all(|part| part.split_once('=').is_some_and(|(key, _)| is_extended_name_key(key.trim())));
-  if parts.len() == 2 && !extended {
-    return Name {
-      last_name: Some(parts[0].clone()),
-      first_name: Some(parts[1].clone()),
-      ..Name::default()
-    };
-  }
-  if parts.len() == 1 {
-    let words: Vec<_> = input.split_ascii_whitespace().collect();
-    if words.len() == 2 {
-      return Name {
-        last_name: Some(words[1].to_string()),
-        first_name: Some(words[0].to_string()),
-        ..Name::default()
-      };
-    }
-  }
-  Name {
-    name: Some(input.trim().to_string()),
-    ..Name::default()
   }
 }
 
@@ -1863,7 +1837,7 @@ where
       if options.raw {
         // Raw mode still parses typed names/lists, but otherwise returns printed TeX.
         if current_mode == "namelist" {
-          let names: Vec<_> = split_names(&value).iter().map(|name| parse_raw_name(name)).collect();
+          let names: Vec<_> = split_names(&value).iter().map(|name| parse_name(name, &entry.key, &mut renderer, true)).collect();
           fields.insert(field, FieldValue::Names(names));
         }
         else if current_mode == "literallist" {
@@ -1895,7 +1869,7 @@ where
         }
       }
       let parsed = match current_mode.as_str() {
-        "namelist" => FieldValue::Names(split_names(&value).iter().map(|name| parse_name(name, &entry.key, &mut renderer)).collect()),
+        "namelist" => FieldValue::Names(split_names(&value).iter().map(|name| parse_name(name, &entry.key, &mut renderer, false)).collect()),
 
         "literallist" => unreachable!("literal lists are parsed before rendering"),
 
@@ -3201,7 +3175,7 @@ mod tests {
     ));
 
     let mut session = super::tex::LibraryRenderer::default();
-    let narrow_space = super::parse_name("van\u{2005}Loon, John", "", &mut session);
+    let narrow_space = super::parse_name("van\u{2005}Loon, John", "", &mut session, false);
     assert_eq!(narrow_space.last_name.as_deref(), Some("van\u{2005}Loon"));
     assert_eq!(narrow_space.prefix, None);
   }
@@ -3370,6 +3344,24 @@ mod tests {
 
     let raw = parse(source, Options { raw: true, ..Options::default() });
     assert_eq!(raw.entries[0].fields["related"], FieldValue::List(vec!["ref1".into(), "ref2".into()]));
+  }
+
+  #[test]
+  /// Ensure raw name mode preserves typed structures for extended and three-part comma names.
+  fn raw_name_parsing_matches_rendered_structure() {
+    let source = "@book{x,author={family=Smith, given=Jane and Doe, Jr., Jane}}";
+    let rendered = parse(source, Options::default());
+    let raw = parse(source, Options { raw: true, ..Options::default() });
+    assert_eq!(raw.entries[0].fields["author"], rendered.entries[0].fields["author"]);
+
+    let FieldValue::Names(names) = &raw.entries[0].fields["author"] else {
+      panic!("author should be parsed as a name list");
+    };
+    assert_eq!(names[0].first_name.as_deref(), Some("Jane"));
+    assert_eq!(names[0].last_name.as_deref(), Some("Smith"));
+    assert_eq!(names[1].first_name.as_deref(), Some("Jane"));
+    assert_eq!(names[1].last_name.as_deref(), Some("Doe"));
+    assert_eq!(names[1].suffix.as_deref(), Some("Jr."));
   }
 
   #[test]
