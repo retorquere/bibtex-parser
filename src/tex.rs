@@ -1665,6 +1665,10 @@ fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyp
   if token.kind != TokenKind::Word {
     return text;
   }
+  // Preserve uppercase `I`, including when the hyphenated-word rule would lowercase initials.
+  if text == "I" {
+    return text;
+  }
   // Preserve the conventional capitalization of contractions such as `I'll` and `I'm`.
   if text.starts_with("I'") {
     return lowercase_after_first(&text);

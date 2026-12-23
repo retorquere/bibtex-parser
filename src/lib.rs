@@ -2756,6 +2756,14 @@ mod tests {
   }
 
   #[test]
+  /// Preserves uppercase `I` without changing lowercase `i` into a capital.
+  fn sentence_case_keeps_first_person_pronoun_uppercase() {
+    assert_eq!(super::tex::sentence_case_with_options("but i just don't see it", false, false), "but i just don't see it");
+    assert_eq!(super::tex::sentence_case_with_options("I think so", false, false), "I think so");
+    assert_eq!(super::tex::sentence_case_with_options("a I-shaped object", false, false), "a I-shaped object");
+  }
+
+  #[test]
   /// Parse nocase attributes and nested elements while preserving exact source markup and Unicode.
   fn casing_parses_nocase_elements() {
     for (source, expected) in [
