@@ -486,8 +486,9 @@ impl Builder<'_> {
         text = &text[first.len_utf8()..];
         continue;
       }
-      // The initial capital of a title is not evidence that the
-      // first word needs case protection.
+      // Do not infer case protection from the first word's initial capital.
+      // If it is formatted, `embrace` may add braces around its LaTeX command;
+      // for a command at the start of the field, those braces allow recasing.
       if self.title_start {
         let padded = format!("{text} ");
         if let Some(found) = LEADING_WORD.captures(&padded).and_then(|captures| captures.get(1)).map(|capture| capture.as_str().to_string()) {
@@ -575,6 +576,8 @@ impl Renderer<'_, '_> {
             self.embrace(&mut prefix, &mut suffix, true);
           }
           if protect {
+            // This is the separate case-protection layer, applied outside any
+            // command braces added above. Protected elements use double braces.
             prefix = format!("{{{{{prefix}");
             suffix.push_str("}}");
           }
@@ -597,7 +600,14 @@ impl Renderer<'_, '_> {
     }
   }
 
-  /// Put case-protection braces around LaTeX formatting commands.
+  /// When case protection is enabled, surround eligible LaTeX commands with braces.
+  ///
+  /// For a command at the very start of a title, Bib(La)TeX treats these forms
+  /// differently: `\emph{Blah}` preserves `Blah`'s casing, `{\emph{Blah}}`
+  /// allows recasing, and `{{\emph{Blah}}}` preserves the casing again. Thus,
+  /// the braces added here do not themselves protect a leading command's text.
+  /// If the text must retain its casing, `Renderer::walk` adds a separate
+  /// case-protection wrapper outside the command.
   fn embrace(&mut self, prefix: &mut String, suffix: &mut String, control_word: bool) {
     /* holy mother of %^$#^%$@ the bib(la)tex case conversion rules are insane */
     /* https://github.com/retorquere/zotero-better-bibtex/issues/541 */
