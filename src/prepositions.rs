@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 /// ASCII case is ignored; the accented character in `vis-à-vis` remains exact.
 /// needs to be sorted longest-shortest
 pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
-  let ws = r"(?u:[\x20\t\n\r\u{00a0}]+)";
+  let ws = r"(?u:[\x20\t\n\u{00a0}]+)";
   let pattern = r"(?x)
   ^(?P<preposition>(?i-u:
       as{ws}long{ws}as
@@ -60,7 +60,7 @@ pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
     | out | per | pro | qua | the | van | via | von | yet | al | an
     | as | at | by | ca | d' | de | et | if | in | of | on | or | so
     | to | up | vs | (?-i:[a-hj-uw-z])
-  ))([\x20\t\n\r\u{00a0}]|$)
+  ))([\x20\t\n\u{00a0}]|$)
 ".replace("{ws}", ws);
   RegexBuilder::new(&pattern)
     .case_insensitive(true)

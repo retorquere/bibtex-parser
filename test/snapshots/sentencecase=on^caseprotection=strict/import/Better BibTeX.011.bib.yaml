@@ -20,7 +20,20 @@ entries:
         Empirical study of support vector machine kernels with applications to
         microarray data
       year: '2010'
-    input: "@inproceedings{Klassen2010,\n  author = {Klassen, Myungsook and Kim, Nyunsu and Liu, Wei Ming},\n  title = {Empirical Study of Support Vector Machine Kernels with Applications\r to Microarray Data},\n  booktitle = {CATA},\n  year = {2010},\n  pages = {25-30},\n  note = {svm liniowe najlepsze},\n  bibsource = {DBLP, http://dblp.uni-trier.de},\n  crossref = {DBLP:conf/cata/2010},\n  groups = {klasyfikacja},\n  owner = {sstudent},\n  timestamp = {2011.03.22}\n}"
+    input: |-
+      @inproceedings{Klassen2010,
+        author = {Klassen, Myungsook and Kim, Nyunsu and Liu, Wei Ming},
+        title = {Empirical Study of Support Vector Machine Kernels with Applications to Microarray Data},
+        booktitle = {CATA},
+        year = {2010},
+        pages = {25-30},
+        note = {svm liniowe najlepsze},
+        bibsource = {DBLP, http://dblp.uni-trier.de},
+        crossref = {DBLP:conf/cata/2010},
+        groups = {klasyfikacja},
+        owner = {sstudent},
+        timestamp = {2011.03.22}
+      }
     key: Klassen2010
     mode:
       author: namelist
@@ -45,7 +58,9 @@ entries:
       owner: sstudent
       pages: 25-30
       timestamp: 2011.03.22
-      title: "Empirical Study of Support Vector Machine Kernels with Applications\r to Microarray Data"
+      title: >-
+        Empirical Study of Support Vector Machine Kernels with Applications to
+        Microarray Data
       year: '2010'
 errors: []
 jabref:

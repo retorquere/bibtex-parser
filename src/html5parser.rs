@@ -647,13 +647,14 @@ impl Tokenizer {
 }
 
 /// Tokenize a fragment, using byte and Unicode-scalar offsets.
-pub fn tokenize(input: &str) -> Vec<Token> {
+pub(crate) fn tokenize(input: &str) -> Vec<Token> {
   tokenize_with_options(input, ParseOptions::default())
 }
 
 /// Tokenize a fragment with the same minimal-HTML option as the parser.
-pub fn tokenize_with_options(input: &str, options: ParseOptions) -> Vec<Token> {
-  Tokenizer::new(input, options).run()
+pub(crate) fn tokenize_with_options(input: &str, options: ParseOptions) -> Vec<Token> {
+  let input = input.replace('\r', "");
+  Tokenizer::new(&input, options).run()
 }
 
 /// Whether the source parser treats this name as a void element.
@@ -1060,7 +1061,8 @@ pub fn parse(input: &str) -> Result<Vec<Node>, ParseError> {
 
 /// Parse an HTML fragment with explicit minimal-HTML options.
 pub fn parse_with_options(input: &str, options: ParseOptions) -> Result<Vec<Node>, ParseError> {
-  Parser::new(input, tokenize_with_options(input, options)).run()
+  let input = input.replace('\r', "");
+  Parser::new(&input, tokenize_with_options(&input, options)).run()
 }
 
 /// Serialize nodes as HTML. Incomplete opening tags preserve their original source.
@@ -1152,6 +1154,14 @@ pub fn walk(nodes: &[Node], enter: &mut impl FnMut(&Node, Option<&Node>, usize),
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Ensure HTML parsing removes carriage returns before passing input to the tokenizer.
+  #[test]
+  fn parser_removes_carriage_returns_before_tokenizing() {
+    let with_carriage_returns = "a\r<b>b</b>";
+    let without_carriage_returns = "a<b>b</b>";
+    assert_eq!(stringify(&parse(with_carriage_returns).unwrap()), stringify(&parse(without_carriage_returns).unwrap()));
+  }
 
   /// Compare token kinds and values while also checking their source ranges.
   fn assert_tokens(input: &str, expected: &[(TokenKind, &str)]) {

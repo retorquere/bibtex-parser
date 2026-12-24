@@ -440,7 +440,7 @@ fn is_unicode_letter(character: char) -> bool {
 
 /// Identify whitespace characters treated as token separators by this tokenizer.
 pub(crate) fn is_case_whitespace(character: char) -> bool {
-  matches!(character, ' ' | '\t' | '\n' | '\r' | '\u{00a0}')
+  matches!(character, ' ' | '\t' | '\n' | '\u{00a0}')
 }
 
 /// Recognize a URL with a dotted host whose labels each contain a Unicode letter.

@@ -37500,14 +37500,13 @@ entries:
       comment: >-
         "Uppsala University postdoc and blogger Egon Willighagen has already
         taken a look (http://tinyurl.com/dfvgon). In his 19 March post, he
-        happily<p>notes that many of the papers have data-rich 'compound pages'
-        in which readers can click on a compound number to view a full
-        structure, with links to online databases" —=note-separator=—
-        "Willighagen concludes that ” Nature Chemistry really changes publishing
-        of chemistry”. In addition to the usual mix of research
-        articles,<p>reviews, News and Views and Research Highlights, the journal
-        includes Blogroll, a quick overview of what has caught the editors' eyes
-        in the blogosphere."
+        happily notes that many of the papers have data-rich 'compound pages' in
+        which readers can click on a compound number to view a full structure,
+        with links to online databases" —=note-separator=— "Willighagen
+        concludes that ” Nature Chemistry really changes publishing of
+        chemistry”. In addition to the usual mix of research articles, reviews,
+        News and Views and Research Highlights, the journal includes Blogroll, a
+        quick overview of what has caught the editors' eyes in the blogosphere."
       day: '2'
       doi: 10.1038/7238548c
       issn: 0028-0836
@@ -37521,7 +37520,37 @@ entries:
       url: http://dx.doi.org/10.1038/7238548c
       volume: '458'
       year: '2009'
-    input: "@article{citeulike:14277295,\n    citeulike-article-id = {14277295},\n    citeulike-linkout-0 = {http://dx.doi.org/10.1038/7238548c},\n    comment = {\"Uppsala University postdoc and blogger Egon Willighagen has already taken a look (http://tinyurl.com/dfvgon). In his 19 March post, he happily\r\nnotes that many of the papers have data-rich 'compound pages' in which readers can click on a compound number to view a full structure, with links to online databases\"\n---=note-separator=---\n\"Willighagen concludes that  ” Nature Chemistry really changes publishing of chemistry”. In addition to the usual mix of research articles,\r\nreviews, News and Views and Research Highlights, the journal includes Blogroll, a quick overview of what has caught the editors' eyes in the blogosphere.\"},\n    day = {2},\n    doi = {10.1038/7238548c},\n    issn = {0028-0836},\n    journal = {Nature},\n    month = apr,\n    number = {7238},\n    pages = {548},\n    posted-at = {2017-02-11 14:44:50},\n    priority = {2},\n    title = {From the Blogosphere},\n    url = {http://dx.doi.org/10.1038/7238548c},\n    volume = {458},\n    year = {2009}\n}"
+    input: >-
+      @article{citeulike:14277295,
+          citeulike-article-id = {14277295},
+          citeulike-linkout-0 = {http://dx.doi.org/10.1038/7238548c},
+          comment = {"Uppsala University postdoc and blogger Egon Willighagen has already taken a look (http://tinyurl.com/dfvgon). In his 19 March post, he happily
+      notes that many of the papers have data-rich 'compound pages' in which
+      readers can click on a compound number to view a full structure, with
+      links to online databases"
+
+      ---=note-separator=---
+
+      "Willighagen concludes that  ” Nature Chemistry really changes publishing
+      of chemistry”. In addition to the usual mix of research articles,
+
+      reviews, News and Views and Research Highlights, the journal includes
+      Blogroll, a quick overview of what has caught the editors' eyes in the
+      blogosphere."},
+          day = {2},
+          doi = {10.1038/7238548c},
+          issn = {0028-0836},
+          journal = {Nature},
+          month = apr,
+          number = {7238},
+          pages = {548},
+          posted-at = {2017-02-11 14:44:50},
+          priority = {2},
+          title = {From the Blogosphere},
+          url = {http://dx.doi.org/10.1038/7238548c},
+          volume = {458},
+          year = {2009}
+      }
     key: citeulike:14277295
     mode:
       citeulike-article-id: literal
@@ -37544,7 +37573,24 @@ entries:
     verbatim:
       citeulike-article-id: '14277295'
       citeulike-linkout-0: http://dx.doi.org/10.1038/7238548c
-      comment: "\"Uppsala University postdoc and blogger Egon Willighagen has already taken a look (http://tinyurl.com/dfvgon). In his 19 March post, he happily\r\nnotes that many of the papers have data-rich 'compound pages' in which readers can click on a compound number to view a full structure, with links to online databases\"\n---=note-separator=---\n\"Willighagen concludes that  ” Nature Chemistry really changes publishing of chemistry”. In addition to the usual mix of research articles,\r\nreviews, News and Views and Research Highlights, the journal includes Blogroll, a quick overview of what has caught the editors' eyes in the blogosphere.\""
+      comment: >-
+        "Uppsala University postdoc and blogger Egon Willighagen has already
+        taken a look (http://tinyurl.com/dfvgon). In his 19 March post, he
+        happily
+
+        notes that many of the papers have data-rich 'compound pages' in which
+        readers can click on a compound number to view a full structure, with
+        links to online databases"
+
+        ---=note-separator=---
+
+        "Willighagen concludes that  ” Nature Chemistry really changes
+        publishing of chemistry”. In addition to the usual mix of research
+        articles,
+
+        reviews, News and Views and Research Highlights, the journal includes
+        Blogroll, a quick overview of what has caught the editors' eyes in the
+        blogosphere."
       day: '2'
       doi: 10.1038/7238548c
       issn: 0028-0836
@@ -46545,7 +46591,30 @@ entries:
       url: http://dx.doi.org/10.1116/1.4964867
       volume: '11'
       year: '2016'
-    input: "@article{citeulike:14178085,\n    abstract = {Aaaaaaaaaaaaa aa aaaaaaa aaaaa aaa aa aaaaaaaaaa aaaaaaaa aaa aaaaaaaaaaaaa aaaaaaaaaa aa aaaaaaaaaa aaa aaaaa aaaaaaaaaaaa. Aaaaaaaaaaaa aa aaa aaaaaaaaaa aaa aaaaaaaa aa aaaaaaaaaaaaa aaaa aaaaaaaaaa aaa aaaa aaaaaaa aaaaaaaaaa aaaaaa aa aaaa aaaaa aaa aaaa a aaaaaaa aa aaaaaa. Aaaaa aaaaaaa aaaaaa aaa aaaaa aaaaaaaaaa aaaa aaaaaaaaaa aaaaaaaaaaa aaaaa aaa aaaaaaa aa aaaaaaaaa aaaaaaaa aa aaaaaaaa aaaaaaa, aaaaaaaaa aaa aaaaaaaaa aaaaaa, aaaaaa aaaaaaa aaaaa aaaaaaaaa, aaaaaaaaa aaaa aaa aaaaaa aa aaaaaaa, aaa aaa aaaaaaaa aaaaaa aa aaa aaaaaa aaaaaaaaaa aa aaaaaaaaaaaa. Aa aaaaaaaa, aaa aaaaaaaa aa aaaaaaaaa aa aaaaaa aaaa aaaa aa aaaaaaaaaaaaa aaaaaaaaa aaaaaaaa aaaa aaa aaaa aaaaaaa aaaaaaaa aaa aaaaaaaaaaa aa aaaaaaaaa aaa aaaa aaaa aa aaaaaaaaaaa aa aaaaaaaaaaaa aaaaaaa aaa aa aaaaaaaaa. Aaa aaaaaaaaa aaaaaaa aa a aaa aa aaaaaaaaa aaa aa aaaaaaaaaa aa aaaaaaaaaa aaaaaaaaaaa aaa aaaaa aaa aaaaaa aa aaaaaa aa a aaaaa aa aaaa-aaaaaaa aaaaa aaaa aaaaaaaaaaa aaaaaaa aa aaaaaaaa aaa aaa aaaaaaa aaaa aaa aaaa aaaaa aaaaa aaaaa aa aaa aaaaaaaaaa. A aaaaaa aa aaaaaa aaaaaaaaaa aaaaaaaaaaa aaa a aaa aa aaaaaaaaa aaa aaaa a aaaaaa aaaa aa aaaaaaaaaaa aaaa aa aaa aaaaaaa aaa aaaaaaaaaa aaa aaaaaa aa aaaaaaaa aaaaaaaaaaa aaa aaa aaaa aa aaaaaaaaaaaaaaa aaaaaaaa aa aaaa aaaaaaaaaaa.},\n    author = {Baer, Donald R. and Munusamy, Prabhakaran and Thrall, Brian D.},\n    citeulike-article-id = {14178085},\n    citeulike-linkout-0 = {http://dx.doi.org/10.1116/1.4964867},\n    comment = {\"This perspective addresses some aspects of data completeness, but does not specifically address important issues and opportunities related to data collection and storage frameworks that allow information to be mined and properties such as risk modeling,27–29 data curation,24 or statistical issues in data or sample replicability.30\"\r\n\r\nReference 28 is the eNanoMapper ontology paper.},\n    day = {01},\n    doi = {10.1116/1.4964867},\n    issn = {1934-8630},\n    journal = {Biointerphases},\n    month = dec,\n    number = {4},\n    pages = {04B401+},\n    posted-at = {2016-11-06 06:01:04},\n    priority = {2},\n    title = {Provenance information as a tool for addressing engineered nanoparticle\n          reproducibility challenges},\n    url = {http://dx.doi.org/10.1116/1.4964867},\n    volume = {11},\n    year = {2016}\n}"
+    input: |-
+      @article{citeulike:14178085,
+          abstract = {Aaaaaaaaaaaaa aa aaaaaaa aaaaa aaa aa aaaaaaaaaa aaaaaaaa aaa aaaaaaaaaaaaa aaaaaaaaaa aa aaaaaaaaaa aaa aaaaa aaaaaaaaaaaa. Aaaaaaaaaaaa aa aaa aaaaaaaaaa aaa aaaaaaaa aa aaaaaaaaaaaaa aaaa aaaaaaaaaa aaa aaaa aaaaaaa aaaaaaaaaa aaaaaa aa aaaa aaaaa aaa aaaa a aaaaaaa aa aaaaaa. Aaaaa aaaaaaa aaaaaa aaa aaaaa aaaaaaaaaa aaaa aaaaaaaaaa aaaaaaaaaaa aaaaa aaa aaaaaaa aa aaaaaaaaa aaaaaaaa aa aaaaaaaa aaaaaaa, aaaaaaaaa aaa aaaaaaaaa aaaaaa, aaaaaa aaaaaaa aaaaa aaaaaaaaa, aaaaaaaaa aaaa aaa aaaaaa aa aaaaaaa, aaa aaa aaaaaaaa aaaaaa aa aaa aaaaaa aaaaaaaaaa aa aaaaaaaaaaaa. Aa aaaaaaaa, aaa aaaaaaaa aa aaaaaaaaa aa aaaaaa aaaa aaaa aa aaaaaaaaaaaaa aaaaaaaaa aaaaaaaa aaaa aaa aaaa aaaaaaa aaaaaaaa aaa aaaaaaaaaaa aa aaaaaaaaa aaa aaaa aaaa aa aaaaaaaaaaa aa aaaaaaaaaaaa aaaaaaa aaa aa aaaaaaaaa. Aaa aaaaaaaaa aaaaaaa aa a aaa aa aaaaaaaaa aaa aa aaaaaaaaaa aa aaaaaaaaaa aaaaaaaaaaa aaa aaaaa aaa aaaaaa aa aaaaaa aa a aaaaa aa aaaa-aaaaaaa aaaaa aaaa aaaaaaaaaaa aaaaaaa aa aaaaaaaa aaa aaa aaaaaaa aaaa aaa aaaa aaaaa aaaaa aaaaa aa aaa aaaaaaaaaa. A aaaaaa aa aaaaaa aaaaaaaaaa aaaaaaaaaaa aaa a aaa aa aaaaaaaaa aaa aaaa a aaaaaa aaaa aa aaaaaaaaaaa aaaa aa aaa aaaaaaa aaa aaaaaaaaaa aaa aaaaaa aa aaaaaaaa aaaaaaaaaaa aaa aaa aaaa aa aaaaaaaaaaaaaaa aaaaaaaa aa aaaa aaaaaaaaaaa.},
+          author = {Baer, Donald R. and Munusamy, Prabhakaran and Thrall, Brian D.},
+          citeulike-article-id = {14178085},
+          citeulike-linkout-0 = {http://dx.doi.org/10.1116/1.4964867},
+          comment = {"This perspective addresses some aspects of data completeness, but does not specifically address important issues and opportunities related to data collection and storage frameworks that allow information to be mined and properties such as risk modeling,27–29 data curation,24 or statistical issues in data or sample replicability.30"
+
+      Reference 28 is the eNanoMapper ontology paper.},
+          day = {01},
+          doi = {10.1116/1.4964867},
+          issn = {1934-8630},
+          journal = {Biointerphases},
+          month = dec,
+          number = {4},
+          pages = {04B401+},
+          posted-at = {2016-11-06 06:01:04},
+          priority = {2},
+          title = {Provenance information as a tool for addressing engineered nanoparticle
+                reproducibility challenges},
+          url = {http://dx.doi.org/10.1116/1.4964867},
+          volume = {11},
+          year = {2016}
+      }
     key: citeulike:14178085
     mode:
       abstract: literal
@@ -46591,7 +46660,15 @@ entries:
       author: Baer, Donald R. and Munusamy, Prabhakaran and Thrall, Brian D.
       citeulike-article-id: '14178085'
       citeulike-linkout-0: http://dx.doi.org/10.1116/1.4964867
-      comment: "\"This perspective addresses some aspects of data completeness, but does not specifically address important issues and opportunities related to data collection and storage frameworks that allow information to be mined and properties such as risk modeling,27–29 data curation,24 or statistical issues in data or sample replicability.30\"\r\n\r\nReference 28 is the eNanoMapper ontology paper."
+      comment: >-
+        "This perspective addresses some aspects of data completeness, but does
+        not specifically address important issues and opportunities related to
+        data collection and storage frameworks that allow information to be
+        mined and properties such as risk modeling,27–29 data curation,24 or
+        statistical issues in data or sample replicability.30"
+
+
+        Reference 28 is the eNanoMapper ontology paper.
       day: '01'
       doi: 10.1116/1.4964867
       issn: 1934-8630
@@ -56617,9 +56694,9 @@ entries:
       booktitle: European NanoSafety cluster compendium 2016
       citeulike-article-id: '14119912'
       comment: >-
-        "January 2016, Venice, Italy.<p>Hands-on workshop on Nano Safety
-        Assessment, An<p>eNanoMapper, NanoFASE, GUIDEnano and SUN joint<p>event,
-        10 February 2016, Basel, Switzerland."
+        "January 2016, Venice, Italy. Hands-on workshop on Nano Safety
+        Assessment, An eNanoMapper, NanoFASE, GUIDEnano and SUN joint event, 10
+        February 2016, Basel, Switzerland."
       pages: 232–234
       posted-at: '2016-08-22 14:17:42'
       priority: '2'
@@ -56627,7 +56704,21 @@ entries:
         - NanoSafety Cluster
       title: Working group 7b - training
       year: '2016'
-    input: "@inbook{citeulike:14119912,\n    booktitle = {European NanoSafety Cluster Compendium 2016},\n    citeulike-article-id = {14119912},\n    comment = {\"January 2016, Venice, Italy.\r\nHands-on workshop on Nano Safety Assessment, An\r\neNanoMapper, NanoFASE, GUIDEnano and SUN joint\r\nevent, 10 February 2016, Basel, Switzerland.\"},\n    pages = {232--234},\n    posted-at = {2016-08-22 14:17:42},\n    priority = {2},\n    publisher = {NanoSafety Cluster},\n    title = {Working Group 7b - Training},\n    year = {2016}\n}"
+    input: |-
+      @inbook{citeulike:14119912,
+          booktitle = {European NanoSafety Cluster Compendium 2016},
+          citeulike-article-id = {14119912},
+          comment = {"January 2016, Venice, Italy.
+      Hands-on workshop on Nano Safety Assessment, An
+      eNanoMapper, NanoFASE, GUIDEnano and SUN joint
+      event, 10 February 2016, Basel, Switzerland."},
+          pages = {232--234},
+          posted-at = {2016-08-22 14:17:42},
+          priority = {2},
+          publisher = {NanoSafety Cluster},
+          title = {Working Group 7b - Training},
+          year = {2016}
+      }
     key: citeulike:14119912
     mode:
       booktitle: title
@@ -56643,7 +56734,11 @@ entries:
     verbatim:
       booktitle: European NanoSafety Cluster Compendium 2016
       citeulike-article-id: '14119912'
-      comment: "\"January 2016, Venice, Italy.\r\nHands-on workshop on Nano Safety Assessment, An\r\neNanoMapper, NanoFASE, GUIDEnano and SUN joint\r\nevent, 10 February 2016, Basel, Switzerland.\""
+      comment: |-
+        "January 2016, Venice, Italy.
+        Hands-on workshop on Nano Safety Assessment, An
+        eNanoMapper, NanoFASE, GUIDEnano and SUN joint
+        event, 10 February 2016, Basel, Switzerland."
       pages: 232--234
       posted-at: '2016-08-22 14:17:42'
       priority: '2'
@@ -56654,8 +56749,8 @@ entries:
       booktitle: European NanoSafety cluster compendium 2016
       citeulike-article-id: '14119910'
       comment: >-
-        "Figure 1 shows the<p>growing use of the eNanoMapper ontology, which
-        fills the gap on<p>a community language."
+        "Figure 1 shows the growing use of the eNanoMapper ontology, which fills
+        the gap on a community language."
       pages: 217–219
       posted-at: '2016-08-22 14:15:39'
       priority: '2'
@@ -56663,7 +56758,20 @@ entries:
         - NanoSafety Cluster
       title: Working group 4 -databases
       year: '2016'
-    input: "@inbook{citeulike:14119910,\n    booktitle = {European NanoSafety Cluster Compendium 2016},\n    citeulike-article-id = {14119910},\n    comment = {\"Figure 1 shows the\r\ngrowing use of the eNanoMapper ontology, which fills the gap on\r\na community language.\"},\n    pages = {217--219},\n    posted-at = {2016-08-22 14:15:39},\n    priority = {2},\n    publisher = {NanoSafety Cluster},\n    title = {Working Group 4 -Databases},\n    year = {2016}\n}"
+    input: |-
+      @inbook{citeulike:14119910,
+          booktitle = {European NanoSafety Cluster Compendium 2016},
+          citeulike-article-id = {14119910},
+          comment = {"Figure 1 shows the
+      growing use of the eNanoMapper ontology, which fills the gap on
+      a community language."},
+          pages = {217--219},
+          posted-at = {2016-08-22 14:15:39},
+          priority = {2},
+          publisher = {NanoSafety Cluster},
+          title = {Working Group 4 -Databases},
+          year = {2016}
+      }
     key: citeulike:14119910
     mode:
       booktitle: title
@@ -56679,7 +56787,10 @@ entries:
     verbatim:
       booktitle: European NanoSafety Cluster Compendium 2016
       citeulike-article-id: '14119910'
-      comment: "\"Figure 1 shows the\r\ngrowing use of the eNanoMapper ontology, which fills the gap on\r\na community language.\""
+      comment: |-
+        "Figure 1 shows the
+        growing use of the eNanoMapper ontology, which fills the gap on
+        a community language."
       pages: 217--219
       posted-at: '2016-08-22 14:15:39'
       priority: '2'
@@ -56690,10 +56801,9 @@ entries:
       booktitle: European NanoSafety cluster compendium 2016
       citeulike-article-id: '14119905'
       comment: >-
-        "Open Workshop on ontology Basel Feb 10th 2016 organised
-        by<p>eNanoMapper, with sessions on Release, Environmental and<p>Human
-        Exposure assessment delivered by GUIDEnano,<p>NanoFASE, SUN and NANoREG,
-        respectively."
+        "Open Workshop on ontology Basel Feb 10th 2016 organised by eNanoMapper,
+        with sessions on Release, Environmental and Human Exposure assessment
+        delivered by GUIDEnano, NanoFASE, SUN and NANoREG, respectively."
       pages: 213–216
       posted-at: '2016-08-22 14:09:40'
       priority: '2'
@@ -56701,7 +56811,21 @@ entries:
         - NanoSafety Cluster
       title: Wg3 - exposure
       year: '2016'
-    input: "@inbook{citeulike:14119905,\n    booktitle = {European NanoSafety Cluster Compendium 2016},\n    citeulike-article-id = {14119905},\n    comment = {\"Open Workshop on ontology Basel Feb 10th 2016 organised by\r\neNanoMapper, with sessions on Release, Environmental and\r\nHuman Exposure assessment delivered by GUIDEnano,\r\nNanoFASE, SUN and NANoREG, respectively.\"},\n    pages = {213--216},\n    posted-at = {2016-08-22 14:09:40},\n    priority = {2},\n    publisher = {NanoSafety Cluster},\n    title = {WG3 - EXPOSURE},\n    year = {2016}\n}"
+    input: |-
+      @inbook{citeulike:14119905,
+          booktitle = {European NanoSafety Cluster Compendium 2016},
+          citeulike-article-id = {14119905},
+          comment = {"Open Workshop on ontology Basel Feb 10th 2016 organised by
+      eNanoMapper, with sessions on Release, Environmental and
+      Human Exposure assessment delivered by GUIDEnano,
+      NanoFASE, SUN and NANoREG, respectively."},
+          pages = {213--216},
+          posted-at = {2016-08-22 14:09:40},
+          priority = {2},
+          publisher = {NanoSafety Cluster},
+          title = {WG3 - EXPOSURE},
+          year = {2016}
+      }
     key: citeulike:14119905
     mode:
       booktitle: title
@@ -56717,7 +56841,11 @@ entries:
     verbatim:
       booktitle: European NanoSafety Cluster Compendium 2016
       citeulike-article-id: '14119905'
-      comment: "\"Open Workshop on ontology Basel Feb 10th 2016 organised by\r\neNanoMapper, with sessions on Release, Environmental and\r\nHuman Exposure assessment delivered by GUIDEnano,\r\nNanoFASE, SUN and NANoREG, respectively.\""
+      comment: |-
+        "Open Workshop on ontology Basel Feb 10th 2016 organised by
+        eNanoMapper, with sessions on Release, Environmental and
+        Human Exposure assessment delivered by GUIDEnano,
+        NanoFASE, SUN and NANoREG, respectively."
       pages: 213--216
       posted-at: '2016-08-22 14:09:40'
       priority: '2'
@@ -56728,11 +56856,11 @@ entries:
       booktitle: European NanoSafety cluster compendium 2016
       citeulike-article-id: '14119904'
       comment: >-
-        "In the context of WG1, NanoDefine hosted the 2nd NSC Synergy<p>Workshop
-        in Brussels on 2nd February 2016. The event was<p>attended by experts
-        from a number of EU projects in addition to<p>NanoDefine, including
-        NANoREG, NanoSolutions, SUN,<p>GUIDEnano, NanoMILE, eNanoMapper,
-        NanoMag, NanoDetector<p>and NanoValid."
+        "In the context of WG1, NanoDefine hosted the 2nd NSC Synergy Workshop
+        in Brussels on 2nd February 2016. The event was attended by experts from
+        a number of EU projects in addition to NanoDefine, including NANoREG,
+        NanoSolutions, SUN, GUIDEnano, NanoMILE, eNanoMapper, NanoMag,
+        NanoDetector and NanoValid."
       pages: 205–208
       posted-at: '2016-08-22 14:08:23'
       priority: '2'
@@ -56740,7 +56868,23 @@ entries:
         - NanoSafety Cluster
       title: 'Working group number: 1 - working group name: Materials'
       year: '2016'
-    input: "@inbook{citeulike:14119904,\n    booktitle = {European NanoSafety Cluster Compendium 2016},\n    citeulike-article-id = {14119904},\n    comment = {\"In the context of WG1, NanoDefine hosted the 2nd NSC Synergy\r\nWorkshop in Brussels on 2nd February 2016. The event was\r\nattended by experts from a number of EU projects in addition to\r\nNanoDefine, including NANoREG, NanoSolutions, SUN,\r\nGUIDEnano, NanoMILE, eNanoMapper, NanoMag, NanoDetector\r\nand NanoValid.\"},\n    pages = {205--208},\n    posted-at = {2016-08-22 14:08:23},\n    priority = {2},\n    publisher = {NanoSafety Cluster},\n    title = {Working Group Number: 1 - Working Group Name: Materials},\n    year = {2016}\n}"
+    input: |-
+      @inbook{citeulike:14119904,
+          booktitle = {European NanoSafety Cluster Compendium 2016},
+          citeulike-article-id = {14119904},
+          comment = {"In the context of WG1, NanoDefine hosted the 2nd NSC Synergy
+      Workshop in Brussels on 2nd February 2016. The event was
+      attended by experts from a number of EU projects in addition to
+      NanoDefine, including NANoREG, NanoSolutions, SUN,
+      GUIDEnano, NanoMILE, eNanoMapper, NanoMag, NanoDetector
+      and NanoValid."},
+          pages = {205--208},
+          posted-at = {2016-08-22 14:08:23},
+          priority = {2},
+          publisher = {NanoSafety Cluster},
+          title = {Working Group Number: 1 - Working Group Name: Materials},
+          year = {2016}
+      }
     key: citeulike:14119904
     mode:
       booktitle: title
@@ -56756,7 +56900,13 @@ entries:
     verbatim:
       booktitle: European NanoSafety Cluster Compendium 2016
       citeulike-article-id: '14119904'
-      comment: "\"In the context of WG1, NanoDefine hosted the 2nd NSC Synergy\r\nWorkshop in Brussels on 2nd February 2016. The event was\r\nattended by experts from a number of EU projects in addition to\r\nNanoDefine, including NANoREG, NanoSolutions, SUN,\r\nGUIDEnano, NanoMILE, eNanoMapper, NanoMag, NanoDetector\r\nand NanoValid.\""
+      comment: |-
+        "In the context of WG1, NanoDefine hosted the 2nd NSC Synergy
+        Workshop in Brussels on 2nd February 2016. The event was
+        attended by experts from a number of EU projects in addition to
+        NanoDefine, including NANoREG, NanoSolutions, SUN,
+        GUIDEnano, NanoMILE, eNanoMapper, NanoMag, NanoDetector
+        and NanoValid."
       pages: 205--208
       posted-at: '2016-08-22 14:08:23'
       priority: '2'
@@ -56809,15 +56959,14 @@ entries:
       citeulike-article-id: '14119840'
       comment: >-
         "eNanoMapper (FP7)<p>NanoMILE is working with eNanoMapper in temrs of
-        developing<p>the ontology for MNMs ageing, MNMs coatings etc., as well
-        as<p>supporting the development of the database and
-        its<p>sustainability. NanoMILE gave a stimulus presentiaton at
-        the<p>eNanoMapper databases workshop in Brussles in January 2016,<p>and
-        hosted a joint meeting with eNanoMapper team members<p>as part of the
-        M36 meeting in Edinburgh. UoB and<p>eNanoMapper partner have jointly
-        developed a starting<p>communities bid for a research infrastructure
-        (submitted April<p>2016) as well as for an e-infrastructure (1 stage
-        proposal,<p>submiited April 2016)."
+        developing the ontology for MNMs ageing, MNMs coatings etc., as well as
+        supporting the development of the database and its sustainability.
+        NanoMILE gave a stimulus presentiaton at the eNanoMapper databases
+        workshop in Brussles in January 2016, and hosted a joint meeting with
+        eNanoMapper team members as part of the M36 meeting in Edinburgh. UoB
+        and eNanoMapper partner have jointly developed a starting communities
+        bid for a research infrastructure (submitted April 2016) as well as for
+        an e-infrastructure (1 stage proposal, submiited April 2016)."
       pages: 96–105
       posted-at: '2016-08-22 12:00:35'
       priority: '2'
@@ -56828,7 +56977,32 @@ entries:
         living systems and the environment: a universal framework for safe
         nanotechnology
       year: '2016'
-    input: "@inbook{citeulike:14119840,\n    booktitle = {European NanoSafety Cluster Compendium 2016},\n    citeulike-article-id = {14119840},\n    comment = {\"eNanoMapper (FP7)\r\n\r\nNanoMILE is working with eNanoMapper in temrs of developing\r\nthe ontology for MNMs ageing, MNMs coatings etc., as well as\r\nsupporting the development of the database and its\r\nsustainability. NanoMILE gave a stimulus presentiaton at the\r\neNanoMapper databases workshop in Brussles in January 2016,\r\nand hosted a joint meeting with eNanoMapper team members\r\nas part of the M36 meeting in Edinburgh. UoB and\r\neNanoMapper partner have jointly developed a starting\r\ncommunities bid for a research infrastructure (submitted April\r\n2016) as well as for an e-infrastructure (1 stage proposal,\r\nsubmiited April 2016).\"},\n    pages = {96--105},\n    posted-at = {2016-08-22 12:00:35},\n    priority = {2},\n    publisher = {NanoSafety Cluster},\n    title = {NanoMILE - Engineered nanomaterial mechanisms of interactions\nwith living systems and the environment: a universal\nframework for safe nanotechnology},\n    year = {2016}\n}"
+    input: |-
+      @inbook{citeulike:14119840,
+          booktitle = {European NanoSafety Cluster Compendium 2016},
+          citeulike-article-id = {14119840},
+          comment = {"eNanoMapper (FP7)
+
+      NanoMILE is working with eNanoMapper in temrs of developing
+      the ontology for MNMs ageing, MNMs coatings etc., as well as
+      supporting the development of the database and its
+      sustainability. NanoMILE gave a stimulus presentiaton at the
+      eNanoMapper databases workshop in Brussles in January 2016,
+      and hosted a joint meeting with eNanoMapper team members
+      as part of the M36 meeting in Edinburgh. UoB and
+      eNanoMapper partner have jointly developed a starting
+      communities bid for a research infrastructure (submitted April
+      2016) as well as for an e-infrastructure (1 stage proposal,
+      submiited April 2016)."},
+          pages = {96--105},
+          posted-at = {2016-08-22 12:00:35},
+          priority = {2},
+          publisher = {NanoSafety Cluster},
+          title = {NanoMILE - Engineered nanomaterial mechanisms of interactions
+      with living systems and the environment: a universal
+      framework for safe nanotechnology},
+          year = {2016}
+      }
     key: citeulike:14119840
     mode:
       booktitle: title
@@ -56844,7 +57018,20 @@ entries:
     verbatim:
       booktitle: European NanoSafety Cluster Compendium 2016
       citeulike-article-id: '14119840'
-      comment: "\"eNanoMapper (FP7)\r\n\r\nNanoMILE is working with eNanoMapper in temrs of developing\r\nthe ontology for MNMs ageing, MNMs coatings etc., as well as\r\nsupporting the development of the database and its\r\nsustainability. NanoMILE gave a stimulus presentiaton at the\r\neNanoMapper databases workshop in Brussles in January 2016,\r\nand hosted a joint meeting with eNanoMapper team members\r\nas part of the M36 meeting in Edinburgh. UoB and\r\neNanoMapper partner have jointly developed a starting\r\ncommunities bid for a research infrastructure (submitted April\r\n2016) as well as for an e-infrastructure (1 stage proposal,\r\nsubmiited April 2016).\""
+      comment: |-
+        "eNanoMapper (FP7)
+
+        NanoMILE is working with eNanoMapper in temrs of developing
+        the ontology for MNMs ageing, MNMs coatings etc., as well as
+        supporting the development of the database and its
+        sustainability. NanoMILE gave a stimulus presentiaton at the
+        eNanoMapper databases workshop in Brussles in January 2016,
+        and hosted a joint meeting with eNanoMapper team members
+        as part of the M36 meeting in Edinburgh. UoB and
+        eNanoMapper partner have jointly developed a starting
+        communities bid for a research infrastructure (submitted April
+        2016) as well as for an e-infrastructure (1 stage proposal,
+        submiited April 2016)."
       pages: 96--105
       posted-at: '2016-08-22 12:00:35'
       priority: '2'
@@ -56858,7 +57045,7 @@ entries:
       booktitle: European NanoSafety cluster compendium 2016
       citeulike-article-id: '14119838'
       comment: >-
-        "The ProSafe activities are strongly interlinked<p>with the NANoREG
+        "The ProSafe activities are strongly interlinked with the NANoREG
         project and eNanoMapper project."
       pages: 53–56
       posted-at: '2016-08-22 11:57:15'
@@ -56867,7 +57054,19 @@ entries:
         - NanoSafety Cluster
       title: ProSafe - promoting the implementation of safe by design
       year: '2016'
-    input: "@inbook{citeulike:14119838,\n    booktitle = {European NanoSafety Cluster Compendium 2016},\n    citeulike-article-id = {14119838},\n    comment = {\"The ProSafe activities are strongly interlinked\r\nwith the NANoREG project and eNanoMapper project.\"},\n    pages = {53--56},\n    posted-at = {2016-08-22 11:57:15},\n    priority = {2},\n    publisher = {NanoSafety Cluster},\n    title = {ProSafe - Promoting the Implementation of Safe by Design},\n    year = {2016}\n}"
+    input: |-
+      @inbook{citeulike:14119838,
+          booktitle = {European NanoSafety Cluster Compendium 2016},
+          citeulike-article-id = {14119838},
+          comment = {"The ProSafe activities are strongly interlinked
+      with the NANoREG project and eNanoMapper project."},
+          pages = {53--56},
+          posted-at = {2016-08-22 11:57:15},
+          priority = {2},
+          publisher = {NanoSafety Cluster},
+          title = {ProSafe - Promoting the Implementation of Safe by Design},
+          year = {2016}
+      }
     key: citeulike:14119838
     mode:
       booktitle: title
@@ -56883,7 +57082,9 @@ entries:
     verbatim:
       booktitle: European NanoSafety Cluster Compendium 2016
       citeulike-article-id: '14119838'
-      comment: "\"The ProSafe activities are strongly interlinked\r\nwith the NANoREG project and eNanoMapper project.\""
+      comment: |-
+        "The ProSafe activities are strongly interlinked
+        with the NANoREG project and eNanoMapper project."
       pages: 53--56
       posted-at: '2016-08-22 11:57:15'
       priority: '2'
@@ -56895,8 +57096,8 @@ entries:
       citeulike-article-id: '14119836'
       citeulike-linkout-0: http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html
       comment: >-
-        "The experimental results will be presented in the ISA-TAB-Nano<p>format
-        and made available to the community using the framework<p>provided by EU
+        "The experimental results will be presented in the ISA-TAB-Nano format
+        and made available to the community using the framework provided by EU
         FP7 eNanoMapper project."
       howpublished: http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html
       pages: 21–25
@@ -56907,7 +57108,23 @@ entries:
       title: SmartNanoTox - smart tools for gauging nano hazards
       url: http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html
       year: '2016'
-    input: "@inbook{citeulike:14119836,\n    booktitle = {European NanoSafety Cluster Compendium 2016},\n    citeulike-article-id = {14119836},\n    citeulike-linkout-0 = {http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html},\n    comment = {\"The experimental results will be presented in the ISA-TAB-Nano\r\nformat and made available to the community using the framework\r\nprovided by EU FP7 eNanoMapper project.\"},\n    howpublished = {http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html},\n    pages = {21--25},\n    posted-at = {2016-08-22 11:52:57},\n    priority = {2},\n    publisher = {NanoSafety Cluster},\n    title = {SmartNanoTox - Smart Tools for Gauging Nano Hazards},\n    url = {http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html},\n    year = {2016}\n}"
+    input: |-
+      @inbook{citeulike:14119836,
+          booktitle = {European NanoSafety Cluster Compendium 2016},
+          citeulike-article-id = {14119836},
+          citeulike-linkout-0 = {http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html},
+          comment = {"The experimental results will be presented in the ISA-TAB-Nano
+      format and made available to the community using the framework
+      provided by EU FP7 eNanoMapper project."},
+          howpublished = {http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html},
+          pages = {21--25},
+          posted-at = {2016-08-22 11:52:57},
+          priority = {2},
+          publisher = {NanoSafety Cluster},
+          title = {SmartNanoTox - Smart Tools for Gauging Nano Hazards},
+          url = {http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html},
+          year = {2016}
+      }
     key: citeulike:14119836
     mode:
       booktitle: title
@@ -56927,7 +57144,10 @@ entries:
       booktitle: European NanoSafety Cluster Compendium 2016
       citeulike-article-id: '14119836'
       citeulike-linkout-0: http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html
-      comment: "\"The experimental results will be presented in the ISA-TAB-Nano\r\nformat and made available to the community using the framework\r\nprovided by EU FP7 eNanoMapper project.\""
+      comment: |-
+        "The experimental results will be presented in the ISA-TAB-Nano
+        format and made available to the community using the framework
+        provided by EU FP7 eNanoMapper project."
       howpublished: http://www.nanosafetycluster.eu/home/european-nanosafety-cluster-compendium.html
       pages: 21--25
       posted-at: '2016-08-22 11:52:57'
@@ -208741,7 +208961,7 @@ entries:
         - oxygen
       posted-at: '2013-12-28 17:21:36'
       priority: '2'
-      title: Chemische Abhandlung von der Luft und dem Feuer
+      title: Chemische abhandlung von der luft und dem feuer
       year: '1777'
     input: |-
       @book{scheele1777chemische,
@@ -314819,7 +315039,33 @@ entries:
       url: http://dx.doi.org/10.1007/s13361-010-0034-3
       volume: '22'
       year: '2011'
-    input: "@article{citeulike:9237839,\n    abstract = {Aa aaaa aaaaa, aa aaaaaaa aa aa aaaaaaaaaaaa aa aaaaaaaa aaaaa aa aaa aaaaaaaa aaaaaaaaaa. Aa aaaaa aa aaaaa aaaaa aa aaaaaaaaa aa  aaaaa aaaaaaaa.  Aaaaaaaa Aaaaaaaaa Aaaaaaa (AAA) Aaaaaaaa aa a aaaaaaaaaaaa aaaa aaaaaa aa aaaaa aaaaaaaaaa aa aa aaaaaaaa aaaa 00 aaaaaaa aaaaaaa. Aaaaaaaa aaaa aaaaaaaaaaaa aaa aa aaaa aa aaaaa aaa AAA Aaaaaaaa aa aaaaaa aaaaaaaaa aaaaaaaa aa aaaaaaa aaaaaaaaa aaaaaaa. Aaaaaaaaa aaa aaaaaaaa aa aaa aaa-aaaaa aaaaaaa aa AaaAaaaaa aa aaa aaaaaaaaa aaaaaaaa aaaa aaaaaaaaa aaaaaaaa aaa aaaaaaaaa. Aaaaaaa, aa a aaaaaaaaaa aaaaaaaaa aaaaaaa aaaaaa aa aaaaaaaaaaa, aaaaaaaaa aaa aaaaaaaa aaaa AAA Aaaaaaa aa aaaaaaa aaaaaaaaa aaaaaaa aa a aaaaaa aaaaaaaaaaa. Aaa aaaaaaa aaaa aaaaaa aaaaaaaa aaa aaaaaaa aa aaaaaaaaa aaa aaaaaa aa aaaaaaaaaa aaaaaaaaaa aa aaaaaaa aaaaaa aaaaaaa aa aaaaaaaaaa aaaaaaa. Aaaaa aaaaaaaaaa aaaa aaaaa aa aa aaaaaaaaaa aa aaaaaaaaaaa  aaaaa aaaaaaaa  aaaaa aa AA-AA aaa aaaa AA-AA aaaaaaaa aa aaa aaaaaaaaaa. Aa aaaaaaaa, aaaa aaaa aaaaaaaaaaaa aa aaa aaaaaaaaaaaaaa aa a aaaaaaa aa aaaaaaaaa aa aaaaaaaa aa aaaaaa.},\n    author = {Little, James and Cleven, Curtis and Brown, Stacy},\n    citeulike-article-id = {9237839},\n    citeulike-linkout-0 = {http://dx.doi.org/10.1007/s13361-010-0034-3},\n    citeulike-linkout-1 = {http://www.springerlink.com/content/q5nm4m7431w85t03},\n    comment = {\"In many cases, an unknown to an investigator is actually known in the chemical literature. We refer to these types of compounds as known unknowns. Chemical Abstracts Service (CAS) Registry is a particularly good source of these substances as it contains over 54 million entries.\"\r\n\r\nMmmm... 54M substances, yes, but MS is not measuring substances, it is measuring chemical compounds.},\n    day = {1},\n    doi = {10.1007/s13361-010-0034-3},\n    issn = {1044-0305},\n    journal = {Journal of The American Society for Mass Spectrometry},\n    keywords = {metabolomics},\n    month = feb,\n    number = {2},\n    pages = {348--359},\n    posted-at = {2011-05-01 14:06:35},\n    priority = {2},\n    publisher = {Springer New York},\n    title = {Identification of  ” Known Unknowns” Utilizing Accurate Mass Data and Chemical Abstracts Service Databases},\n    url = {http://dx.doi.org/10.1007/s13361-010-0034-3},\n    volume = {22},\n    year = {2011}\n}"
+    input: >-
+      @article{citeulike:9237839,
+          abstract = {Aa aaaa aaaaa, aa aaaaaaa aa aa aaaaaaaaaaaa aa aaaaaaaa aaaaa aa aaa aaaaaaaa aaaaaaaaaa. Aa aaaaa aa aaaaa aaaaa aa aaaaaaaaa aa  aaaaa aaaaaaaa.  Aaaaaaaa Aaaaaaaaa Aaaaaaa (AAA) Aaaaaaaa aa a aaaaaaaaaaaa aaaa aaaaaa aa aaaaa aaaaaaaaaa aa aa aaaaaaaa aaaa 00 aaaaaaa aaaaaaa. Aaaaaaaa aaaa aaaaaaaaaaaa aaa aa aaaa aa aaaaa aaa AAA Aaaaaaaa aa aaaaaa aaaaaaaaa aaaaaaaa aa aaaaaaa aaaaaaaaa aaaaaaa. Aaaaaaaaa aaa aaaaaaaa aa aaa aaa-aaaaa aaaaaaa aa AaaAaaaaa aa aaa aaaaaaaaa aaaaaaaa aaaa aaaaaaaaa aaaaaaaa aaa aaaaaaaaa. Aaaaaaa, aa a aaaaaaaaaa aaaaaaaaa aaaaaaa aaaaaa aa aaaaaaaaaaa, aaaaaaaaa aaa aaaaaaaa aaaa AAA Aaaaaaa aa aaaaaaa aaaaaaaaa aaaaaaa aa a aaaaaa aaaaaaaaaaa. Aaa aaaaaaa aaaa aaaaaa aaaaaaaa aaa aaaaaaa aa aaaaaaaaa aaa aaaaaa aa aaaaaaaaaa aaaaaaaaaa aa aaaaaaa aaaaaa aaaaaaa aa aaaaaaaaaa aaaaaaa. Aaaaa aaaaaaaaaa aaaa aaaaa aa aa aaaaaaaaaa aa aaaaaaaaaaa  aaaaa aaaaaaaa  aaaaa aa AA-AA aaa aaaa AA-AA aaaaaaaa aa aaa aaaaaaaaaa. Aa aaaaaaaa, aaaa aaaa aaaaaaaaaaaa aa aaa aaaaaaaaaaaaaa aa a aaaaaaa aa aaaaaaaaa aa aaaaaaaa aa aaaaaa.},
+          author = {Little, James and Cleven, Curtis and Brown, Stacy},
+          citeulike-article-id = {9237839},
+          citeulike-linkout-0 = {http://dx.doi.org/10.1007/s13361-010-0034-3},
+          citeulike-linkout-1 = {http://www.springerlink.com/content/q5nm4m7431w85t03},
+          comment = {"In many cases, an unknown to an investigator is actually known in the chemical literature. We refer to these types of compounds as known unknowns. Chemical Abstracts Service (CAS) Registry is a particularly good source of these substances as it contains over 54 million entries."
+
+      Mmmm... 54M substances, yes, but MS is not measuring substances, it is
+      measuring chemical compounds.},
+          day = {1},
+          doi = {10.1007/s13361-010-0034-3},
+          issn = {1044-0305},
+          journal = {Journal of The American Society for Mass Spectrometry},
+          keywords = {metabolomics},
+          month = feb,
+          number = {2},
+          pages = {348--359},
+          posted-at = {2011-05-01 14:06:35},
+          priority = {2},
+          publisher = {Springer New York},
+          title = {Identification of  ” Known Unknowns” Utilizing Accurate Mass Data and Chemical Abstracts Service Databases},
+          url = {http://dx.doi.org/10.1007/s13361-010-0034-3},
+          volume = {22},
+          year = {2011}
+      }
     key: citeulike:9237839
     mode:
       abstract: literal
@@ -314866,7 +315112,15 @@ entries:
       citeulike-article-id: '9237839'
       citeulike-linkout-0: http://dx.doi.org/10.1007/s13361-010-0034-3
       citeulike-linkout-1: http://www.springerlink.com/content/q5nm4m7431w85t03
-      comment: "\"In many cases, an unknown to an investigator is actually known in the chemical literature. We refer to these types of compounds as known unknowns. Chemical Abstracts Service (CAS) Registry is a particularly good source of these substances as it contains over 54 million entries.\"\r\n\r\nMmmm... 54M substances, yes, but MS is not measuring substances, it is measuring chemical compounds."
+      comment: >-
+        "In many cases, an unknown to an investigator is actually known in the
+        chemical literature. We refer to these types of compounds as known
+        unknowns. Chemical Abstracts Service (CAS) Registry is a particularly
+        good source of these substances as it contains over 54 million entries."
+
+
+        Mmmm... 54M substances, yes, but MS is not measuring substances, it is
+        measuring chemical compounds.
       day: '1'
       doi: 10.1007/s13361-010-0034-3
       issn: 1044-0305

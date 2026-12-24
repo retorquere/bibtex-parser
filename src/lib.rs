@@ -74,6 +74,7 @@ impl Transform {
 
   /// Convert input to NFC LaTeX and return required packages, including supplied packages.
   pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
+    let source = source.replace('\r', "");
     let transform = if options.creator { &self.creator } else { &self.text };
     // Creator input is a person or organization name, never a title to be title-cased.
     if options.creator {
@@ -92,10 +93,10 @@ impl Transform {
         preservecontrolsequencespacers: options.control_sequence_spacers,
         ..unicode_to_latex::TranslateOptions::default()
       });
-      let latex = translation.tolatex(source);
+      let latex = translation.tolatex(&source);
       LatexOutput { latex, packages: translation.packages.into_iter().collect() }
     } else {
-      let source = html_to_latex::replace_quotes(source, &self.config.quotes)?;
+      let source = html_to_latex::replace_quotes(&source, &self.config.quotes)?;
       html_to_latex::convert(&source, &self.config, &options, transform)?
     };
     let mut packages: indexmap::IndexSet<String> = options.packages.into_iter().collect();
@@ -188,9 +189,6 @@ fn decode_jabref(input: &str, separator: char) -> Vec<String> {
         if let Some(escaped) = chars.next() {
           records[0].push(escaped);
         }
-      }
-      '\r' if chars.peek() == Some(&'\n') => {
-        chars.next();
       }
       '\n' => {}
       ch if ch == separator => records.insert(0, String::new()),
@@ -615,7 +613,7 @@ impl Parser {
     let mut defaults = default_strings();
     defaults.extend(strings.into_iter().map(|(key, value)| (key.to_uppercase(), value)));
     Self {
-      chars: input.chars().collect(),
+      chars: input.chars().filter(|&c| c != '\r').collect(),
       pos: 0,
       parsing: String::new(),
       library: Library::default(),
@@ -655,7 +653,7 @@ impl Parser {
   /// Skip BibTeX whitespace and percent-to-end-of-line comments.
   fn skip_whitespace(&mut self) {
     while let Some(ch) = self.chars.get(self.pos).copied() {
-      if matches!(ch, ' ' | '\t' | '\r' | '\n') {
+      if matches!(ch, ' ' | '\t' | '\n') {
         self.pos += 1;
       }
       else if ch == '%' {
@@ -2038,7 +2036,7 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 /// terminal punctuation followed by whitespace. Greek letters, recognized dotted acronyms,
 /// standalone lowercase `v`, and mixed-case words otherwise retain their source spelling.
 pub fn to_title_case(input: &str) -> String {
-  tex::title_case(input)
+  tex::title_case(&input.replace('\r', ""))
 }
 
 /// Parse and render LaTeX text as if it were a literal field value, converting TeX to Unicode.
@@ -2064,8 +2062,9 @@ pub fn to_title_case(input: &str) -> String {
 /// assert_eq!(latex2unicode("\\textbf{bold}"), "<b>bold</b>");
 /// ```
 pub fn latex2unicode(input: &str) -> String {
+  let input = input.replace('\r', "");
   let mut renderer = tex::LibraryRenderer::new(None, false, tex::CaseProtection::default());
-  tex::finalize_markup(renderer.render(input, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim(), true)
+  tex::finalize_markup(renderer.render(&input, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim(), true)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -2114,6 +2113,7 @@ mod wasm_bindings {
   /// Tokenize input text and return its recognized tokens.
   #[wasm_bindgen(js_name = tokenize)]
   pub fn tokenize_js(input: &str) -> Result<JsValue, JsValue> {
+    let input = input.replace('\r', "");
     let characters: Vec<_> = input.chars().collect();
     let tokens: Vec<_> = tokenize_title(&characters, false)
       .into_iter()
@@ -2163,12 +2163,13 @@ mod wasm_bindings {
   /// Reject removed sub-sentence options rather than silently ignoring them.
   #[wasm_bindgen(js_name = toSentenceCase)]
   pub fn to_sentence_case_js(input: &str, options: Option<JsValue>) -> Result<String, JsValue> {
+    let input = input.replace('\r', "");
     let options = options.map(|value| serde_wasm_bindgen::from_value::<HashMap<String, bool>>(value).map_err(|error| JsValue::from_str(&error.to_string()))).transpose()?.unwrap_or_default();
     if options.contains_key("subSentenceCapitalization") {
       return Err(JsValue::from_str("subSentenceCapitalization is no longer supported"));
     }
     Ok(super::tex::sentence_case_with_options(
-      input,
+      &input,
       options.get("guess").copied().unwrap_or(false),
       options.get("preserveQuoted").copied().unwrap_or(true),
     ))
@@ -2184,7 +2185,21 @@ mod wasm_bindings {
 // --- Tests ---
 #[cfg(test)]
 mod tests {
-  use super::{FieldValue, Options, ParsedLibrary, field_mode, parse, parse_verbatim, reparse_with_options};
+  use super::{FieldValue, Options, ParsedLibrary, Transform, TransformConfig, TransformOptions, field_mode, parse, parse_verbatim, reparse_with_options};
+
+  /// Ensure public parsing and conversion inputs drop carriage returns before internal processing.
+  #[test]
+  fn public_text_entry_points_remove_carriage_returns() {
+    let raw = parse_verbatim("@article{k,title={a\rb}}", Options::default());
+    assert_eq!(raw.entries[0].input, "@article{k,title={ab}}");
+
+    let transform = Transform::new(TransformConfig::default()).unwrap();
+    let options = TransformOptions::default();
+    let expected = transform.tolatex("ab", options.clone()).unwrap().latex;
+    assert_eq!(transform.tolatex("a\rb", options).unwrap().latex, expected);
+    assert_eq!(super::to_title_case("a\rb"), super::to_title_case("ab"));
+    assert_eq!(super::latex2unicode("a\rb"), super::latex2unicode("ab"));
+  }
 
   /// Parse a fixture with default options and fail immediately on recoverable parse errors.
   fn fixture(source: &str) -> ParsedLibrary {
@@ -2656,7 +2671,7 @@ mod tests {
     assert_eq!(super::tex::render(r"\textbf abc", "literal"), "<b>a</b>bc");
     assert_eq!(super::tex::render(r"\LaTeX", "literal"), "LᴬT<sub>E</sub>X");
     assert_eq!(super::tex::render(r"a\par~\par b", "richtext"), "a<p>b");
-    assert_eq!(super::tex::render("a\r\nb", "richtext"), "a<p>b");
+    assert_eq!(super::tex::render("a\nb", "richtext"), "a b");
     assert_eq!(super::tex::render(r"\url{http://example.org/\textbf{MiX}}", "literal"), r#"<a href="http://example.org/\textbf{MiX}">http://example.org/\textbf{MiX}</a>"#);
     assert_eq!(super::tex::render(r"dash -- em --- quotes ``quoted''", "literal"), "dash – em — quotes “quoted”");
     assert_eq!(super::tex::render(r"\mathrm{Roman}\rlap{over}\textsl{italic}\bar{abc}", "literal"), "Romanover<i>italic</i>a\u{0305}b\u{0305}c\u{0305}");

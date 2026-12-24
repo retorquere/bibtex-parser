@@ -277,14 +277,14 @@ fn needs_control_sequence_separator(text: &str) -> bool {
 
 /// Identify line terminators that must remain separate from adjacent combining marks.
 fn is_line_terminator(character: char) -> bool {
-  matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+  matches!(character, '\n' | '\u{2028}' | '\u{2029}')
 }
 
 /// Preserve an accent's argument group or control word inside an additional group.
 fn grouped_accent(text: &str) -> bool {
   // Original regex: /^\\[`\'^~"=.](?:\{.*\}|\\[a-z]+)$/i
   static GROUPED_ACCENT: OnceLock<Regex> = OnceLock::new();
-  GROUPED_ACCENT.get_or_init(|| Regex::new(r#"^\\[`'^~"=.](?:\{[^\r\n\u{2028}\u{2029}]*\}|\\[A-Za-z]+)$"#).expect("grouped accent pattern is valid")).is_match(text)
+  GROUPED_ACCENT.get_or_init(|| Regex::new(r#"^\\[`'^~"=.](?:\{[^\n\u{2028}\u{2029}]*\}|\\[A-Za-z]+)$"#).expect("grouped accent pattern is valid")).is_match(text)
 }
 
 /// Identify the creator forms that must count as one BibTeX character.
@@ -308,12 +308,13 @@ fn needs_creator_bracing(text: &str) -> bool {
 /// be a genuine argument to a multi-argument control sequence.
 #[wasm_bindgen]
 pub fn replace_control_sequence_spacers(latex: &str) -> String {
+  let latex = latex.replace('\r', "");
   static BEFORE_WHITESPACE: OnceLock<Regex> = OnceLock::new();
   static BEFORE_TEXT: OnceLock<Regex> = OnceLock::new();
   static REMAINING: OnceLock<Regex> = OnceLock::new();
   // Keep the passes ordered: grouping whitespace first makes the legacy whitespace-separator
   // replacement unreachable, and adjacent markers must see the braces inserted by this pass.
-  let grouped = BEFORE_WHITESPACE.get_or_init(|| Regex::new(r"\x00(\s)").expect("whitespace spacer pattern is valid")).replace_all(latex, "{}$1");
+  let grouped = BEFORE_WHITESPACE.get_or_init(|| Regex::new(r"\x00(\s)").expect("whitespace spacer pattern is valid")).replace_all(&latex, "{}$1");
   let separated = BEFORE_TEXT.get_or_init(|| Regex::new(r"\x00([^;.,!?${}_^\\/])").expect("text spacer pattern is valid")).replace_all(&grouped, " $1");
   REMAINING.get_or_init(|| Regex::new(r"\x00").expect("spacer pattern is valid")).replace_all(&separated, "").into_owned()
 }
@@ -341,7 +342,7 @@ fn chars(text: &str) -> impl Iterator<Item = Char<'_>> {
   static CHARS: OnceLock<Regex> = OnceLock::new();
   // Line breaks must match before the combined alternative can use one as its base.
   let pattern = CHARS.get_or_init(|| {
-    Regex::new(r"(?<match>(?<linebreaks>[\r\n\x{2028}\x{2029}])|(?<tie>i\x{fe20}a\x{fe21})|(?<combined>(?<base>[^\p{M}])(?<cccs>\p{M}+))|(?<single>.))")
+    Regex::new(r"(?<match>(?<linebreaks>[\n\x{2028}\x{2029}])|(?<tie>i\x{fe20}a\x{fe21})|(?<combined>(?<base>[^\p{M}])(?<cccs>\p{M}+))|(?<single>.))")
       .expect("character pattern is valid")
   });
   pattern.captures_iter(text).map(|captures| {
@@ -1080,7 +1081,6 @@ mod tests {
       (ConversionMode::BibLaTeX, "K\u{0305}", "$\\overline K$"),
       (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
-      (ConversionMode::BibLaTeX, "a\r\nb\rc", "a\r\nb\rc"),
       (ConversionMode::BibLaTeXMinimal, "ñ", "ñ"),
       (ConversionMode::BibTeXMinimal, "+<=>`|", "+$<$=$>$`|"),
       (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+$<$=$>$`|"),
@@ -1452,6 +1452,7 @@ mod tests {
     assert_eq!(replace_control_sequence_spacers("\\S\0 next\0, x\0y\0"), "\\S{} next, x y");
     assert_eq!(replace_control_sequence_spacers("\0\u{feff}\0\u{0085}\0\0x"), " \u{feff}{}\u{0085} x");
     assert_eq!(replace_control_sequence_spacers("\0\0 "), "{} ");
+    assert_eq!(replace_control_sequence_spacers("a\r\nb\rc"), "a\nbc");
   }
 
   /// Merge classified braced and unbraced mappings, leaving other math expressions opaque.
@@ -1561,7 +1562,7 @@ mod tests {
     for text in ["\\~{e}", "\\'{e}", "\\~\\foo", "\\~{a{b}}"] {
       assert!(grouped_accent(text), "{text:?}");
     }
-    for text in ["\\x{e}", "\\~{e}tail", "\\~{e}\n", "\\~{e\nf}", "\\~{e\r}", "\\~{e\u{2028}f}", "\\~{e\u{2029}f}"] {
+    for text in ["\\x{e}", "\\~{e}tail", "\\~{e}\n", "\\~{e\nf}", "\\~{e\u{2028}f}", "\\~{e\u{2029}f}"] {
       assert!(!grouped_accent(text), "{text:?}");
     }
   }
@@ -1602,10 +1603,10 @@ mod tests {
   fn chars() {
     let tie = "i\u{fe20}a\u{fe21}";
     let combined = "e\u{0301}";
-    let input = format!("{tie}\u{0301}{combined}\n𝒜\u{0308}\r\u{2028}\u{2029}\0");
+    let input = format!("{tie}\u{0301}{combined}\n𝒜\u{0308}\u{2028}\u{2029}\0");
     let units: Vec<_> = super::chars(&input).collect();
 
-    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, "\u{0301}", combined, "\n", "𝒜\u{0308}", "\r", "\u{2028}", "\u{2029}", "\0"]);
+    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, "\u{0301}", combined, "\n", "𝒜\u{0308}", "\u{2028}", "\u{2029}", "\0"]);
     assert!(matches!(units[0], Char::Tie(_)));
     assert!(matches!(units[2], Char::Combined { base: "e", marks: "\u{0301}", .. }));
     assert!(matches!(units[3], Char::Single("\n")));

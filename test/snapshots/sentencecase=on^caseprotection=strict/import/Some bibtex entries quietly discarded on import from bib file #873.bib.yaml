@@ -22205,9 +22205,9 @@ entries:
         Francois F'elix Ingr,Olivier Despouys Propice-Plan: Toward a Unified
         Framework for Planning and Execution
       title: 'Propice-plan: Toward a unified framework for planning and execution'
-      url: >-
+      url: |-
         http://citeseer.ist.psu.edu/507370.html;
-        http://www.informatik.uni-ulm.de/ki/biundo/ECP-Papers/61-despouys.ps.gz
+                         http://www.informatik.uni-ulm.de/ki/biundo/ECP-Papers/61-despouys.ps.gz
       year: '1999'
     input: |-
       @Article{ingrand99:_propice_plan,
@@ -27271,9 +27271,9 @@ entries:
       oai: oai:CiteSeerPSU:525546
       rights: unrestricted
       title: Programming hierarchical task networks in the situation calculus
-      url: >-
+      url: |-
         http://citeseer.ist.psu.edu/525546.html;
-        http://www.cs.toronto.edu/cogrobo/Papers/htn-opw.ps
+                          http://www.cs.toronto.edu/cogrobo/Papers/htn-opw.ps
       year: '2002'
     input: "@Misc{Gabaldon:2002,\n  title =\t \"Programming Hierarchical Task Networks in the\n                  Situation Calculus\",\n  author =\t \"Alfredo Gabaldon\",\n  year =\t \"2002\",\n  month =\t jul # \"~11\",\n  abstract =\t \"Hierarchical Task Network (HTN) planning (Sacerdoti\n                  1974) is an approach to planning where\n                  problem-specific knowledge is used to remedy the\n                  computational intractability of classical\n                  planning. This knowledge is in the form of task\n                  decomposition directives, i.e. the planner is given\n                  a set of methods that tell it how a high-level task\n                  can be decomposed into lower-level tasks. The HTN\n                  planning problem consists in computing a sequence of\n                  primitive tasks that corresponds to performing the\n                  initial set of high-level tasks. Our purpose in this\n                  prthis paper is 1) to give an account of HTNplanning\n                  as high-level programming in the situation calculus\n                  (McCarthy 1963) based languages Golog/ConGolog\n                  (Levesque et al. 1997; De Giacomo, Lesperance, \\&\n                  Levesque 2000) and 2) to illustrate our approach\n                  with a ConGolog encoding of a logistics domain\n                  HTN-planning problem. The Golog/ConGolog languages\n                  have been extended to deal with explicit time,\n                  sensing actions, exogenous events, execution\n                  monitoring, incomplete knowledge of the initial\n                  state, stochastic actions and others. Thus the range\n                  of problems that can be tackled with this approach\n                  is potentially much larger. As an example, we\n                  modified the logistics domain encoding to execute\n                  on-line and deal with run-time exogenous delivery\n                  requests\",\n  note =\t {Appeared in the working notes of the AIPS workshop on On-Line\n                  Planning and Scheduling},\n  annote =\t \"Alfredo Gabaldon (Department of Computer Science;\n                  University of Toronto);\",\n  bibsource =\t \"OAI-PMH server at cs1.ist.psu.edu\",\n  language =\t \"en\",\n  oai =\t\t \"oai:CiteSeerPSU:525546\",\n  rights =\t \"unrestricted\",\n  URL =\t\t \"http://citeseer.ist.psu.edu/525546.html;\n                  http://www.cs.toronto.edu/cogrobo/Papers/htn-opw.ps\",\n}"
     key: Gabaldon:2002

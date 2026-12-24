@@ -355,14 +355,14 @@ impl Parser {
           let mut leading_whitespace = false;
           let mut sameline = nodes.last().is_some_and(|node| !matches!(node, Node::Parbreak(_)) && self.node_span(node).end.line == line);
           if let Some(Node::Whitespace(content, span)) = nodes.last() {
-            let whitespace_has_line_break = content.contains(['\n', '\r']);
+            let whitespace_has_line_break = content.contains('\n');
             comment_start = self.char_index(span.start.offset);
             leading_whitespace = !whitespace_has_line_break;
             sameline &= !whitespace_has_line_break;
             nodes.pop();
           }
           let content_start = self.position + 1;
-          while self.position < self.chars.len() && self.chars[self.position] != '\n' && self.chars[self.position] != '\r' {
+          while self.position < self.chars.len() && self.chars[self.position] != '\n' {
             self.position += 1;
           }
           let comment = self.chars[content_start..self.position].iter().collect();
@@ -377,17 +377,9 @@ impl Parser {
                 lookahead += 1;
                 line_ending_end = lookahead;
               }
-              '\r' => {
-                line_breaks += 1;
-                lookahead += 1;
-                if self.chars.get(lookahead) == Some(&'\n') {
-                  lookahead += 1;
-                }
-                line_ending_end = lookahead;
-              }
               _ => break,
             }
-            while lookahead < self.chars.len() && !matches!(self.chars[lookahead], '\n' | '\r') && self.chars[lookahead].is_whitespace() {
+            while lookahead < self.chars.len() && !matches!(self.chars[lookahead], '\n') && self.chars[lookahead].is_whitespace() {
               lookahead += 1;
             }
           }
@@ -407,17 +399,17 @@ impl Parser {
           }
         }
         // Keep non-ASCII spacing characters as text so rendering preserves their width.
-        ch if ch.is_ascii_whitespace() && !matches!(ch, '\n' | '\r') => {
+        ch if ch.is_ascii_whitespace() && !matches!(ch, '\n') => {
           self.flush_text(&mut nodes, &mut text, &mut text_start);
           let start = self.position;
           let mut whitespace = String::new();
-          while self.position < self.chars.len() && self.chars[self.position].is_ascii_whitespace() && !matches!(self.chars[self.position], '\n' | '\r') {
+          while self.position < self.chars.len() && self.chars[self.position].is_ascii_whitespace() && !matches!(self.chars[self.position], '\n') {
             whitespace.push(self.chars[self.position]);
             self.position += 1;
           }
           Self::push_whitespace(&mut nodes, whitespace, self.span(start, self.position));
         }
-        '\n' | '\r' => {
+        '\n' => {
           self.flush_text(&mut nodes, &mut text, &mut text_start);
           let start = self.position;
           let mut line_breaks = 0;
@@ -427,18 +419,9 @@ impl Parser {
                 line_breaks += 1;
                 self.position += 1;
               }
-              '\r' => {
-                line_breaks += 1;
-                self.position += 1;
-                if self.chars.get(self.position) == Some(&'\n') {
-                  // Count CR and LF separately, so a CRLF pair forms a paragraph break.
-                  line_breaks += 1;
-                  self.position += 1;
-                }
-              }
               _ => break,
             }
-            while self.position < self.chars.len() && !matches!(self.chars[self.position], '\n' | '\r') && self.chars[self.position].is_whitespace() {
+            while self.position < self.chars.len() && !matches!(self.chars[self.position], '\n') && self.chars[self.position].is_whitespace() {
               self.position += 1;
             }
           }
@@ -615,24 +598,16 @@ impl Parser {
       }
       return;
     }
-    if !matches!(self.chars[self.position], '\n' | '\r') {
+    if self.chars[self.position] != '\n' {
       return;
     }
 
     let start = self.position;
-    if self.chars[self.position] == '\r' {
-      self.position += 1;
-      if self.chars.get(self.position) == Some(&'\n') {
-        self.position += 1;
-      }
-    }
-    else {
-      self.position += 1;
-    }
+    self.position += 1;
     while self.position < self.chars.len() && matches!(self.chars[self.position], ' ' | '\t') {
       self.position += 1;
     }
-    if self.chars.get(self.position) == Some(&'\n') || self.chars.get(self.position) == Some(&'\r') {
+    if self.chars.get(self.position) == Some(&'\n') {
       // Rewind the first line ending too, so argument parsing cannot swallow a paragraph boundary.
       self.position = start;
     }
@@ -1739,7 +1714,7 @@ fn title_case_word(token: &TitleToken, text: &str, start: bool, end: bool, segme
 /// word, domain, handle, or tag in the title. `segment_start` marks the first word of a segment;
 /// it takes precedence over title-boundary casing for the first component.
 fn title_case_preposition(text: &str, start: bool, end: bool, segment_start: bool) -> String {
-  static COMPONENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\x20\t\n\r\u{00a0}]+").expect("preposition component pattern is valid"));
+  static COMPONENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\x20\t\n\u{00a0}]+").expect("preposition component pattern is valid"));
   COMPONENT.replace_all(text, |captures: &regex::Captures<'_>| {
     let matched = captures.get(0).expect("component regex always has a full match");
     let component = matched.as_str();
@@ -1964,7 +1939,7 @@ fn quoted_ranges(characters: &[char], markup: &[InlineMarkup]) -> Vec<std::ops::
       // Quoted protection is line-local; an unmatched opener does not protect later lines.
       let start = index;
       let mut end = index + 1;
-      while end < characters.len() && characters[end] != closing && characters[end] != '\n' && characters[end] != '\r' {
+      while end < characters.len() && characters[end] != closing && characters[end] != '\n' {
         end += 1;
       }
       if end < characters.len() && characters[end] == closing {
