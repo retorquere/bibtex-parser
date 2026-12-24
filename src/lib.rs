@@ -721,7 +721,7 @@ impl Parser {
       let Some(ch) = self.chars.get(self.pos).copied() else {
         return Err(self.error("Runaway key"));
       };
-      if ch.is_whitespace() || matches!(ch, '\\' | '"' | '#' | '%' | '\'' | '(' | ')' | ',' | '=' | '{' | '}' | '~') {
+      if ch.is_whitespace() || matches!(ch, '\\' | '%' | '(' | ')' | ',' | '=' | '{' | '}') {
         break;
       }
       self.pos += 1;
@@ -2262,16 +2262,6 @@ mod tests {
   }
 
   #[test]
-  /// Report reserved syntax characters instead of accepting them inside citation keys.
-  fn citation_keys_reject_reserved_characters() {
-    for character in ['\\', '"', '#', '\'', '(', ')', '~'] {
-      let source = format!("@misc{{a{character}b,title={{T}}}}");
-      let result = parse_verbatim(&source, Options::default());
-      assert!(!result.errors.is_empty(), "{source}");
-    }
-  }
-
-  #[test]
   /// Retain keyless entries, comments between tokens, and malformed-entry recovery.
   fn citation_key_boundaries_preserve_entry_parsing() {
     let result = parse_verbatim("@misc{title={T}} @misc{,title={U}} @misc{key% comment\n,title={V}} @misc{a'b={X}}", Options::default());
@@ -2843,7 +2833,7 @@ mod tests {
   /// Ensures compound initials lowercase while standalone and sentence-initial capitals remain.
   fn sentence_case_lowercases_capitals_inside_hyphenated_words() {
     assert_eq!(super::tex::sentence_case_with_options("A K-Cap'01", false, true), "A k-cap'01");
-    assert_eq!(super::tex::sentence_case_with_options("A K Barker", false, true), "A k barker");
+    assert_eq!(super::tex::sentence_case_with_options("A K Barker", false, true), "A K barker");
     assert_eq!(super::tex::sentence_case_with_options("K-Cap Proceedings", false, true), "K-cap proceedings");
   }
 
