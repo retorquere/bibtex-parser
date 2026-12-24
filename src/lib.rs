@@ -1864,8 +1864,8 @@ where
           fields.insert(field, FieldValue::Options(options));
           continue;
         }
-        // Normalize parsed whitespace while preserving TeX control sequences and literal content.
-        fields.insert(field, FieldValue::Text(tex::print_raw(&value)));
+        // Preserve the field text without interpreting TeX
+        fields.insert(field, FieldValue::Text(value));
         continue;
       }
       if options.raw {
@@ -2355,11 +2355,31 @@ mod tests {
   }
 
   #[test]
-  /// Verify raw-print whitespace normalization without interpreting verbatim field control sequences.
-  fn verbatim_fields_normalize_printed_whitespace() {
-    let parsed = parse("@book{x,url={https://example.org/a   b/\\~wilkins},doi={first\n    second}}", Options::default());
-    assert_eq!(parsed.entries[0].fields["url"], FieldValue::Text("https://example.org/a b/\\~wilkins".into()));
-    assert_eq!(parsed.entries[0].fields["doi"], FieldValue::Text("first second".into()));
+  /// Preserve whitespace and control symbols in verbatim field values.
+  fn verbatim_fields_preserve_whitespace() {
+    let parsed = parse("@book{x,url={ https://example.org/a   b/\\~wilkins\t},doi={first\n    second}}", Options::default());
+    assert_eq!(parsed.entries[0].fields["url"], FieldValue::Text(" https://example.org/a   b/\\~wilkins\t".into()));
+    assert_eq!(parsed.entries[0].fields["doi"], FieldValue::Text("first\n    second".into()));
+  }
+
+  #[test]
+  /// Preserve literal backslashes and their following whitespace in verbatim fields.
+  fn verbatim_fields_preserve_backslash_words() {
+    let source = "@misc{a, file={C:\\Users\\Wu et al.pdf}, custom={\\textbf more \t text \\a word \\ifdefined x \\fi}}";
+    for raw in [false, true] {
+      let options = Options {
+        raw,
+        verbatim_fields: vec!["custom".into()],
+        ..Options::default()
+      };
+      let parsed = parse(source, options);
+      assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+      let entry = &parsed.entries[0];
+      assert_eq!(entry.mode["file"], "verbatim");
+      assert_eq!(entry.verbatim["file"], r"C:\Users\Wu et al.pdf");
+      assert_eq!(entry.fields["file"], FieldValue::Text(r"C:\Users\Wu et al.pdf".into()));
+      assert_eq!(entry.fields["custom"], FieldValue::Text("\\textbf more \t text \\a word \\ifdefined x \\fi".into()));
+    }
   }
 
   #[test]

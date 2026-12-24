@@ -79,6 +79,7 @@ pub(crate) struct SourceSpan {
 }
 
 /// A TeX parse result whose span covers the complete source fragment.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ast {
   /// Top-level source nodes in input order.
@@ -150,11 +151,6 @@ struct Parser {
 }
 
 impl Parser {
-  /// Create a character-indexed parser over a field value.
-  fn new(source: &str) -> Self {
-    Self::new_with_control_sequence_definitions(source, HashMap::new())
-  }
-
   /// Initialize a scalar-indexed parser with reusable control sequences and UTF-16 source-boundary metadata.
   /// Offsets start at zero; lines and columns start at one, and columns count UTF-16 code units.
   fn new_with_control_sequence_definitions(source: &str, control_sequence_definitions: HashMap<String, Vec<Node>>) -> Self {
@@ -823,16 +819,12 @@ fn narguments(name: &str, in_math: bool) -> usize {
 }
 
 /// Build a TeX syntax tree from a field fragment without loading or parsing Unicode JSON at runtime.
+#[cfg(test)]
 pub(crate) fn parse(source: &str) -> Ast {
-  let mut parser = Parser::new(source);
+  let mut parser = Parser::new_with_control_sequence_definitions(source, HashMap::new());
   let span = parser.span(0, parser.chars.len());
   let (content, _) = parser.sequence(false, None, None);
   Ast { content, span }
-}
-
-/// Print parsed TeX nodes, reducing layout whitespace and paragraph breaks to single spaces.
-pub(crate) fn print_raw(source: &str) -> String {
-  serialize_print_raw_nodes(&parse(source).content)
 }
 
 /// Shared renderer configuration and accumulated results for one library normalization.

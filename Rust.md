@@ -21,8 +21,9 @@ and serializer, ported from `html5parser`. Text nodes and tokens include UTF-8 b
 preserves the original library's lightweight recovery behavior; it is not a browser HTML tree
 builder. Each tag's `open` and optional `close` contain half-open ranges including the tag
 delimiters; an incomplete closing tag has no `close`. Serialization does not escape or sanitize values.
-Incomplete opening tags are serialized verbatim from their original source. Tokenization is
-infallible; parsing returns an error if the token stream cannot be interpreted.
+Incomplete opening tags are serialized verbatim from their original source. Tokenization does not
+validate markup or return errors: it produces a token vector even for malformed or incomplete
+input. Parsing interprets that vector and can return an error for an unexpected token.
 
 ```rust
 use bibtex_parser::html5parser::{parse, stringify};
@@ -32,9 +33,9 @@ assert_eq!(stringify(&nodes), "<b>hello</b>");
 # Ok::<(), bibtex_parser::html5parser::ParseError>(())
 ```
 
-For `<nc>....</nc>`, the `Tag` stores `open.byte_start = 0`, `open.byte_end = 4`, and
-`close = Some(Text { byte_start: 8, byte_end: 13, ... })`. Both ranges include their angle brackets
-and have exclusive end offsets.
+For `<nc>....</nc>`, the opening tag's byte range is `0..4`, which selects `<nc>` from the source,
+and the closing tag's byte range is `8..13`, which selects `</nc>`. These are half-open ranges:
+the start is included, and the end points just after the final `>`.
 
 Set `ParseOptions { minimal_html: true, ..Default::default() }` with `parse_with_options`
 to recognize only `pre`, `emphasis`, `span`, `nc`, `sc`, `i`, `b`, `sup`, `sub`, and
@@ -72,6 +73,9 @@ The `parse` function returns typed field values in a `ParsedLibrary`. Supported 
 - **Dates**: ISO 8601 formatted
 - **Pages**: Range handling (e.g., "10--20")
 - **Custom fields**: Preserved with original text
+
+Fields in verbatim mode retain literal content and whitespace without TeX interpretation.
+Configured outer-brace removal still applies.
 
 Use `parse_verbatim` when you need scanner-level field text without TeX rendering or field interpretation:
 
