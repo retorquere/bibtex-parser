@@ -308,7 +308,7 @@ fn needs_creator_bracing(text: &str) -> bool {
 /// be a genuine argument to a multi-argument control sequence.
 #[wasm_bindgen]
 pub fn replace_control_sequence_spacers(latex: &str) -> String {
-  let latex = latex.replace('\r', "");
+  let latex = crate::sanitize(latex);
   static BEFORE_WHITESPACE: OnceLock<Regex> = OnceLock::new();
   static BEFORE_TEXT: OnceLock<Regex> = OnceLock::new();
   static REMAINING: OnceLock<Regex> = OnceLock::new();

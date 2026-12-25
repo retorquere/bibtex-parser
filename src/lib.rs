@@ -75,7 +75,7 @@ impl Transform {
 
   /// Convert input to NFC LaTeX and return required packages, including supplied packages.
   pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
-    let source = source.replace('\r', "");
+    let source = sanitize(source);
     let transform = if options.creator { &self.creator } else { &self.text };
     // Creator input is a person or organization name, never a title to be title-cased.
     if options.creator {
@@ -2020,6 +2020,13 @@ fn normalize_month(value: &str) -> String {
   month.to_string()
 }
 
+/// Sanitize text by removing carriage returns before parsing or rendering it.
+pub(crate) fn sanitize(input: &str) -> String {
+  input
+    .replace('\r', "")
+    .replace('\u{2029}', "\n")
+}
+
 /// Parse BibTeX syntax without interpreting LaTeX or field values.
 pub fn parse_verbatim(input: &str, options: Options) -> Library {
   Parser::new(input, options).parse()
@@ -2038,7 +2045,7 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 /// retain their original case. Greek letters, recognized dotted acronyms, standalone lowercase
 /// `v`, and mixed-case words otherwise retain their source spelling.
 pub fn to_title_case(input: &str) -> String {
-  casing::title_case(&input.replace('\r', ""))
+  casing::title_case(&sanitize(input))
 }
 
 /// Parse and render LaTeX text as if it were a literal field value, converting TeX to Unicode.
@@ -2064,7 +2071,7 @@ pub fn to_title_case(input: &str) -> String {
 /// assert_eq!(latex2unicode("\\textbf{bold}"), "<b>bold</b>");
 /// ```
 pub fn latex2unicode(input: &str) -> String {
-  let input = input.replace('\r', "");
+  let input = sanitize(input);
   let mut renderer = tex::LibraryRenderer::new(None, false, casing::CaseProtection::default());
   tex::finalize_markup(renderer.render(&input, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim(), true)
 }
@@ -2117,7 +2124,7 @@ mod wasm_bindings {
   /// Tokenize input text and return its recognized tokens.
   #[wasm_bindgen(js_name = tokenize)]
   pub fn tokenize_js(input: &str) -> Result<JsValue, JsValue> {
-    let input = input.replace('\r', "");
+    let input = super::sanitize(input);
     let characters: Vec<_> = input.chars().collect();
     let tokens: Vec<_> = tokenize_title(&characters, false)
       .into_iter()
@@ -2171,7 +2178,7 @@ mod wasm_bindings {
   /// Reject removed sub-sentence options rather than silently ignoring them.
   #[wasm_bindgen(js_name = toSentenceCase)]
   pub fn to_sentence_case_js(input: &str, options: Option<JsValue>) -> Result<String, JsValue> {
-    let input = input.replace('\r', "");
+    let input = super::sanitize(input);
     let options = options.map(|value| serde_wasm_bindgen::from_value::<HashMap<String, bool>>(value).map_err(|error| JsValue::from_str(&error.to_string()))).transpose()?.unwrap_or_default();
     if options.contains_key("subSentenceCapitalization") {
       return Err(JsValue::from_str("subSentenceCapitalization is no longer supported"));

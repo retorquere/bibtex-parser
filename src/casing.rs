@@ -354,7 +354,7 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
 
     let token = &tokens[index];
     // Case every visible token first; protected source spans are overlaid after all edits.
-    if token.kind.is_word() || matches!(token.kind, TokenKind::Domain { .. }) {
+    if token.kind.is_word() || matches!(token.kind, TokenKind::Domain) {
       let rendered = sentence_word(token, &view.characters, all_caps, false);
       let original = token.text(&view.characters);
       if rendered != original {
@@ -393,7 +393,7 @@ pub(crate) fn title_case(text: &str) -> String {
   let word_token_indices: Vec<_> = tokens
     .iter()
     .enumerate()
-    .filter(|(_, token)| matches!(token.kind, TokenKind::Word { .. } | TokenKind::Domain { .. } | TokenKind::Handle | TokenKind::Hashtag))
+    .filter(|(_, token)| matches!(token.kind, TokenKind::Word { .. } | TokenKind::Domain | TokenKind::Handle | TokenKind::Hashtag))
     .map(|(index, _)| index)
     .collect();
   let first_word_index = word_token_indices.first().copied();
@@ -549,7 +549,7 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
 fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyphenated_run: bool) -> String {
   let text = token.text(characters);
   // Domains are case-insensitive, so their labels are always lowercased.
-  if matches!(token.kind, TokenKind::Domain { .. }) {
+  if matches!(token.kind, TokenKind::Domain) {
     return text.chars().flat_map(char::to_lowercase).collect();
   }
   // Punctuation, websites, and other non-word token types are left untouched; URLs may be case-sensitive.
@@ -609,8 +609,8 @@ fn title_case_word(token: &TitleToken, text: &str, start: bool, end: bool, segme
   if token.kind.casing_word_kind() == Some(WordKind::Acronym) {
     return text.to_string();
   }
-  // Keep the ordinal suffix lowercase
-  if token.kind.casing_word_kind() == Some(WordKind::Ordinal) {
+  // Keep the ordinal suffix/version prefix lowercase
+  if matches!(token.kind.casing_word_kind(), Some(WordKind::Ordinal) | Some(WordKind::Version)) {
     return text.to_string();
   }
   if matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. })) {

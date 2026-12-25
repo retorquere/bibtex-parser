@@ -656,7 +656,7 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token> {
 
 /// Tokenize a fragment with the same minimal-HTML option as the parser.
 pub(crate) fn tokenize_with_options(input: &str, options: ParseOptions) -> Vec<Token> {
-  let input = input.replace('\r', "");
+  let input = crate::sanitize(input);
   Tokenizer::new(&input, options).run()
 }
 
@@ -1064,7 +1064,7 @@ pub fn parse(input: &str) -> Result<Vec<Node>, ParseError> {
 
 /// Parse an HTML fragment with explicit minimal-HTML options.
 pub fn parse_with_options(input: &str, options: ParseOptions) -> Result<Vec<Node>, ParseError> {
-  let input = input.replace('\r', "");
+  let input = crate::sanitize(input);
   Parser::new(&input, tokenize_with_options(&input, options)).run()
 }
 

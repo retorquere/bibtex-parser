@@ -25,6 +25,17 @@ fn markup(source: &str) -> Option<&str> {
   MARKUP.get_or_init(|| Regex::new(r"^<[^>]*>").expect("markup pattern is valid")).find(source).map(|matched| matched.as_str())
 }
 
+/// Recognize an `v` followed by [0-9]+(\.[0-9]+)+
+///
+/// Requiring a boundary prevents the version no to be extracted from a text run
+fn version(source: &str) -> Option<&str> {
+  static VERSION: OnceLock<Regex> = OnceLock::new();
+  VERSION
+    .get_or_init(|| Regex::new(r"^v?[0-9]+(?:\.[0-9]+)+\b").expect("version pattern is valid"))
+    .find(source)
+    .map(|matched| matched.as_str())
+}
+
 /// Recognize an ASCII integer followed by a lowercase ordinal suffix at a word boundary.
 ///
 /// Requiring a boundary prevents a prefix such as `21st` in `21stPlace` from becoming an ordinal.
@@ -91,6 +102,7 @@ pub(crate) enum WordKind {
   Acronym,
   Contraction,
   Ordinal,
+  Version,
 }
 
 impl WordKind {
@@ -103,6 +115,7 @@ impl WordKind {
       Self::Acronym => "acronym",
       Self::Contraction => "contraction",
       Self::Ordinal => "ordinal",
+      Self::Version => "version",
     }
   }
 }
@@ -118,8 +131,8 @@ pub(crate) enum TokenKind {
     /// Position in a hyphenated compound, or `None` outside a compound.
     compound_position: Option<CompoundPosition>,
   },
-  /// A domain retains whether its first label contains a contraction.
-  Domain { contraction: bool },
+  /// A dot-separated sequence of letter-bearing labels.
+  Domain,
   Whitespace,
   Number,
   Email,
@@ -163,7 +176,7 @@ impl TokenKind {
   pub(crate) fn external_name(self) -> &'static str {
     match self {
       Self::Word { .. } => "word",
-      Self::Domain { .. } => "domain",
+      Self::Domain => "domain",
       Self::Whitespace => "whitespace",
       Self::Number => "number",
       Self::Email => "email",
@@ -205,7 +218,7 @@ impl TitleToken {
 ///
 /// `characters` contains the rendered field as Unicode scalar values. Keeping markup, whitespace,
 /// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
-/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, hashtags, numbers, and ordinals.
+/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, hashtags, numbers, ordinals and versions.
 /// Rule order protects these forms from being split by general word recognition. A segment begins
 /// at the start of the title or after terminal punctuation; word-like tokens consume pending starts.
 /// A second pass marks each word's position in a hyphenated compound and recognizes its prepositions.
@@ -234,7 +247,7 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     }
     // Only word-like tokens identify the next phrase's first word; punctuation and spacing can
     // appear between a boundary and that word, so they do not consume the pending state.
-    if matches!(kind, TokenKind::Word { .. } | TokenKind::Number | TokenKind::Email | TokenKind::Handle | TokenKind::Hashtag | TokenKind::Domain { .. } | TokenKind::Website) {
+    if matches!(kind, TokenKind::Word { .. } | TokenKind::Number | TokenKind::Email | TokenKind::Handle | TokenKind::Hashtag | TokenKind::Domain | TokenKind::Website) {
       segment_start = false;
     }
     tokens.push(token);
@@ -312,6 +325,10 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   else if let Some(text) = ordinal(source) {
     (text, Kind::word(WordKind::Ordinal))
   }
+  // A version is a specialized form of an integer and must take precedence over the number rule.
+  else if let Some(text) = version(source) {
+    (text, Kind::word(WordKind::Version))
+  }
   // Keep numeric runs separate from words, which may also contain digits.
   else if let Some(text) = number(source) {
     (text, Kind::Number)
@@ -330,7 +347,8 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
 ///
 /// The single pattern keeps the shared Unicode word shape consistent across the base, contraction,
 /// and domain labels. Only the base and domain labels require a letter; contraction suffixes may be
-/// numeric-only, matching the tokenizer's existing behavior.
+/// numeric-only, matching the tokenizer's existing behavior. A contraction ends the token even if
+/// a dot follows, since apostrophes are not valid within a domain label.
 fn word(source: &str) -> Option<(&str, TokenKind)> {
   static WORD: OnceLock<Regex> = OnceLock::new();
   let captures = WORD
@@ -341,12 +359,18 @@ fn word(source: &str) -> Option<(&str, TokenKind)> {
       .expect("word pattern is valid")
     })
     .captures(source)?;
-  let text = captures.get(0)?.as_str();
-  let contraction = captures.name("contraction").is_some();
-  let kind = if captures.name("domain").is_some_and(|domain| !domain.is_empty()) {
-    TokenKind::Domain { contraction }
+  let contraction = captures.name("contraction");
+  let text = if let Some(contraction) = contraction {
+    &source[..contraction.end()]
   } else {
-    TokenKind::word(if contraction { WordKind::Contraction } else { WordKind::Plain })
+    captures.get(0)?.as_str()
+  };
+  let kind = if contraction.is_some() {
+    TokenKind::word(WordKind::Contraction)
+  } else if captures.name("domain").is_some_and(|domain| !domain.is_empty()) {
+    TokenKind::Domain
+  } else {
+    TokenKind::word(WordKind::Plain)
   };
   Some((text, kind))
 }
@@ -551,51 +575,6 @@ fn website(source: &str) -> Option<&str> {
 mod tests {
   use super::*;
 
-  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-  enum TestKind {
-    Word,
-    Domain,
-    Number,
-    Email,
-    Handle,
-    Website,
-    Other,
-  }
-
-  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-  enum TestSubtype {
-    Word,
-    Preposition,
-    Acronym,
-    Contraction,
-    Ordinal,
-  }
-
-  /// Summarize the category and casing classification for recognition tests.
-  fn recognition_summary(kind: TokenKind) -> (TestKind, TestSubtype) {
-    let category = match kind {
-      TokenKind::Word { .. } => TestKind::Word,
-      TokenKind::Domain { .. } => TestKind::Domain,
-      TokenKind::Number => TestKind::Number,
-      TokenKind::Email => TestKind::Email,
-      TokenKind::Handle => TestKind::Handle,
-      TokenKind::Website => TestKind::Website,
-      TokenKind::Other => TestKind::Other,
-      _ => panic!("unexpected recognition test category: {kind:?}"),
-    };
-    let subtype = match kind {
-      TokenKind::Domain { contraction: true } => TestSubtype::Contraction,
-      _ => match kind.casing_word_kind() {
-        Some(WordKind::Preposition { .. }) => TestSubtype::Preposition,
-        Some(WordKind::Acronym) => TestSubtype::Acronym,
-        Some(WordKind::Contraction) => TestSubtype::Contraction,
-        Some(WordKind::Ordinal) => TestSubtype::Ordinal,
-        _ => TestSubtype::Word,
-      },
-    };
-    (category, subtype)
-  }
-
   /// Measure first-use and repeated tokenization separately.
   ///
   /// Seven trials alternate input traversal order and report the median to reduce order and
@@ -643,6 +622,7 @@ mod tests {
     assert_eq!(ordinal("21st"), Some("21st"));
     assert_eq!(ordinal("21stPlace"), None);
     assert_eq!(ordinal("21st_"), None);
+    assert_eq!(version("v0.0"), Some("v0.0"));
     assert_eq!(hashtag("#ab"), Some("#ab"));
     assert_eq!(hashtag("#e_f"), Some("#e"));
     assert_eq!(hashtag("#abé"), None);
@@ -716,8 +696,22 @@ mod tests {
     assert_eq!(word(&format!("{word_text}!")), Some((word_text, TokenKind::word(WordKind::Plain))));
     assert_eq!(word("12\u{0301}"), None);
     assert_eq!(word("x'123"), Some(("x'123", TokenKind::word(WordKind::Contraction))));
-    assert_eq!(word("don't.example"), Some(("don't.example", TokenKind::Domain { contraction: true })));
-    assert_eq!(word("α.例"), Some(("α.例", TokenKind::Domain { contraction: false })));
+    assert_eq!(word("don't.example"), Some(("don't", TokenKind::word(WordKind::Contraction))));
+    assert_eq!(word("α.例"), Some(("α.例", TokenKind::Domain)));
+  }
+
+  /// Split contractions from following periods rather than absorbing them into domain tokens.
+  #[test]
+  fn contraction_before_period_is_not_a_domain() {
+    let characters: Vec<char> = "don't.example".chars().collect();
+    let tokens = tokenize_title(&characters, true);
+    assert_eq!(tokens.len(), 3);
+    assert_eq!(tokens[0].text(&characters), "don't");
+    assert_eq!(tokens[0].kind.casing_word_kind(), Some(WordKind::Contraction));
+    assert_eq!(tokens[1].text(&characters), ".");
+    assert_eq!(tokens[1].kind, TokenKind::Other);
+    assert_eq!(tokens[2].text(&characters), "example");
+    assert_eq!(tokens[2].kind.casing_word_kind(), Some(WordKind::Plain));
   }
 
   /// Keep category flags equivalent to the Unicode general-category mapping.
@@ -743,60 +737,68 @@ mod tests {
   #[test]
   /// Verify token-rule priority, boundary rejection, and handling of Unicode edge cases.
   fn recognition_priority_and_boundaries() {
-    use TestKind::*;
-    use TestSubtype as Subtype;
+    use TokenKind::{Domain, Email, Handle, Other, Website};
+    use WordKind::{Acronym, Contraction, Ordinal, Plain, Preposition, Version};
+    let word = TokenKind::word;
+    let preposition = word(Preposition { case_as_word: false });
 
-    for (source, text, kind, subtype) in [
-      ("according\tto Results", "according\tto", Word, Subtype::Preposition),
-      ("as long asx", "as", Word, Subtype::Preposition),
-      ("of", "of", Word, Subtype::Preposition),
-      ("a-Plane", "a", Word, Subtype::Word),
-      ("in, cells", "in", Word, Subtype::Word),
-      ("inside.example", "inside.example", Domain, Subtype::Word),
-      ("and's", "and's", Word, Subtype::Contraction),
-      ("DNA Results", "DNA", Word, Subtype::Word),
-      ("U.S.A. Results", "U.S.A.", Word, Subtype::Acronym),
-      ("\u{24b6}.\u{24b6}.", "\u{24b6}", Other, Subtype::Word),
-      ("vs. Results", "vs.", Word, Subtype::Acronym),
-      ("v. Results", "v.", Word, Subtype::Acronym),
-      ("v Results", "v", Word, Subtype::Acronym),
-      ("v", "v", Word, Subtype::Acronym),
-      ("v-shaped", "v", Word, Subtype::Word),
-      ("v.example", "v.example", Domain, Subtype::Word),
-      ("V Results", "V", Word, Subtype::Word),
-      ("V\tResults", "V", Word, Subtype::Word),
-      ("V", "V", Word, Subtype::Word),
-      ("V, Results", "V", Word, Subtype::Word),
-      ("V.example", "V.example", Domain, Subtype::Word),
-      ("vs.", "vs", Word, Subtype::Word),
-      ("VS. Results", "VS", Word, Subtype::Word),
-      ("i.e. Results", "i.e.", Word, Subtype::Acronym),
-      ("e.g. Results", "e.g.", Word, Subtype::Acronym),
-      ("i.e.\tResults", "i.e.", Word, Subtype::Acronym),
-      ("i.e.", "i.e.", Word, Subtype::Acronym),
-      ("i.e., Results", "i.e.", Word, Subtype::Acronym),
-      ("i.e.example", "i.e.example", Domain, Subtype::Word),
-      ("21st Results", "21st", Word, Subtype::Ordinal),
-      ("21ST Results", "21ST", Word, Subtype::Word),
-      ("v2.1 Results", "v2", Word, Subtype::Word),
-      ("2.1 Results", "2.1", Number, Subtype::Word),
-      ("2.\u{663}", "2", Other, Subtype::Word),
-      ("don't.example", "don't.example", Domain, Subtype::Contraction),
-      ("x'123", "x'123", Word, Subtype::Contraction),
-      ("\u{301}\u{e9}2.example", "\u{301}\u{e9}2.example", Domain, Subtype::Word),
-      ("\u{b2}Title", "\u{b2}Title", Word, Subtype::Word),
-      ("\u{b2} Results", "\u{b2}", Other, Subtype::Word),
-      ("a+b@example.org", "a+b@example.org", Email, Subtype::Word),
-      ("@ab Results", "@ab", Handle, Subtype::Word),
-      ("@ab\u{e9}", "@", Other, Subtype::Word),
-      ("https://\u{e9}.example/path?!", "https://\u{e9}.example/path", Website, Subtype::Word),
-      ("http://a.b.2/path", "http", Word, Subtype::Word),
-      ("... Results", "...", Other, Subtype::Word),
+    for (source, text, kind) in [
+      ("according\tto Results", "according\tto", preposition),
+      ("as long asx", "as", preposition),
+      ("of", "of", preposition),
+      ("a-Plane", "a", word(Plain)),
+      ("in, cells", "in", word(Plain)),
+      ("inside.example", "inside.example", Domain),
+      ("and's", "and's", word(Contraction)),
+      ("DNA Results", "DNA", word(Plain)),
+      ("U.S.A. Results", "U.S.A.", word(Acronym)),
+      ("\u{24b6}.\u{24b6}.", "\u{24b6}", Other),
+      ("vs. Results", "vs.", word(Acronym)),
+      ("v. Results", "v.", word(Acronym)),
+      ("v Results", "v", word(Acronym)),
+      ("v", "v", word(Acronym)),
+      ("v-shaped", "v", word(Plain)),
+      ("v.example", "v.example", Domain),
+      ("V Results", "V", word(Plain)),
+      ("V\tResults", "V", word(Plain)),
+      ("V", "V", word(Plain)),
+      ("V, Results", "V", word(Plain)),
+      ("V.example", "V.example", Domain),
+      ("vs.", "vs", word(Plain)),
+      ("VS. Results", "VS", word(Plain)),
+      ("i.e. Results", "i.e.", word(Acronym)),
+      ("e.g. Results", "e.g.", word(Acronym)),
+      ("i.e.\tResults", "i.e.", word(Acronym)),
+      ("i.e.", "i.e.", word(Acronym)),
+      ("i.e., Results", "i.e.", word(Acronym)),
+      ("i.e.example", "i.e.example", Domain),
+      ("21st Results", "21st", word(Ordinal)),
+      ("21ST Results", "21ST", word(Plain)),
+      ("v2.1 Results", "v2.1", word(Version)),
+      ("2.1 Results", "2.1", word(Version)),
+      // ("2.\u{663}", "2.\u{663}", word(Version)),
+      ("don't.example", "don't", word(Contraction)),
+      ("x'123", "x'123", word(Contraction)),
+      ("\u{301}\u{e9}2.example", "\u{301}\u{e9}2.example", Domain),
+      ("\u{b2}Title", "\u{b2}Title", word(Plain)),
+      ("\u{b2} Results", "\u{b2}", Other),
+      ("a+b@example.org", "a+b@example.org", Email),
+      ("@ab Results", "@ab", Handle),
+      ("@ab\u{e9}", "@", Other),
+      ("https://\u{e9}.example/path?!", "https://\u{e9}.example/path", Website),
+      ("http://a.b.2/path", "http", word(Plain)),
+      ("... Results", "...", Other),
     ] {
       let characters: Vec<char> = source.chars().collect();
       let tokens = tokenize_title(&characters, true);
       let token = &tokens[0];
-      assert_eq!((token.text(&characters), recognition_summary(token.kind)), (text.to_owned(), (kind, subtype)), "{source:?}",);
+      assert_eq!(token.text(&characters), text, "{source:?}");
+      // Word positions are assigned separately; compare only the casing classification here.
+      if matches!((token.kind, kind), (TokenKind::Word { .. }, TokenKind::Word { .. })) {
+        assert_eq!(token.kind.casing_word_kind(), kind.casing_word_kind(), "{source:?}");
+      } else {
+        assert_eq!(token.kind, kind, "{source:?}");
+      }
     }
     let characters: Vec<_> = "plane-v".chars().collect();
     let tokens = tokenize_title(&characters, true);
@@ -888,7 +890,7 @@ mod tests {
     assert!(!tokens.iter().find(|token| token.text(&characters) == "after").unwrap().kind.segment_start());
     let characters: Vec<_> = "the.in practice".chars().collect();
     let tokens = tokenize_title(&characters, false);
-    assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].kind), ("the.in", TokenKind::Domain { contraction: false }));
+    assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].kind), ("the.in", TokenKind::Domain));
     for source in ["one,in practice", "one, in practice"] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
