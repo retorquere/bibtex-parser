@@ -646,7 +646,7 @@ mod tests {
     assert_eq!(handle("@ab-x"), Some("@ab-x"));
   }
 
-  /// Require tokenizer whitespace after prepositions while preserving phrase precedence.
+  /// Require whitespace or end-of-input after prepositions; `or:` requires whitespace, with phrase precedence preserved.
   #[test]
   fn preposition_regex_handles_phrases_and_boundaries() {
     for (source, expected) in [

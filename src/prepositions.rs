@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 /// Title-casing exceptions, longest phrases first so shorter prefixes remain fallbacks.
 ///
-/// A match requires tokenizer whitespace or end-of-input; `or:` is also accepted before tokenizer whitespace.
+/// A match requires tokenizer whitespace or end-of-input; `or:` is a special case accepted only before tokenizer whitespace.
 /// Delimiters are excluded from the preposition capture.
 /// ASCII case is ignored; the accented character in `vis-à-vis` remains exact.
 /// needs to be sorted longest-shortest
