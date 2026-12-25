@@ -173,24 +173,27 @@ fn strip_markup(text: &str) -> MarkupView {
 ///
 /// Each entry maps a boundary in the source word to a character offset in the replacement. For
 /// `İX` lowercased to `i` plus a combining dot and `x`, the source boundaries `[0, 1, 2]` map to
-/// `[0, 2, 3]`. Unchanged characters and lowercase conversions are matched first; for other
-/// replacements, each source character is assigned at most one remaining output character.
+/// `[0, 2, 3]`. Each input character is either copied or replaced by its Unicode lowercase or
+/// uppercase form; other replacements violate the caller contract.
 fn replacement_boundaries(source: &[char], replacement: &str) -> Vec<usize> {
   let replacement: Vec<char> = replacement.chars().collect();
   let mut boundaries = vec![0; source.len() + 1];
   let mut output = 0;
   for (index, character) in source.iter().enumerate() {
     let lowercase: Vec<char> = character.to_lowercase().collect();
+    let uppercase: Vec<char> = character.to_uppercase().collect();
+    // Check unchanged, lowercase, then uppercase forms in order; uppercase can expand, as with ß -> SS.
     let output_length = if replacement[output..].starts_with(std::slice::from_ref(character)) {
       1
     }
     else if replacement[output..].starts_with(&lowercase) {
       lowercase.len()
     }
+    else if replacement[output..].starts_with(&uppercase) {
+      uppercase.len()
+    }
     else {
-      // Sentence-case replacements normally preserve or lowercase characters; keep unusual
-      // whole-token rewrites positionable by assigning the next output scalar to this input.
-      usize::from(output < replacement.len())
+      unreachable!("replacement must copy each input character or use its Unicode lowercase/uppercase form")
     };
     output += output_length;
     boundaries[index + 1] = output;
@@ -203,12 +206,12 @@ fn output_boundary(position: usize, edits: &[CasingEdit]) -> usize {
   let mut delta = 0isize;
   for edit in edits {
     if position < edit.start {
+      // Later edits cannot affect a boundary before them; apply only shifts from preceding edits.
       break;
     }
-    // For example, lowercasing `İ<tag>X` expands `İ` to `i` plus a combining dot, so the tag
-    // moves after both output characters. The boundary map records that exact position; the
-    // token's total length change alone only gives the shift for tags after the whole token.
     if position <= edit.end {
+      // A boundary inside or at the end of this edit needs its exact per-character mapping; the
+      // total length delta only locates boundaries after the whole edit.
       let output_start = (edit.start as isize + delta) as usize;
       return output_start + edit.boundaries[position - edit.start];
     }
@@ -852,6 +855,12 @@ mod html_protection_tests {
     assert_eq!(sentence_case_with_options(text, false, false), r#"A <a href="HELLO">mixed <i>title</i></a> end"#);
     assert_eq!(title_case(r#"a <a href="example">title</a> end"#), r#"A <a Href="Example">Title</A> End"#);
     assert!(needs_case_protection(r#"<a href="foo">ABC</a>"#));
+  }
+
+  /// Keep markup after the complete uppercase expansion of the preceding character.
+  #[test]
+  fn title_case_keeps_markup_after_uppercase_expansion() {
+    assert_eq!(title_case("ß<i>eta"), "SS<i>eta");
   }
 }
 
