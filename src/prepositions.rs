@@ -1,12 +1,13 @@
 use regex::{Regex, RegexBuilder};
 use std::sync::LazyLock;
 
-/// Title-casing exceptions, longest phrases first so shorter prefixes remain fallbacks.
+/// Title-casing exceptions, with multiword phrases before single-word alternatives so phrase
+/// matches take precedence over their first word.
 ///
 /// A match requires tokenizer whitespace or end-of-input; `or:` is a special case accepted only before tokenizer whitespace.
 /// Delimiters are excluded from the preposition capture.
 /// ASCII case is ignored; the accented character in `vis-à-vis` remains exact.
-/// needs to be sorted longest-shortest
+/// The one-letter alternative is lowercase-only so uppercase initials are not classified as prepositions.
 pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
   let ws = r"(?u:[\x20\t\n\u{00a0}]+)";
   let pattern = r"(?x)
