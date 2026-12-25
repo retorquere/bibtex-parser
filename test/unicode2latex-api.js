@@ -62,7 +62,7 @@ test('control sequence spacer helper follows ordered TeX-safe replacements', () 
 })
 
 test('custom control sequence spacers can be retained across the WASM boundary', () => {
-  const converter = new Transform({ mode: 'biblatex-minimal', mappings: {
+  const converter = new Transform({ mode: 'biblatex-minimal', mathAlphaNum: true, mappings: {
     charmap: {
       '☃': { text: '\\snow{}', math: '\\snow{}', textcontrolsequencespacer: true, mathcontrolsequencespacer: true },
       '☀': { math: '+' },
@@ -86,6 +86,20 @@ test('math bracing and package accumulation work in every markup mode', () => {
   }
   assert.deepEqual([...packages], ['existing', 'snow-package'])
   assert.throws(() => converter.tolatex('☃', { markup: 'unknown' }), /unknown markup mode/)
+})
+
+test('math extension is opt-in and never applies to creators', () => {
+  for (const mode of ['biblatex', 'bibtex-creator']) {
+    for (const mathAlphaNum of [undefined, false, true]) {
+      const converter = new Transform({ mode, mathAlphaNum })
+      for (const markup of ['none', 'minimal', 'full']) {
+        for (const creator of [false, true]) {
+          const result = converter.tolatex('⟨001\u0305⟩', { markup, creator, bracemath: false, applyTitleCase: false })
+          assert.equal(result.latex, mathAlphaNum && !creator && mode !== 'bibtex-creator' ? '$\\langle 00\\overline 1\\rangle$' : '$\\langle$00$\\overline 1\\rangle$')
+        }
+      }
+    }
+  }
 })
 
 test('output is NFC in every conversion and markup mode', () => {

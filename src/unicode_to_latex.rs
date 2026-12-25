@@ -7,8 +7,8 @@
 //! mappings. Combining marks can require separate handling. Depending on the
 //! options, it can also convert markup and apply creator-specific grouping.
 //!
-//! `Transform::new` builds a character map from the selected BibTeX or BibLaTeX
-//! table, package layers, preferences, and custom overrides. A `TeX` entry can
+//! `Transform::new` takes `TransformConfig` and builds a character map from the
+//! selected BibTeX or BibLaTeX table, package layers, preferences, and custom overrides. A `TeX` entry can
 //! provide different LaTeX strings for text and math, or a string for only one
 //! of those modes. `Transform::with_options` creates a `Translation` with its
 //! own settings and package set.
@@ -269,9 +269,17 @@ impl TeX {
     }
   }
 
-  /// Create a text-primary entry, but allow alphanum to stay in math
-  fn text(text: String) -> Self {
-    let math = if text.bytes().all(|b| b.is_ascii_alphanumeric()) { Some(text.clone()) } else { None };
+  /// Create a text-primary entry, optionally allowing ASCII alphanumerics in math mode.
+  ///
+  /// The optional math form keeps an existing math run open; it never starts one.
+  /// Disabling it or encountering non-ASCII text, punctuation, or whitespace forces text mode.
+  fn text(text: String, math_alpha_num: bool) -> Self {
+    // Restrict continuation to plain ASCII letters and digits rather than inferring formulas from prose.
+    let math = if math_alpha_num && text.bytes().all(|b| b.is_ascii_alphanumeric()) {
+      Some(text.clone())
+    } else {
+      None
+    };
     Self {
       text: Some(text.clone()),
       math,
@@ -322,20 +330,19 @@ fn needs_creator_bracing(text: &str) -> bool {
 
 /// Resolve internal NUL control sequence-boundary markers after LaTeX fragments are joined.
 ///
-/// A control word can absorb following text as part of its name. Whitespace
-/// needs an empty group, some characters need a separating space, and delimiters
-/// need no separator. An empty group cannot itself be the marker because it may
-/// be a genuine argument to a multi-argument control sequence.
+/// A control word can absorb following ASCII letters as part of its name.
+/// Whitespace needs an empty group so TeX does not discard it; other characters
+/// already delimit the control word. An empty group cannot itself be the marker
+/// because it may be a genuine argument to a multi-argument control sequence.
 #[wasm_bindgen]
 pub fn replace_control_sequence_spacers(latex: &str) -> String {
   let latex = crate::sanitize(latex);
   static BEFORE_WHITESPACE: OnceLock<Regex> = OnceLock::new();
-  static BEFORE_TEXT: OnceLock<Regex> = OnceLock::new();
+  static BEFORE_ASCII_LETTER: OnceLock<Regex> = OnceLock::new();
   static REMAINING: OnceLock<Regex> = OnceLock::new();
-  // Keep the passes ordered: grouping whitespace first makes the legacy whitespace-separator
-  // replacement unreachable, and adjacent markers must see the braces inserted by this pass.
-  let grouped = BEFORE_WHITESPACE.get_or_init(|| Regex::new(r"\x00(\s)").expect("whitespace spacer pattern is valid")).replace_all(&latex, "{}$1");
-  let separated = BEFORE_TEXT.get_or_init(|| Regex::new(r"\x00([^;.,!?${}_^\\/])").expect("text spacer pattern is valid")).replace_all(&grouped, " $1");
+  // Resolve whitespace first so it is preserved; only ASCII letters can extend a TeX control word.
+  let whitespace_preserved = BEFORE_WHITESPACE.get_or_init(|| Regex::new(r"\x00(\s)").expect("whitespace spacer pattern is valid")).replace_all(&latex, "{}$1");
+  let separated = BEFORE_ASCII_LETTER.get_or_init(|| Regex::new(r"\x00([0-9A-Za-z])").expect("ASCII letter spacer pattern is valid")).replace_all(&whitespace_preserved, " $1");
   REMAINING.get_or_init(|| Regex::new(r"\x00").expect("spacer pattern is valid")).replace_all(&separated, "").into_owned()
 }
 
@@ -611,6 +618,8 @@ pub struct Transform {
   math_script: IndexMap<String, ScriptMapping>,
   text_script: IndexMap<String, ScriptMapping>,
   mode: ConversionMode,
+  /// Allow unmapped ASCII alphanumerics to remain in an active math run; disabled by default.
+  math_alpha_num: bool,
 }
 
 /// A translation context borrowing a map, with fixed settings and accumulated package hints.
@@ -624,7 +633,11 @@ pub struct Translation<'a> {
 
 impl Transform {
   /// Load package layers before preferences, ASCII overrides, and custom entries.
-  pub fn new(mode: ConversionMode, options: MapOptions) -> Result<Self, String> {
+  ///
+  /// Read math continuation from configuration, suppressing it in explicit creator mode.
+  pub fn new(config: crate::TransformConfig) -> Result<Self, String> {
+    let mode = config.mode;
+    let options = config.mappings;
     let tables = load_unicode_tables();
     // Creator mode uses the bibtex table, then applies creator-specific grouping below.
     let selected_table = match mode {
@@ -699,7 +712,9 @@ impl Transform {
       entry.textcontrolsequencespacer |= entry.combining || entry.text.as_deref().is_some_and(needs_control_sequence_separator);
       entry.mathcontrolsequencespacer |= entry.math.as_deref().is_some_and(needs_control_sequence_separator);
     }
-    Ok(Self { map, math_script: math_scripts, text_script, mode })
+    // Explicit creator mode must opt out even when no per-call creator flag is used.
+    let math_alpha_num = config.math_alpha_num && mode != ConversionMode::BibTeXCreator;
+    Ok(Self { map, math_script: math_scripts, text_script, mode, math_alpha_num })
   }
 
   /// Create a translation context that borrows this map and owns its options.
@@ -911,8 +926,8 @@ impl Translation<'_> {
 
         Char::Combined { matched, base, marks } => {
           let mapped_base = self.transform.map.get(base);
-          // An unmapped base can follow the first resolved mark's mode. Keep both
-          // forms until a mark selects one; without a resolved mark it is text.
+          // Keep both forms so math-only accents can apply even when math_alpha_num is off.
+          // If no mark resolves, the unmapped base follows the configured ASCII text policy below.
           let base_entry = mapped_base.cloned().unwrap_or_else(|| TeX {
             text: Some(base.into()),
             math: Some(base.into()),
@@ -964,8 +979,9 @@ impl Translation<'_> {
               following.push(TeX::in_mode(Mode::Text, format!(" {mark}")));
             }
           }
-          if !has_mapping && entry.math.as_ref().is_some_and(|math| !math.bytes().all(|b| b.is_ascii_alphanumeric())) {
-            // With neither a base mapping nor a known mark, literal input is text.
+          // Known mappings and accents determine their own modes. Only an unmapped
+          // base must return to text unless ASCII math continuation is enabled.
+          if !has_mapping && (!self.transform.math_alpha_num || entry.math.as_ref().is_some_and(|math| !math.bytes().all(|b| b.is_ascii_alphanumeric()))) {
             entry.math = None;
           }
           Some(entry)
@@ -974,7 +990,7 @@ impl Translation<'_> {
 
       let was_mapped = mapped.is_some();
       // Preserve unsupported characters verbatim rather than dropping them.
-      let mapped = mapped.unwrap_or_else(|| TeX::text(chr.matched().into()));
+      let mapped = mapped.unwrap_or_else(|| TeX::text(chr.matched().into(), self.transform.math_alpha_num));
       for (part, mapped) in std::iter::once(mapped).chain(following).enumerate() {
         // A mapping absent from the current mode requires switching before appending it.
         if mapped.get(mode).is_none() {
@@ -1042,6 +1058,7 @@ impl Translation<'_> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::TransformConfig;
   use std::hint::black_box;
   use std::time::Instant;
 
@@ -1097,8 +1114,8 @@ mod tests {
   fn translation_regressions() {
     for (mode, input, expected) in [
       (ConversionMode::BibLaTeX, "££p", "\\pounds\\pounds p"),
-      (ConversionMode::BibTeX, "k⋅p", "k$\\cdot p$"),
-      (ConversionMode::BibTeX, "⟨00", "$\\langle 00$"),
+      (ConversionMode::BibTeX, "k⋅p", "k$\\cdot$p"),
+      (ConversionMode::BibTeX, "⟨00", "$\\langle$00"),
       (ConversionMode::BibLaTeX, "K\u{0305}", "$\\overline K$"),
       (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
@@ -1112,7 +1129,7 @@ mod tests {
       (ConversionMode::BibLaTeX, "O\u{2087}\u{208b}\u{2093}", "O$_{7-x}$"),
       (ConversionMode::BibTeX, "O\u{2077}\u{207b}\u{2071} test", "O$^{7-i}$ test"),
     ] {
-      assert_eq!(Transform::new(mode, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex(input), expected);
+      assert_eq!(Transform::new(TransformConfig { mode, ..TransformConfig::default() }).unwrap().with_options(TranslateOptions::default()).tolatex(input), expected);
     }
   }
 
@@ -1127,7 +1144,7 @@ mod tests {
     .into_iter()
     .collect();
     for mode in [ConversionMode::BibTeXMinimal, ConversionMode::BibLaTeXMinimal] {
-      let transform = Transform::new(mode, MapOptions { charmap: Some(charmap.clone()), ..MapOptions::default() }).unwrap();
+      let transform = Transform::new(TransformConfig { mode, mappings: MapOptions { charmap: Some(charmap.clone()), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
       let mut translated = transform.with_options(TranslateOptions::default());
       for (input, expected) in [
         ("é", "é"),
@@ -1151,7 +1168,7 @@ mod tests {
       }
     }
 
-    let transform = Transform::new(ConversionMode::BibTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mode: ConversionMode::BibTeX, mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("x\u{0301}"), "override");
   }
 
@@ -1159,7 +1176,7 @@ mod tests {
   #[test]
   fn minimal_ascii_overrides() {
     for mode in [ConversionMode::BibTeXMinimal, ConversionMode::BibLaTeXMinimal] {
-      let transform = Transform::new(mode, MapOptions { ascii: Some("{".into()), ..MapOptions::default() }).unwrap();
+      let transform = Transform::new(TransformConfig { mode, mappings: MapOptions { ascii: Some("{".into()), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
       assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("{"), "\\textbraceleft");
     }
   }
@@ -1167,15 +1184,15 @@ mod tests {
   /// Report the package of a selected mapping, not packages offering unused alternatives.
   #[test]
   fn packages_follow_selected_mappings() {
-    let default = Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).unwrap();
+    let default = Transform::new(TransformConfig::default()).unwrap();
     let mut translated = default.with_options(TranslateOptions::default());
     assert_eq!(translated.tolatex("→"), "$\\rightarrow$");
     assert!(translated.packages.is_empty());
 
-    let selected = Transform::new(
-      ConversionMode::BibLaTeX,
-      MapOptions { packages: vec!["textcomp".into()], text: Some("→".into()), ..MapOptions::default() },
-    )
+    let selected = Transform::new(TransformConfig {
+      mappings: MapOptions { packages: vec!["textcomp".into()], text: Some("→".into()), ..MapOptions::default() },
+      ..TransformConfig::default()
+    })
     .unwrap();
     let mut translated = selected.with_options(TranslateOptions::default());
     assert_eq!(translated.tolatex("plain"), "plain");
@@ -1184,10 +1201,10 @@ mod tests {
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["textcomp"]);
 
     let custom = [("→".into(), TeX::in_mode(Mode::Text, "arrow".into()))].into_iter().collect();
-    let overridden = Transform::new(
-      ConversionMode::BibLaTeX,
-      MapOptions { packages: vec!["textcomp".into()], charmap: Some(custom), ..MapOptions::default() },
-    )
+    let overridden = Transform::new(TransformConfig {
+      mappings: MapOptions { packages: vec!["textcomp".into()], charmap: Some(custom), ..MapOptions::default() },
+      ..TransformConfig::default()
+    })
     .unwrap();
     let mut translated = overridden.with_options(TranslateOptions::default());
     assert_eq!(translated.tolatex("→"), "arrow");
@@ -1197,7 +1214,7 @@ mod tests {
   /// Exercise plain text and both markup paths through the public translator.
   #[test]
   fn translation_markup_modes() {
-    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let transform = Transform::new(TransformConfig { mode: ConversionMode::BibTeX, ..TransformConfig::default() }).unwrap();
     let mut plain = transform.with_options(TranslateOptions::default());
     assert_eq!(plain.tolatex("a & b"), "a \\& b");
 
@@ -1216,7 +1233,7 @@ mod tests {
     assert_eq!(ordered_nfd("x\u{0301}\u{0327}"), ordered_nfd("x\u{0327}\u{0301}"));
     assert_eq!(ordered_nfd("x\u{0301}\u{0300}"), ordered_nfd("x\u{0300}\u{0301}"));
     let charmap = [("x".into(), TeX::in_mode(Mode::Text, "B".into())), (format!("x{marks}"), TeX::in_mode(Mode::Text, "mapped".into()))].into_iter().collect();
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut translated = transform.with_options(TranslateOptions::default());
 
     assert_eq!(translated.tolatex(&format!("x{marks}")), "mapped");
@@ -1235,7 +1252,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut translated = transform.with_options(TranslateOptions::default());
 
     assert_eq!(translated.tolatex("x\u{0301}"), "$Y$");
@@ -1253,7 +1270,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut translated = transform.with_options(TranslateOptions::default());
 
     assert_eq!(translated.tolatex("x\u{0315}"), "B \u{0315}");
@@ -1285,7 +1302,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut translated = transform.with_options(TranslateOptions::default());
 
     assert_eq!(translated.tolatex("x\u{0301}y"), "$^a${\\'{}}$^b$");
@@ -1317,7 +1334,7 @@ mod tests {
   #[test]
   fn shared_html_markup_renderer() {
     let source = "<A HREF='https://example.test/a'>link</A><TD>left</TD><TD>right</TD>";
-    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let transform = Transform::new(TransformConfig { mode: ConversionMode::BibTeX, ..TransformConfig::default() }).unwrap();
     let mut translated = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
     let actual = translated.tolatex(source);
 
@@ -1344,7 +1361,7 @@ mod tests {
     )]
     .into_iter()
     .collect();
-    let mapped = Transform::new(ConversionMode::BibTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let mapped = Transform::new(TransformConfig { mode: ConversionMode::BibTeX, mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut translated = mapped.with_options(TranslateOptions { markup: Markup::Full, bracemath: true, ..TranslateOptions::default() });
     assert_eq!(translated.tolatex("<b>Ω</b>"), "\\textbf{{$\\Omega$}}");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["custom-package"]);
@@ -1355,7 +1372,7 @@ mod tests {
   /// Preserve line-break decisions across nested and empty HTML nodes.
   #[test]
   fn html_line_breaks_across_nodes() {
-    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let transform = Transform::new(TransformConfig { mode: ConversionMode::BibTeX, ..TransformConfig::default() }).unwrap();
     let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
 
     assert_eq!(full.tolatex("<span><br>start</span>"), "\nstart");
@@ -1367,7 +1384,7 @@ mod tests {
   /// Preserve disallowed source tags while translating allowlisted tags and text normally.
   #[test]
   fn minimal_markup_preserves_disallowed_tags() {
-    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let transform = Transform::new(TransformConfig { mode: ConversionMode::BibTeX, ..TransformConfig::default() }).unwrap();
     let mut minimal = transform.with_options(TranslateOptions { markup: Markup::Minimal, ..TranslateOptions::default() });
     let mut plain = transform.with_options(TranslateOptions::default());
 
@@ -1384,7 +1401,7 @@ mod tests {
   /// Ignore declarations in full markup and preserve non-allowlisted wrappers in minimal markup.
   #[test]
   fn html_parser_recovery_and_literal_wrappers() {
-    let transform = Transform::new(ConversionMode::BibTeX, MapOptions::default()).unwrap();
+    let transform = Transform::new(TransformConfig { mode: ConversionMode::BibTeX, ..TransformConfig::default() }).unwrap();
     let mut full = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
     assert_eq!(full.tolatex("<!doctype><b>word</b>"), "\\textbf{word}");
     let mut minimal = transform.with_options(TranslateOptions { markup: Markup::Minimal, ..TranslateOptions::default() });
@@ -1399,7 +1416,7 @@ mod tests {
   fn generated_json_matches_converter() {
     let serialized_table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/biblatex.json"))).unwrap();
     let expected = serialized_table["base"]["£"]["text"].as_str().unwrap();
-    let actual = Transform::new(ConversionMode::BibLaTeX, MapOptions::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
+    let actual = Transform::new(TransformConfig::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
     assert_eq!(actual, expected);
   }
 
@@ -1407,7 +1424,7 @@ mod tests {
   #[test]
   fn ligatures_are_unidirectional() {
     for mode in [ConversionMode::BibLaTeXMinimal, ConversionMode::BibTeX, ConversionMode::BibLaTeX] {
-      let transform = Transform::new(mode, MapOptions::default()).unwrap();
+      let transform = Transform::new(TransformConfig { mode, ..TransformConfig::default() }).unwrap();
       assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ"), "dz ff fi fl ffi ffl st ij lj nj");
     }
     let reverse: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/latex2unicode.json"))).unwrap();
@@ -1445,7 +1462,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let template = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let template = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut converter = template.with_options(TranslateOptions { bracemath: true, preservecontrolsequencespacers: true, ..TranslateOptions::default() });
 
     assert!(converter.packages.is_empty());
@@ -1469,8 +1486,12 @@ mod tests {
   #[test]
   fn control_sequence_spacers() {
     assert_eq!(replace_control_sequence_spacers("\\S\0 next\0, x\0y\0"), "\\S{} next, x y");
-    assert_eq!(replace_control_sequence_spacers("\0\u{feff}\0\u{0085}\0\0x"), " \u{feff}{}\u{0085} x");
+    assert_eq!(replace_control_sequence_spacers("\0\u{feff}\0\u{0085}\0\0x"), "\u{feff}{}\u{0085} x");
     assert_eq!(replace_control_sequence_spacers("\0\0 "), "{} ");
+    assert_eq!(replace_control_sequence_spacers("\\leqslant\0<"), "\\leqslant<");
+    assert_eq!(replace_control_sequence_spacers("\\leqslant\0+"), "\\leqslant+");
+    assert_eq!(replace_control_sequence_spacers("\\leqslant\01"), "\\leqslant 1");
+    assert_eq!(replace_control_sequence_spacers("\\leqslant\0x"), "\\leqslant x");
     assert_eq!(replace_control_sequence_spacers("a\r\nb\rc"), "a\nbc");
   }
 
@@ -1487,7 +1508,12 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let transform = Transform::new(ConversionMode::BibTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig {
+      mode: ConversionMode::BibTeX,
+      mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() },
+      math_alpha_num: true,
+      ..TransformConfig::default()
+    }).unwrap();
     for (input, expected) in [
       ("xa", "Xa"),
       ("ya", "\\beta a"),
@@ -1528,7 +1554,7 @@ mod tests {
       ("^a\n", "^b", "^a\n^b"),
     ] {
       let charmap = [("x".into(), TeX::in_mode(Mode::Math, first.into())), ("y".into(), TeX::in_mode(Mode::Math, second.into()))].into_iter().collect();
-      let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+      let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
       assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("xy"), format!("${expected}$"));
     }
   }
@@ -1545,11 +1571,11 @@ mod tests {
       ("\\textsuperscript{a}tail", "\\textsuperscript{b}", "\\textsuperscript{a}tail\\textsuperscript{b}"),
     ] {
       let charmap = [("x".into(), TeX::in_mode(Mode::Text, first.into())), ("y".into(), TeX::in_mode(Mode::Text, second.into()))].into_iter().collect();
-      let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+      let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
       assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("xy"), expected);
     }
     let charmap = [("x".into(), TeX::in_mode(Mode::Text, "\\textsubscript{a}".into()))].into_iter().collect();
-    let transform = Transform::new(ConversionMode::BibTeXCreator, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mode: ConversionMode::BibTeXCreator, mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("xx"), "{\\textsubscript{aa}}");
   }
 
@@ -1573,7 +1599,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut converter = transform.with_options(TranslateOptions::default());
     for (input, expected) in [
       ("xyx", "\\textsubscript{a}$_b$\\textsubscript{a}"),
@@ -1600,7 +1626,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("xyz"), "$^{\\alpha{}b\\beta}$");
     assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("vxy"), "$\\verb|}|^{\\alpha{}b}$");
   }
@@ -1627,7 +1653,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
     let mut converter = transform.with_options(TranslateOptions::default());
     for (input, expected) in [("xx", "$^{aa}$"), ("xyx", "$^a_{b}^a$"), ("xzx", "$^a+^a$"), ("xtx", "$^a$t$^a$"), ("x", "$^a$")] {
       assert_eq!(converter.tolatex(input), expected);
@@ -1639,7 +1665,7 @@ mod tests {
   fn single_script_on_math_exit() {
     for (argument, expected) in [("a", "^a"), ("é", "^é"), ("𝒜", "^{𝒜}"), ("ab", "^{ab}"), ("\\alpha", "^{\\alpha}"), ("\n", "^{\n}")] {
       let charmap = [("x".into(), TeX::in_mode(Mode::Math, format!("^{{{argument}}}")))].into_iter().collect();
-      let transform = Transform::new(ConversionMode::BibLaTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+      let transform = Transform::new(TransformConfig { mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() }, ..TransformConfig::default() }).unwrap();
       for bracemath in [false, true] {
         let actual = transform.with_options(TranslateOptions { bracemath, ..TranslateOptions::default() }).tolatex("x ");
         assert_eq!(actual, if bracemath { format!("{{${expected}$}} ") } else { format!("${expected}$ ") });

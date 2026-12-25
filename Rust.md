@@ -178,10 +178,18 @@ Case protection controls inferred protection and formatting-command protection;
 explicit `<nc>` and `nocase` markup remains active either way.
 Title casing preserves Greek letters, which may represent case-sensitive symbols.
 
+`TransformConfig::math_alpha_num` defaults to `false`: unmapped ASCII letters
+and digits return to text mode. Enable it to let them remain in an active math
+run. It never applies to creator conversion, including `BibTeXCreator` mode.
+Explicit math mappings are unaffected.
+
 `TeX::textcontrolsequencespacer` and `TeX::mathcontrolsequencespacer` mark output
-that needs a separator after concatenation in the corresponding mode.
+that may need a separator after concatenation in the corresponding mode.
 `TransformOptions::control_sequence_spacers` retains the internal NUL markers;
 resolve them after joining fragments with `replace_control_sequence_spacers`.
+The resolver separates output from following ASCII letters, preserves
+following whitespace with an empty group, and removes markers before all
+other characters.
 
 ## Building from Source
 

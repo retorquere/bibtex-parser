@@ -37,6 +37,9 @@ pub struct TransformConfig {
   pub bibtex: bool,
   /// Infer case protection for capitalized words.
   pub brace_protection: bool,
+  /// Extend active math runs across unmapped ASCII alphanumerics; defaults to false.
+  /// Ignored for creator conversion, including explicitly selected BibTeXCreator mode.
+  pub math_alpha_num: bool,
   /// Consecutive opening and closing characters interpreted as quotation delimiters.
   pub quotes: String,
   /// Character maps, package preferences and overrides.
@@ -44,12 +47,13 @@ pub struct TransformConfig {
 }
 
 impl Default for TransformConfig {
-  /// Use BibLaTeX formatting with default mappings and no inferred case protection.
+  /// Use BibLaTeX formatting with default mappings, no inferred case protection, and no math continuation.
   fn default() -> Self {
     Self {
       mode: ConversionMode::BibLaTeX,
       bibtex: false,
       brace_protection: false,
+      math_alpha_num: false,
       quotes: String::new(),
       mappings: MapOptions::default(),
     }
@@ -65,17 +69,22 @@ pub struct Transform {
 
 impl Transform {
   /// Build the selected mapping tables and return invalid mapping configuration as errors.
+  ///
+  /// Only non-creator field conversion can enable math_alpha_num; creator conversion
+  /// retains text-mode passthrough without changing explicit math mappings.
   pub fn new(config: TransformConfig) -> Result<Self, String> {
-    let text = unicode_to_latex::Transform::new(config.mode, config.mappings.clone())?;
+    let text = unicode_to_latex::Transform::new(config.clone())?;
     // BibTeX creator names require their own grouping policy; other styles retain their mode.
     let creator_mode = if config.mode == ConversionMode::BibTeX { ConversionMode::BibTeXCreator } else { config.mode };
-    let creator = unicode_to_latex::Transform::new(creator_mode, config.mappings.clone())?;
+    // Creator names always keep unmapped text out of math, regardless of the configured extension.
+    let creator = unicode_to_latex::Transform::new(TransformConfig { mode: creator_mode, math_alpha_num: false, ..config.clone() })?;
     Ok(Self { text, creator, config })
   }
 
   /// Convert input to NFC LaTeX and return required packages, including supplied packages.
   pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
     let source = sanitize(source);
+    // Use the creator transformer to suppress math_alpha_num even for styles without a distinct creator mode.
     let transform = if options.creator { &self.creator } else { &self.text };
     // Creator input is a person or organization name, never a title to be title-cased.
     if options.creator {

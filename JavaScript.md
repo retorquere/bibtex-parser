@@ -99,6 +99,11 @@ package names into a supplied `Set` with `packages`. Package alternatives on bas
 are not reported unless their package mapping is selected. Custom mapping `alt` entries
 declare required packages. Bracing defaults to true; set `bracemath: false` to disable it.
 
+Set `mathAlphaNum: true` in the transformer configuration to let unmapped ASCII
+letters and digits remain in an active math run. The default is `false`, so these
+characters return to text mode. This option never applies to creator conversion,
+including `bibtex-creator` mode. Explicit math mappings are unaffected.
+
 If a combining mark cannot be applied, the converted prefix is retained and that
 mark and all following marks remain literal in the prefix's output mode.
 
@@ -107,6 +112,8 @@ Custom mapping entries can set `textcontrolsequencespacer: true` or
 in the corresponding mode. Set `preservecontrolsequencespacers: true` in
 `Transform.tolatex` options to retain these markers until fragments have been joined,
 then resolve them with the exported `replace_control_sequence_spacers` helper.
+It separates output from following ASCII letters, preserves whitespace, and
+does not add a space before other characters.
 `controlsequencespacers: true` has the same effect.
 
 The `biblatex`, `bibtex`, and `minimal` exports expose their mapping tables, each with

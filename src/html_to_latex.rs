@@ -76,8 +76,10 @@ pub struct JsTransform(Transform);
 #[wasm_bindgen]
 impl JsTransform {
   /// Construct a converter from JavaScript configuration and mapping overrides.
+  ///
+  /// math_alpha_num affects non-creator field text only; creator conversions ignore it.
   #[wasm_bindgen(constructor)]
-  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, quotes: &str, mappings: JsValue) -> Result<JsTransform, JsError> {
+  pub fn new(mode: &str, bibtex: bool, brace_protection: bool, math_alpha_num: bool, quotes: &str, mappings: JsValue) -> Result<JsTransform, JsError> {
     let mode = match mode {
       "bibtex-minimal" => ConversionMode::BibTeXMinimal,
       "biblatex-minimal" => ConversionMode::BibLaTeXMinimal,
@@ -87,7 +89,7 @@ impl JsTransform {
       _ => return Err(JsError::new(&format!("unknown transform mode: {mode}"))),
     };
     let mappings = serde_wasm_bindgen::from_value(mappings).map_err(|error| JsError::new(&error.to_string()))?;
-    let config = TransformConfig { mode, bibtex, brace_protection, quotes: quotes.to_owned(), mappings };
+    let config = TransformConfig { mode, bibtex, brace_protection, math_alpha_num, quotes: quotes.to_owned(), mappings };
     Ok(Self(Transform::new(config).map_err(|error| JsError::new(&error))?))
   }
 
@@ -866,6 +868,31 @@ mod tests {
     assert_eq!(converter.tolatex("O<sub><i>abc</i></sub> <sup>def</sup> test", options).unwrap().latex, "O{\\textsubscript{{\\emph{abc}}}} {\\textsuperscript{def}} Test");
   }
 
+  /// Extend math across ASCII text only when enabled and never during creator conversion.
+  #[test]
+  fn math_alpha_num_configuration() {
+    for mode in [ConversionMode::BibTeX, ConversionMode::BibLaTeX, ConversionMode::BibTeXCreator] {
+      for math_alpha_num in [false, true] {
+        let converter = Transform::new(TransformConfig { mode, math_alpha_num, ..TransformConfig::default() }).unwrap();
+        for markup in [Markup::None, Markup::Minimal, Markup::Full] {
+          for creator in [false, true] {
+            for (input, disabled, enabled) in [
+              ("k⋅p", "k{$\\cdot$}p", "k{$\\cdot p$}"),
+              ("⟨001\u{0305}⟩", "{$\\langle$}00{$\\overline 1\\rangle$}", "{$\\langle 00\\overline 1\\rangle$}"),
+              ("⟨a\u{0315}⟩", "{$\\langle$}a \u{0315}{$\\rangle$}", "{$\\langle a$} \u{0315}{$\\rangle$}"),
+              ("⟨a b⟩", "{$\\langle$}a b{$\\rangle$}", "{$\\langle a$} b{$\\rangle$}"),
+            ] {
+              let options = TransformOptions { markup: Some(markup), creator, title_case: false, ..TransformOptions::default() };
+              // Both creator entry points override the opt-in, regardless of the markup path.
+              let expected = if math_alpha_num && !creator && mode != ConversionMode::BibTeXCreator { enabled } else { disabled };
+              assert_eq!(converter.tolatex(input, options).unwrap().latex, expected, "{input} {math_alpha_num} {markup:?} {creator}");
+            }
+          }
+        }
+      }
+    }
+  }
+
   /// Select creator grouping, preserve name case, and avoid extra math braces inside protected text.
   #[test]
   fn creator_and_protected_math() {
@@ -873,6 +900,7 @@ mod tests {
     let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
+      math_alpha_num: true,
       mappings: MapOptions { charmap: Some(map), ..MapOptions::default() },
       ..TransformConfig::default()
     })

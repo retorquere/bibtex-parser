@@ -461,6 +461,8 @@ export interface TransformConfig {
   /** Select BibTeX rather than BibLaTeX markup control sequences; defaults to true in BibTeX modes. */
   bibtex?: boolean
   braceProtection?: boolean
+  /** Extend math runs across unmapped ASCII alphanumerics; defaults to false and never applies to creators. */
+  mathAlphaNum?: boolean
   quotes?: string
   mappings?: MapOptions
 }
@@ -499,7 +501,7 @@ export class Transform {
   /** Configure the output mode, mappings, case protection, and quotation delimiters. */
   constructor(config: TransformConfig = {}) {
     const mode = config.mode ?? 'biblatex'
-    this.#transform = new JsTransform(mode, config.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), config.braceProtection ?? false, config.quotes ?? '', config.mappings ?? {})
+    this.#transform = new JsTransform(mode, config.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), config.braceProtection ?? false, config.mathAlphaNum ?? false, config.quotes ?? '', config.mappings ?? {})
   }
 
   /** Convert input, returning the LaTeX and required packages for that call. */
