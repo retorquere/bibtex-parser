@@ -157,7 +157,7 @@ static LEADING_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"^(\p{Lu}[
 /// Match mixed-case words.
 static MIXED_CASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*(?:[- \t\n\u{00a0}][\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*|-\d+)*").unwrap());
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}+").unwrap());
-static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:https?|mailto)://[^\s]+").unwrap());
+static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:https?://|mailto:)[^\s]+").unwrap());
 static PARAGRAPHS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\par[\s~]+)+").unwrap());
 static LINE_BREAKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\\\)+\n\n").unwrap());
 static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
@@ -783,6 +783,13 @@ mod tests {
     };
     assert_eq!(converter.tolatex("growth on r-Plane sapphire", options.clone()).unwrap().latex, "Growth on R-{{Plane}} Sapphire");
     assert_eq!(converter.tolatex("growth on e-Commerce sites", options).unwrap().latex, "Growth on E-{{Commerce}} Sites");
+  }
+
+  /// Preserve the case of email addresses in mailto URIs during title casing.
+  #[test]
+  fn mailto_uri_case_protection() {
+    let options = TransformOptions { case_protection: true, ..TransformOptions::default() };
+    assert_eq!(bibtex("mailto:lowercase.person@example.org", options).latex, "{{mailto:lowercase.person@example.org}}");
   }
 
   /// Apply title casing independently from case-protection inference.
