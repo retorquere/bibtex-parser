@@ -225,11 +225,12 @@ impl TitleToken {
 pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec<TitleToken> {
   let (mut position, mut segment_start) = (0, true);
   let source: String = characters.iter().collect();
+  let markup_contexts = markup_contexts(characters);
   let mut remaining = source.as_str();
   let mut tokens = Vec::new();
   while position < characters.len() {
     let start = position;
-    let (text, mut kind) = recognize(remaining, characters, position, recognize_markup);
+    let (text, mut kind) = recognize(remaining, characters, position, recognize_markup, markup_contexts[position]);
     // Recognizers slice the UTF-8 source by bytes; tokens expose offsets into `characters`.
     let end = start + text.chars().count();
     remaining = &remaining[text.len()..];
@@ -290,7 +291,7 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
 ///
 /// `position` is a scalar offset into `characters`; `source` is the corresponding UTF-8 suffix.
 /// The final fallback consumes one character (or an ellipsis) so progress is guaranteed.
-fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, TokenKind) {
+fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool, is_inside_markup: bool) -> (&'source str, TokenKind) {
   use TokenKind as Kind;
 
   // Keep markup and layout intact before text-oriented recognizers can absorb their contents.
@@ -317,7 +318,7 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   else if let Some(text) = acronym(source) {
     (text, Kind::word(WordKind::Acronym))
   }
-  else if !inside_markup(characters, position) && let Some(text) = preposition(source) {
+  else if !is_inside_markup && let Some(text) = preposition(source) {
     // Inside markup, leave text to ordinary word recognition.
     (text, Kind::word(WordKind::Preposition { case_as_word: false }))
   }
@@ -375,30 +376,38 @@ fn word(source: &str) -> Option<(&str, TokenKind)> {
   Some((text, kind))
 }
 
-/// Determine whether the scalar offset is inside an HTML-style markup element.
+/// Precompute whether each scalar offset is inside an HTML-style markup element.
 ///
-/// Only complete tags before `start` affect depth. Closing tags decrement it, declarations
-/// beginning with `!` are ignored, and other opening tags increment it. This small scan is used to
-/// avoid classifying markup contents as prepositions; it is not intended to validate HTML.
-fn inside_markup(characters: &[char], start: usize) -> bool {
+/// Each entry describes the depth before that scalar offset, so a complete tag affects positions
+/// after its closing `>`, matching the tokenizer's former prefix scan. Closing tags decrement it,
+/// declarations beginning with `!` are ignored, and other opening tags increment it. This does
+/// not validate HTML; computing the state once avoids rescanning every prefix for each token.
+fn markup_contexts(characters: &[char]) -> Vec<bool> {
+  let mut contexts = vec![false; characters.len() + 1];
   let (mut position, mut depth) = (0, 0usize);
-  while position < start {
-    if characters[position] == '<'
-      && let Some(relative_end) = characters[position..start].iter().position(|character| *character == '>')
-    {
-      let end = position + relative_end;
-      if characters.get(position + 1) == Some(&'/') {
-        depth = depth.saturating_sub(1);
+  while position < characters.len() {
+    if characters[position] == '<' {
+      if let Some(relative_end) = characters[position..].iter().position(|character| *character == '>') {
+        let end = position + relative_end;
+        contexts[position..=end].fill(depth > 0);
+        if characters.get(position + 1) == Some(&'/') {
+          depth = depth.saturating_sub(1);
+        }
+        else if characters.get(position + 1) != Some(&'!') {
+          depth += 1;
+        }
+        position = end + 1;
+        contexts[position] = depth > 0;
+        continue;
       }
-      else if characters.get(position + 1) != Some(&'!') {
-        depth += 1;
-      }
-      position = end + 1;
-      continue;
+      // No later `>` exists, so the remaining characters cannot affect markup depth.
+      contexts[position..].fill(depth > 0);
+      break;
     }
     position += 1;
+    contexts[position] = depth > 0;
   }
-  depth > 0
+  contexts
 }
 
 /// Find the token range for a complete hyphenated run.
@@ -693,6 +702,39 @@ mod tests {
     assert_eq!(markup("<a\nb>tail"), Some("<a\nb>"));
     assert_eq!(markup("<a"), None);
     assert_eq!(markup("text<a>"), None);
+  }
+
+  /// Preserve the markup-depth boundary used to suppress preposition classification within tags.
+  #[test]
+  fn markup_contexts_preserve_preposition_classification() {
+    let characters: Vec<char> = "<i>of</i> of".chars().collect();
+    let contexts = markup_contexts(&characters);
+    assert!(contexts[3]);
+    assert!(!contexts[9]);
+
+    let tokens = tokenize_title(&characters, true);
+    let prepositions: Vec<_> = tokens
+      .iter()
+      .filter(|token| token.kind.is_word())
+      .map(|token| (token.text(&characters), token.kind.casing_word_kind()))
+      .collect();
+    assert_eq!(
+      prepositions,
+      [
+        ("of".into(), Some(WordKind::Plain)),
+        ("of".into(), Some(WordKind::Preposition { case_as_word: false })),
+      ]
+    );
+  }
+
+  /// Keep long unmarked input practical while preserving every word and separator token.
+  #[test]
+  fn large_plain_input_tokenizes_completely() {
+    let characters: Vec<char> = "word ".repeat(20_000).chars().collect();
+    let tokens = tokenize_title(&characters, false);
+
+    assert_eq!(tokens.len(), 40_000);
+    assert_eq!(tokens.iter().filter(|token| token.kind.is_word()).count(), 20_000);
   }
 
   /// Match words, numeric contraction suffixes, and Unicode domain labels.
