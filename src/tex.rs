@@ -1150,19 +1150,28 @@ impl Markup {
   }
 }
 
-/// Detect lowercase-shaped words that need case protection in rendered title text.
-/// Mask tags with word joiners so formatting cannot introduce artificial word boundaries.
+/// Detect whether rendered title text contains a token that needs case protection.
+///
+/// Inline markup is replaced by word joiners before tokenization, so formatting tags don't split
+/// a word or create a casing boundary. Tokens are checked individually, except complete
+/// hyphenated runs, which are checked as one unit. A unit needs protection when its casing shape
+/// contains at least one lowercase-like letter (`x`) and no uppercase/titlecase letter (`X`);
+/// numbers and uncased characters do not affect that test. `Other` tokens use their literal text
+/// because their token shape is not a x/X letter-casing summary.
 fn needs_case_protection(text: &str) -> bool {
   let mut characters: Vec<char> = text.chars().collect();
   for tag in strip_markup(text).markup {
     let end = tag.source_start + tag.text.chars().count();
+    // Preserve source offsets while preventing markup tags from splitting visible words.
     characters[tag.source_start..end].fill('\u{2060}');
   }
   let tokens = tokenize_title(&characters, false);
   let mut index = 0;
   while index < tokens.len() {
+    // Check a complete hyphenated word as one casing unit; otherwise check one token at a time.
     let run = hyphenated_run(&tokens, &characters, index).unwrap_or(index..index + 1);
     let shape = tokens[run.clone()].iter().map(|token| if token.kind == TokenKind::Other { token_text(token, &characters) } else { token.shape.clone() }).collect::<String>();
+    // Lowercase-like letters without any uppercase/titlecase letters indicate case protection.
     if shape.contains('x') && !shape.contains('X') {
       return true;
     }
