@@ -1007,12 +1007,21 @@ impl Parser {
 
   /// Close the nearest matching ancestor, leaving intervening nodes unclosed.
   fn close_tag(&mut self, token: &Token) {
-    self.current_text = None;
     // The tokenizer emits a closing-tag token at EOF even without the final `>`.
-    // Such a token is not a complete source delimiter and therefore cannot close an AST node.
+    // Keep it as literal text instead of closing an AST node or dropping its source.
     if self.source.get(token.byte_end) != Some(&b'>') {
+      let start = token.byte_start - 2;
+      self.literal(&Token {
+        byte_start: start,
+        byte_end: token.byte_end,
+        char_start: token.char_start - 2,
+        char_end: token.char_end,
+        value: slice(&self.source, start, token.byte_end),
+        kind: TokenKind::Literal,
+      });
       return;
     }
+    self.current_text = None;
     let target = self.stack.iter().rposition(|id| matches!(&self.nodes[*id], ArenaNode::Tag(tag) if tag.tag.name == token.value.trim()));
     // An unmatched close is ignored rather than implicitly closing unrelated open elements.
     if let Some(position) = target {
@@ -1281,9 +1290,41 @@ mod tests {
 
     let unclosed = parse("<a>text</a").unwrap();
     assert!(tag(&unclosed[0]).close.is_none());
+    assert_eq!(stringify(&unclosed), "<a>text</a");
     let incomplete_comment = parse("<!-- unfinished").unwrap();
     assert!(tag(&incomplete_comment[0]).close.is_none());
     assert_eq!(stringify(&incomplete_comment), "<!-- unfinished");
+  }
+
+  #[test]
+  /// Preserve incomplete closing-tag source as literal text at EOF.
+  fn incomplete_closing_tags_remain_text() {
+    let source = "é text</div";
+    let ast = parse(source).unwrap();
+    assert_eq!(stringify(&ast), source);
+    assert_eq!(
+      ast,
+      vec![Node::Text(Text {
+        byte_start: 0,
+        byte_end: source.len(),
+        char_start: 0,
+        char_end: source.chars().count(),
+        value: source.into(),
+      })]
+    );
+
+    let source = "<div>text</div";
+    let ast = parse(source).unwrap();
+    let div = tag(&ast[0]);
+    assert!(div.close.is_none());
+    assert_eq!(stringify(&ast), source);
+    assert_eq!(children(div), &[Node::Text(Text {
+      byte_start: 5,
+      byte_end: source.len(),
+      char_start: 5,
+      char_end: source.chars().count(),
+      value: "text</div".into(),
+    })]);
   }
 
   #[test]
