@@ -180,8 +180,10 @@ Title casing preserves Greek letters, which may represent case-sensitive symbols
 
 `TransformConfig::math_alpha_num` defaults to `false`: unmapped ASCII letters
 and digits return to text mode. Enable it to let them remain in an active math
-run. It never applies to creator conversion, including `BibTeXCreator` mode.
-Explicit math mappings are unaffected.
+run. The option is ignored for creator conversion, but `<span class="math">`
+enables it for all descendants in both field and creator conversion. Inside
+such spans, mappings with both text and math forms prefer math, and ASCII letters
+and digits can start a math run.
 
 `TeX::textcontrolsequencespacer` and `TeX::mathcontrolsequencespacer` mark output
 that may need a separator after concatenation in the corresponding mode.

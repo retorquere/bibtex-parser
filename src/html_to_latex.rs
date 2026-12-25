@@ -77,7 +77,7 @@ pub struct JsTransform(Transform);
 impl JsTransform {
   /// Construct a converter from JavaScript configuration and mapping overrides.
   ///
-  /// math_alpha_num affects non-creator field text only; creator conversions ignore it.
+  /// math_alpha_num affects non-creator field text; math spans enable it independently.
   #[wasm_bindgen(constructor)]
   pub fn new(mode: &str, bibtex: bool, brace_protection: bool, math_alpha_num: bool, quotes: &str, mappings: JsValue) -> Result<JsTransform, JsError> {
     let mode = match mode {
@@ -119,6 +119,7 @@ struct Element {
   smallcaps: bool,
   relax: bool,
   enquote: bool,
+  math: bool,
   children: Vec<Fragment>,
 }
 
@@ -226,7 +227,7 @@ pub(crate) fn convert(
     latex: String::new(),
     embraced: false,
   };
-  renderer.walk(&Fragment::Element(root), false);
+  renderer.walk(&Fragment::Element(root), false, false);
   // Resolve boundary markers only after adjacent fragments have been joined.
   let latex = if options.control_sequence_spacers { renderer.latex } else { replace_control_sequence_spacers(&renderer.latex) };
   // Normalize redundant line and paragraph breaks after all fragments have been joined.
@@ -402,6 +403,7 @@ impl Builder<'_> {
     element.smallcaps = matches!(name.as_str(), "sc" | "x-smallcaps") || classes.contains("smallcaps") || !self.attribute(tag, "smallcaps").is_empty() || self.attribute(tag, "style").to_ascii_lowercase().contains("small-caps");
     element.relax = classes.contains("relax") || !self.attribute(tag, "relax").is_empty();
     element.enquote = classes.contains("enquote") || !self.attribute(tag, "enquote").is_empty();
+    element.math = name == "span" && classes.contains("math");
     // Superscripts, subscripts and protected text contribute to title-case
     // context but must not themselves be title-cased.
     if element.protect {
@@ -538,8 +540,8 @@ impl Builder<'_> {
 }
 
 impl Renderer<'_, '_> {
-  /// Render fragments with case protection, control sequence spacing, and package collection.
-  fn walk(&mut self, fragment: &Fragment, protected: bool) {
+  /// Render fragments with inherited case protection and math-span context.
+  fn walk(&mut self, fragment: &Fragment, protected: bool, math: bool) {
     match fragment {
       Fragment::Raw(value) => self.latex.push_str(value),
       Fragment::Text { value, offset, title_case } => {
@@ -552,6 +554,7 @@ impl Renderer<'_, '_> {
           preservecontrolsequencespacers: true,
           ..TranslateOptions::default()
         });
+        translation.math_alpha_num = math;
         self.latex.push_str(&translation.tolatex(&selected));
         self.translation.packages.extend(translation.packages);
       }
@@ -596,7 +599,7 @@ impl Renderer<'_, '_> {
           self.latex.push_str(&prefix);
         }
         for child in &element.children {
-          self.walk(child, protected || protect);
+          self.walk(child, protected || protect, math || element.math);
         }
         self.latex.push_str(&suffix);
       }
@@ -891,6 +894,29 @@ mod tests {
               assert_eq!(converter.tolatex(input, options).unwrap().latex, expected, "{input} {math_alpha_num} {markup:?} {creator}");
             }
           }
+        }
+      }
+    }
+  }
+
+  /// Prefer available math mappings throughout math spans without affecting siblings.
+  #[test]
+  fn math_spans_inherit_math_preference() {
+    let charmap: crate::CharMap = [("x".into(), crate::TeX { text: Some("T".into()), math: Some("M".into()), ..crate::TeX::default() })].into_iter().collect();
+    for mode in [ConversionMode::BibTeX, ConversionMode::BibTeXCreator, ConversionMode::BibLaTeX] {
+      let converter = Transform::new(TransformConfig {
+        mode,
+        bibtex: true,
+        mappings: MapOptions { charmap: Some(charmap.clone()), ..MapOptions::default() },
+        ..TransformConfig::default()
+      }).unwrap();
+      for markup in [Markup::Minimal, Markup::Full] {
+        for creator in [false, true] {
+          let options = TransformOptions { markup: Some(markup), creator, title_case: false, ..TransformOptions::default() };
+          assert_eq!(converter.tolatex("x<span class='other math'>x<i>y1</i>2</span>x", options.clone()).unwrap().latex, "T{$M$}\\emph{{$y1$}}{$2$}T");
+          assert_eq!(converter.tolatex("<span class='math'>x!x</span>", options.clone()).unwrap().latex, "{$M$}!{$M$}");
+          assert_eq!(converter.tolatex("<span class='math'>a\u{0315} \u{e000}\u{0315}</span>", options.clone()).unwrap().latex, "{$a$} \u{0315} \u{e000} \u{0315}");
+          assert_eq!(converter.tolatex("<span class='other'>x</span>", options).unwrap().latex, "T");
         }
       }
     }

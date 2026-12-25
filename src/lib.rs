@@ -38,7 +38,7 @@ pub struct TransformConfig {
   /// Infer case protection for capitalized words.
   pub brace_protection: bool,
   /// Extend active math runs across unmapped ASCII alphanumerics; defaults to false.
-  /// Ignored for creator conversion, including explicitly selected BibTeXCreator mode.
+  /// Ignored for creator conversion; explicit math spans enable it independently.
   pub math_alpha_num: bool,
   /// Consecutive opening and closing characters interpreted as quotation delimiters.
   pub quotes: String,
@@ -70,8 +70,7 @@ pub struct Transform {
 impl Transform {
   /// Build the selected mapping tables and return invalid mapping configuration as errors.
   ///
-  /// Only non-creator field conversion can enable math_alpha_num; creator conversion
-  /// retains text-mode passthrough without changing explicit math mappings.
+  /// Creator conversion ignores configured math_alpha_num outside explicit math spans.
   pub fn new(config: TransformConfig) -> Result<Self, String> {
     let text = unicode_to_latex::Transform::new(config.clone())?;
     // BibTeX creator names require their own grouping policy; other styles retain their mode.

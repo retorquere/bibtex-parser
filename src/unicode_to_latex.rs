@@ -27,8 +27,9 @@
 //! For each mapping, `Translation::text_to_latex` uses `TeX::get` to select the
 //! string for the current mode. If it is unavailable, `Mode::other` switches
 //! mode and a `$` delimiter is added, optionally inside braces. If neither mode
-//! has a string, the mapping is skipped. When both strings exist, staying in
-//! the current mode avoids unnecessary math delimiters.
+//! has a string, the mapping is skipped. When both forms exist, the default is
+//! to stay in the current mode to minimize switches. Math spans are the
+//! exception: they prefer the math form whenever available.
 //!
 //! `Transform::braceorspace` applies grouping required for accents or BibTeX
 //! creator names. It can leave NUL markers after control words;
@@ -271,10 +272,10 @@ impl TeX {
 
   /// Create a text-primary entry, optionally allowing ASCII alphanumerics in math mode.
   ///
-  /// The optional math form keeps an existing math run open; it never starts one.
+  /// The optional math form keeps an existing math run open, or starts one inside a math span.
   /// Disabling it or encountering non-ASCII text, punctuation, or whitespace forces text mode.
   fn text(text: String, math_alpha_num: bool) -> Self {
-    // Restrict continuation to plain ASCII letters and digits rather than inferring formulas from prose.
+    // Restrict math passthrough to plain ASCII letters and digits rather than inferring formulas from prose.
     let math = if math_alpha_num && text.bytes().all(|b| b.is_ascii_alphanumeric()) {
       Some(text.clone())
     } else {
@@ -502,7 +503,9 @@ impl ScriptRun {
   /// Append a mapping, closing the preceding run when its output mode or script kind differs.
   ///
   /// Merge arguments inside one group, inserting `{}` where an ASCII letter would
-  /// otherwise extend a preceding TeX control word. Preserve requested control sequence spacers.
+  /// otherwise extend a preceding TeX control word. Flush an incompatible run
+  /// before starting the next one so different script kinds cannot merge.
+  /// Preserve requested control sequence spacers.
   fn append(&mut self, latex: &mut String, transform: &Transform, mode: Mode, script: &ScriptMapping, controlsequencespacer: bool) {
     if self.state != Some((mode, script.kind)) {
       self.flush(latex, transform, false);
@@ -522,8 +525,12 @@ impl ScriptRun {
     self.control_word = script.control_word && !controlsequencespacer;
   }
 
-  /// Emit and clear the run, preserving creator grouping and math-only single-token unbracing.
+  /// Emit pending script arguments into `latex` and clear the run; an empty run does nothing.
   ///
+  /// Call this before switching modes, emitting ordinary text, starting a different
+  /// script kind, or finishing conversion, so output remains ordered and a script
+  /// stays within its original mode. `unbrace_single` is true only on a math-to-text
+  /// switch; all other flushes preserve the mapping's original single-argument braces.
   /// Math keeps the original brace choice for a single mapping and braces merged
   /// arguments. When leaving math, `unbrace_single` permits removing braces around
   /// one UTF-16 code unit other than a line terminator. Text always emits a braced
@@ -615,10 +622,16 @@ impl ConversionMode {
 /// from a following ASCII letter, preventing e.g. `\alpha` plus `b` becoming `\alphab`.
 pub struct Transform {
   map: CharMap,
+  /// Script metadata for math forms, keyed by Unicode input.
+  ///
+  /// A character's text and math forms can have different script kinds or
+  /// arguments, or only one form may be a script. Keeping separate caches lets
+  /// conversion use the classification for the mode actually being emitted.
   math_script: IndexMap<String, ScriptMapping>,
+  /// Script metadata for text forms, keyed by Unicode input; see `math_script`.
   text_script: IndexMap<String, ScriptMapping>,
   mode: ConversionMode,
-  /// Allow unmapped ASCII alphanumerics to remain in an active math run; disabled by default.
+  /// Allow unmapped ASCII alphanumerics in math mode; disabled by default.
   math_alpha_num: bool,
 }
 
@@ -627,6 +640,8 @@ pub struct Transform {
 pub struct Translation<'a> {
   pub(crate) transform: &'a Transform,
   options: TranslateOptions,
+  /// Enable ASCII math passthrough for a markup math span.
+  pub(crate) math_alpha_num: bool,
   /// Package hints accumulated across calls to `tolatex`.
   pub packages: IndexSet<String>,
 }
@@ -719,7 +734,7 @@ impl Transform {
 
   /// Create a translation context that borrows this map and owns its options.
   pub fn with_options(&self, options: TranslateOptions) -> Translation<'_> {
-    Translation { transform: self, options, packages: IndexSet::new() }
+    Translation { transform: self, options, math_alpha_num: false, packages: IndexSet::new() }
   }
 
   /// Return the conversion mode selected when this transform was built.
@@ -891,7 +906,11 @@ impl Translation<'_> {
   }
 
   /// Convert text, using ordered-NFD lookup keys in full modes, and accumulate packages.
+  ///
+  /// Flush pending scripts before mode delimiters, ordinary mappings, and the final
+  /// math delimiter so script arguments remain ordered and in their selected mode.
   fn text_to_latex(&mut self, text: &str) -> String {
+    let math_alpha_num = self.transform.math_alpha_num || self.math_alpha_num;
     // Output starts in text mode; each mapping may require switching modes.
     let mut mode = Mode::Text;
     // Delimiters used when switching into each mode, optionally protected by braces.
@@ -979,9 +998,12 @@ impl Translation<'_> {
               following.push(TeX::in_mode(Mode::Text, format!(" {mark}")));
             }
           }
-          // Known mappings and accents determine their own modes. Only an unmapped
-          // base must return to text unless ASCII math continuation is enabled.
-          if !has_mapping && (!self.transform.math_alpha_num || entry.math.as_ref().is_some_and(|math| !math.bytes().all(|b| b.is_ascii_alphanumeric()))) {
+          // An unmapped base initially has both forms so math-only accents can
+          // apply. If no mapping or accent resolved, restore the same ASCII
+          // passthrough policy as TeX::text: keep math only for alphanumerics
+          // when enabled. This combined-character path bypasses TeX::text.
+          // Resolved mappings and accents retain their own available modes.
+          if !has_mapping && (!math_alpha_num || entry.math.as_ref().is_some_and(|math| !math.bytes().all(|b| b.is_ascii_alphanumeric()))) {
             entry.math = None;
           }
           Some(entry)
@@ -990,10 +1012,11 @@ impl Translation<'_> {
 
       let was_mapped = mapped.is_some();
       // Preserve unsupported characters verbatim rather than dropping them.
-      let mapped = mapped.unwrap_or_else(|| TeX::text(chr.matched().into(), self.transform.math_alpha_num));
+      let mapped = mapped.unwrap_or_else(|| TeX::text(chr.matched().into(), math_alpha_num));
       for (part, mapped) in std::iter::once(mapped).chain(following).enumerate() {
-        // A mapping absent from the current mode requires switching before appending it.
-        if mapped.get(mode).is_none() {
+        // Math spans prefer math forms; other text stays in the current mode when possible.
+        if (self.math_alpha_num && mode == Mode::Text && mapped.get(Mode::Math).is_some()) || mapped.get(mode).is_none() {
+          // Finish scripts in their original mode before inserting the delimiter.
           script.flush(&mut latex, self.transform, mode == Mode::Math);
           mode = mode.other();
           latex.push_str(delimiter(mode));
@@ -1043,8 +1066,8 @@ impl Translation<'_> {
         }
       }
     }
+    // Emit any pending script before closing the final math run.
     script.flush(&mut latex, self.transform, false);
-    // might still be in math mode at the end
     if mode == Mode::Math {
       latex.push_str(delimiter(Mode::Text));
     }
