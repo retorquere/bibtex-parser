@@ -1,4 +1,33 @@
 //! Apply title and sentence casing to rendered text while preserving markup and protected spans.
+//!
+//! Both casers extract minimal HTML tags, retaining their original text and positions. This gives
+//! tokenization continuous visible text even when markup occurs inside a word. They also locate
+//! protected elements in the input and map their contents to visible character ranges.
+//!
+//! When guessing is enabled and the visible title is neither all uppercase nor all lowercase,
+//! sentence casing removes protected ranges, retaining one space for each range containing
+//! whitespace. It tokenizes the result and counts eligible lowercase-shaped and other words.
+//! At least one lowercase-shaped word is required; if those words equal or outnumber the others,
+//! the original title is returned unchanged. Sentence casing locates quoted ranges after this
+//! decision, so quoted text participates in guessing even when quoted-text preservation is enabled.
+//!
+//! The visible text is tokenized into words and other title elements. Whole-title and token
+//! properties determine which words to case and how, producing nonoverlapping edits. Each edit
+//! maps original character boundaries to replacement boundaries, accounting for Unicode casing
+//! that expands a character. After applying the edits, the casers restore protected source text
+//! and reinsert the original tags at their translated positions.
+//!
+//! In the English-title pipeline, the renderer supplies `<x-case-pending>` around text whose
+//! capitalization must be kept, including eligible brace groups and inline math. The caser sees
+//! only these markers, not the source syntax. After casing, `sentence_case_title` restores the
+//! original text and replaces the pending tags with `<x-case-protected>` tags in strict mode,
+//! never in off mode, and in as-needed mode if the transformed text differs or a token or
+//! hyphenated run has lowercase-shaped letters without uppercase/titlecase letters. Otherwise,
+//! it removes the pending tags without replacing them. Other tokens are checked as literal text
+//! rather than by case shape.
+//!
+//! Final rendering converts `<x-case-protected>` to `<span class="nocase">`, signaling to
+//! consumers that apply casing after this library returns the title to leave that text unchanged.
 
 use crate::tokenizer::{TitleToken, TokenKind, TokenSubtype, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
 use regex::Regex;
