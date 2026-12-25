@@ -25,8 +25,10 @@
 
 use std::{error::Error, fmt};
 
-/// Tag names interpreted as markup by the minimal HTML converters.
-pub(crate) const MINIMAL_MARKUP_TAGS: &[&str] = &["pre", "emphasis", "span", "nc", "sc", "i", "b", "sup", "sub", "script"];
+/// Tag names interpreted as markup in minimal HTML mode, including internal casing markers.
+pub(crate) const MINIMAL_MARKUP_TAGS: &[&str] = &[
+  "pre", "emphasis", "span", "nc", "x-case-protected", "x-case-pending", "sc", "x-smallcaps", "i", "b", "sup", "sub", "script",
+];
 
 /// A token category in the flat HTML token stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -647,6 +649,7 @@ impl Tokenizer {
 }
 
 /// Tokenize a fragment, using byte and Unicode-scalar offsets.
+#[cfg(test)]
 pub(crate) fn tokenize(input: &str) -> Vec<Token> {
   tokenize_with_options(input, ParseOptions::default())
 }
@@ -1674,6 +1677,22 @@ mod tests {
     assert!(matches!(&ast[0], Node::Text(text) if text.value == "<em>x</em><strong>x</strong><input><iframe>"));
     assert_eq!(tag(&ast[1]).name, "i");
     assert!(matches!(&ast[2], Node::Text(text) if text.value == "</iframe>"));
+  }
+
+  /// Parse renderer-internal casing tags as minimal markup rather than literal text.
+  #[test]
+  fn minimal_html_accepts_casing_markers() {
+    let source = "<x-case-pending><x-case-protected><x-smallcaps>x</x-smallcaps></x-case-protected></x-case-pending>";
+    let ast = parse_with_options(source, ParseOptions { minimal_html: true }).unwrap();
+    let protection = tag(&ast[0]);
+    assert_eq!(protection.name, "x-case-pending");
+    let nocase = tag(&protection.children()[0]);
+    assert_eq!(nocase.name, "x-case-protected");
+    assert_eq!(tag(&nocase.children()[0]).name, "x-smallcaps");
+    assert_eq!(stringify(&ast), source);
+    let literal = "<case-protection><nocase><smallcaps>x</smallcaps></nocase></case-protection>";
+    let ast = parse_with_options(literal, ParseOptions { minimal_html: true }).unwrap();
+    assert!(matches!(&ast[..], [Node::Text(text)] if text.value == literal));
   }
 
   #[test]

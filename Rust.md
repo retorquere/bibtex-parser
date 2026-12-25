@@ -38,10 +38,15 @@ and the closing tag's byte range is `8..13`, which selects `</nc>`. These are ha
 the start is included, and the end points just after the final `>`.
 
 Set `ParseOptions { minimal_html: true, ..Default::default() }` with `parse_with_options`
-to recognize only `pre`, `emphasis`, `span`, `nc`, `sc`, `i`, `b`, `sup`, `sub`, and
-`script` as tags. Other markup and character references remain verbatim text. The same
-option is available through `tokenize_with_options`. In the converter, `script` encloses
-raw LaTeX; scripts are never executed.
+to recognize only `pre`, `emphasis`, `span`, `nc`, `sc`, `i`, `b`, `sup`, `sub`,
+`script`, and the internal `x-case-protected`, `x-case-pending`, and `x-smallcaps` tags.
+Other markup and character references remain verbatim text. The same option is available
+through `tokenize_with_options`. In the converter, `x-case-protected` and `x-case-pending` act
+like `nc`, and `x-smallcaps` acts like `sc`. `script` encloses raw LaTeX; scripts are never
+executed.
+
+Title and sentence casing also use minimal HTML: unrecognized tags, including their attributes,
+are treated as text rather than markup.
 
 ## Usage
 

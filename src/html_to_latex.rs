@@ -365,7 +365,7 @@ impl Builder<'_> {
         element.discard = tag.attributes.is_empty();
         ("", "")
       }
-      "a" | "img" | "nc" | "sc" | "address" | "header" | "section" | "tbody" | "html" | "head" | "body" => ("", ""),
+      "a" | "img" | "nc" | "x-case-protected" | "x-case-pending" | "sc" | "x-smallcaps" | "address" | "header" | "section" | "tbody" | "html" | "head" | "body" => ("", ""),
       _ if heading.is_some() => ("", ""),
       _ => {
         eprintln!("unexpected tag '{name}'");
@@ -395,8 +395,8 @@ impl Builder<'_> {
       element.suffix = "}\n\n".into();
     }
     // Explicit attributes, classes and CSS can carry formatting flags.
-    element.protect = !protected && (name == "nc" || classes.contains("nocase") || !self.attribute(tag, "nocase").is_empty());
-    element.smallcaps = name == "sc" || classes.contains("smallcaps") || !self.attribute(tag, "smallcaps").is_empty() || self.attribute(tag, "style").to_ascii_lowercase().contains("small-caps");
+    element.protect = !protected && (matches!(name.as_str(), "nc" | "x-case-protected" | "x-case-pending") || classes.contains("nocase") || !self.attribute(tag, "nocase").is_empty());
+    element.smallcaps = matches!(name.as_str(), "sc" | "x-smallcaps") || classes.contains("smallcaps") || !self.attribute(tag, "smallcaps").is_empty() || self.attribute(tag, "style").to_ascii_lowercase().contains("small-caps");
     element.relax = classes.contains("relax") || !self.attribute(tag, "relax").is_empty();
     element.enquote = classes.contains("enquote") || !self.attribute(tag, "enquote").is_empty();
     // Superscripts, subscripts and protected text contribute to title-case
@@ -672,6 +672,20 @@ mod tests {
     assert_eq!(converter.tolatex("<strong>x</strong> &amp;", full).unwrap().latex, "\\textbf{x} \\&");
     let minimal = TransformOptions { html: true, markup: Some(Markup::Minimal), title_case: false, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("<i>x</i> &amp;", minimal).unwrap().latex, "\\mkbibemph{x} \\&amp;");
+  }
+
+  /// Render the extended minimal casing tags like their existing minimal aliases.
+  #[test]
+  fn minimal_casing_markers_use_existing_formatting() {
+    let converter = Transform::new(TransformConfig::default()).unwrap();
+    let options = TransformOptions { markup: Some(Markup::Minimal), title_case: false, ..TransformOptions::default() };
+    for (alias, canonical) in [
+      ("<x-case-protected>Mixed</x-case-protected>", "<nc>Mixed</nc>"),
+      ("<x-case-pending>Mixed</x-case-pending>", "<nc>Mixed</nc>"),
+      ("<x-smallcaps>Mixed</x-smallcaps>", "<sc>Mixed</sc>"),
+    ] {
+      assert_eq!(converter.tolatex(alias, options.clone()).unwrap().latex, converter.tolatex(canonical, options.clone()).unwrap().latex, "{alias}");
+    }
   }
 
   /// Expand ligatures only in the higher-level converter, including with Unicode output.
