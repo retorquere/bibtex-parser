@@ -3,13 +3,16 @@ use std::sync::LazyLock;
 
 /// Title-casing exceptions, longest phrases first so shorter prefixes remain fallbacks.
 ///
-/// A match requires tokenizer whitespace or end-of-input; whitespace is excluded from the capture.
+/// A match requires tokenizer whitespace or end-of-input; `or:` is also accepted before tokenizer whitespace.
+/// Delimiters are excluded from the preposition capture.
 /// ASCII case is ignored; the accented character in `vis-à-vis` remains exact.
 /// needs to be sorted longest-shortest
 pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
   let ws = r"(?u:[\x20\t\n\u{00a0}]+)";
   let pattern = r"(?x)
-  ^(?P<preposition>(?i-u:
+  ^(?:
+    (?P<or_colon>(?i:or)):[\x20\t\n\u{00a0}]
+  | (?P<preposition>(?i-u:
       as{ws}long{ws}as
     | as{ws}soon{ws}as
     | regardless{ws}of
@@ -60,7 +63,8 @@ pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
     | out | per | pro | qua | the | van | via | von | yet | al | an
     | as | at | by | ca | d' | de | et | if | in | of | on | or | so
     | to | up | vs | (?-i:[a-hj-uw-z])
-  ))([:\x20\t\n\u{00a0}]|$)
+  ))([\x20\t\n\u{00a0}]|$)
+  )
 ".replace("{ws}", ws);
   RegexBuilder::new(&pattern)
     .case_insensitive(true)

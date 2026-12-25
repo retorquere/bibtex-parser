@@ -260,7 +260,7 @@ impl Parser {
           let name = if self.chars[self.position] == '_' { "math_" } else { "math^" };
           self.position += 1;
           self.skip_argument_space();
-          let arguments = if self.position < self.chars.len() { vec![self.argument(math, environment_end)] } else { Vec::new() };
+          let arguments = self.argument(math, environment_end).map(|argument| vec![argument]).unwrap_or_default();
           nodes.push(Node::ControlSequence {
             name: name.to_string(),
             arguments,
@@ -518,15 +518,17 @@ impl Parser {
     if matches!(name.as_str(), "newcommand" | "ProvideTextCommandDefault") {
       // Definition arity/default brackets are syntax; the visitor stores the replacement body.
       self.skip_argument_space();
-      arguments.push(self.argument(math, environment_end));
+      if let Some(argument) = self.argument(math, environment_end) {
+        arguments.push(argument);
+      }
       self.skip_argument_space();
       if self.skip_optional_bracket_argument() {
         self.skip_argument_space();
         self.skip_optional_bracket_argument();
       }
       self.skip_argument_space();
-      if self.position < self.chars.len() && self.chars[self.position] != '}' {
-        arguments.push(self.argument(math, environment_end));
+      if let Some(argument) = self.argument(math, environment_end) {
+        arguments.push(argument);
       }
       return Node::ControlSequence { name, arguments, span: control_sequence_span };
     }
@@ -535,10 +537,10 @@ impl Parser {
     for _ in 0..arity {
       // Whitespace separates the control sequence name from either a group or one unbraced token.
       self.skip_argument_space();
-      if self.position == self.chars.len() || self.chars[self.position] == '}' {
+      let Some(argument) = self.argument(math, environment_end) else {
         break;
-      }
-      arguments.push(self.argument(math, environment_end));
+      };
+      arguments.push(argument);
     }
     if matches!(name.as_str(), "url" | "href")
       && let Some(argument) = arguments.first()
@@ -618,7 +620,13 @@ impl Parser {
   /// Braced arguments remain `Group` nodes so rendering can preserve their structure and use
   /// root groups for title case protection. Malformed groups retain a literal opening brace
   /// followed by the content parsed so far; ignored empty control sequences contribute no argument node.
-  fn argument(&mut self, math: Option<MathDelimiter>, environment_end: Option<&str>) -> Vec<Node> {
+  /// Return `None` when EOF or the current group's closing brace means no argument token is present.
+  fn argument(&mut self, math: Option<MathDelimiter>, environment_end: Option<&str>) -> Option<Vec<Node>> {
+    if self.position >= self.chars.len() || self.chars[self.position] == '}' {
+      // The enclosing sequence owns a closing brace; leave it unconsumed for group recovery.
+      return None;
+    }
+
     // Keep balanced braces as a Group; the source delimiters are structural, not field text.
     if self.chars[self.position] == '{' {
       let start = self.position;
@@ -626,22 +634,22 @@ impl Parser {
       let (mut content, matched) = self.sequence(true, math, environment_end);
       if !matched {
         content.insert(0, Node::String("{".to_string(), self.span(start, start + 1)));
-        content
+        Some(content)
       }
       else {
-        vec![Node::Group(content, self.span(start, self.position))]
+        Some(vec![Node::Group(content, self.span(start, self.position))])
       }
     // An unbraced argument may itself be a control sequence; otherwise it consumes one character.
     }
     else if self.chars[self.position] == '\\' {
       let node = self.parse_control_sequence(math, environment_end);
-      if matches!(&node, Node::Expansion(children, _) if children.is_empty()) { Vec::new() } else { vec![node] }
+      Some(if matches!(&node, Node::Expansion(children, _) if children.is_empty()) { Vec::new() } else { vec![node] })
     }
     else {
       let start = self.position;
       let ch = self.chars[self.position];
       self.position += 1;
-      vec![Node::String(ch.to_string(), self.span(start, self.position))]
+      Some(vec![Node::String(ch.to_string(), self.span(start, self.position))])
     }
   }
 

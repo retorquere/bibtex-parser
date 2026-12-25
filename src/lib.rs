@@ -2615,6 +2615,19 @@ mod tests {
   }
 
   #[test]
+  /// Checks absent custom-command arguments remain distinct from parsed empty arguments.
+  fn tex_parser_recovers_from_incomplete_newcommand() {
+    for source in [r"\newcommand", r"\newcommand "] {
+      let parsed = super::tex::parse(source);
+      assert!(matches!(
+        parsed.content.as_slice(),
+        [super::tex::Node::ControlSequence { name, arguments, .. }] if name == "newcommand" && arguments.is_empty()
+      ));
+      let _ = super::tex::render(source, "title");
+    }
+  }
+
+  #[test]
   /// Checks that custom-control sequence arity and default parameters do not enter replacement text.
   fn tex_parser_matches_parameterized_custom_control_sequence_behavior() {
     assert_eq!(super::tex::render(r"\newcommand{\hello}[1]{Hello #1} \hello{world}", "literal"), "Hello #1world");

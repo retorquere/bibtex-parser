@@ -459,9 +459,10 @@ pub(crate) fn token_text(token: &TitleToken, characters: &[char]) -> String {
 
 /// Match the longest preposition at the current position, leaving its delimiter unconsumed.
 fn preposition(source: &str) -> Option<&str> {
-  PREPOSITIONS
-    .captures(source)?
-    .name("preposition")
+  let captures = PREPOSITIONS.captures(source)?;
+  captures
+    .name("or_colon")
+    .or_else(|| captures.name("preposition"))
     .map(|matched| matched.as_str())
 }
 
@@ -655,6 +656,11 @@ mod tests {
       ("in\u{0301}", None),
       ("in\u{2060}", None),
       ("in_", None),
+      ("or: results", Some("or")),
+      ("OR:\u{00a0}results", Some("OR")),
+      ("or:results", None),
+      ("or:", None),
+      ("next: results", None),
       ("vis-à-vis ", Some("vis-à-vis")),
       ("VIS-À-VIS ", None),
     ] {
