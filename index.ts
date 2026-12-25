@@ -217,9 +217,12 @@ export interface SentenceCaseOptions {
 
 /** A token recognized in the input text. */
 export type TokenType = 'word' | 'domain' | 'whitespace' | 'number' | 'email' | 'handle' | 'hashtag' | 'website' | 'markup' | 'other'
+export type WordKind = 'plain' | 'preposition' | 'acronym' | 'contraction' | 'ordinal'
 
 export interface Token {
   type: TokenType
+  /** Word classification; present only when type is `word`. */
+  kind?: WordKind
   text: string
   shape: string
   /** True for the first word of the title and for words beginning later segments. */

@@ -93,6 +93,20 @@ pub(crate) enum WordKind {
   Ordinal,
 }
 
+impl WordKind {
+  /// Return the JavaScript name for this word classification.
+  #[cfg(target_arch = "wasm32")]
+  pub(crate) fn external_name(self) -> &'static str {
+    match self {
+      Self::Plain => "plain",
+      Self::Preposition { .. } => "preposition",
+      Self::Acronym => "acronym",
+      Self::Contraction => "contraction",
+      Self::Ordinal => "ordinal",
+    }
+  }
+}
+
 /// Token category and data specific to that category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {

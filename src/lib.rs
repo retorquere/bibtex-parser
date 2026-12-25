@@ -2077,14 +2077,16 @@ mod wasm_bindings {
 
   use super::{
     Options, Parser, parse, parse_verbatim, reparse_with_yield,
-    tokenizer::tokenize_title,
+    tokenizer::{TokenKind, tokenize_title},
   };
 
   #[derive(Serialize)]
   #[serde(rename_all = "camelCase")]
   struct Token {
     #[serde(rename = "type")]
-    kind: &'static str,
+    token_type: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
     text: String,
     shape: String,
     segment_start: bool,
@@ -2120,7 +2122,11 @@ mod wasm_bindings {
     let tokens: Vec<_> = tokenize_title(&characters, false)
       .into_iter()
       .map(|token| Token {
-        kind: token.kind.external_name(),
+        token_type: token.kind.external_name(),
+        kind: match token.kind {
+          TokenKind::Word { kind, .. } => Some(kind.external_name()),
+          _ => None,
+        },
         text: token.text(&characters),
         shape: token.shape,
         segment_start: token.kind.segment_start(),
