@@ -63,12 +63,16 @@ test('control sequence spacer helper follows ordered TeX-safe replacements', () 
 
 test('custom control sequence spacers can be retained across the WASM boundary', () => {
   const converter = new Transform({ mode: 'biblatex-minimal', mappings: {
-    charmap: { '☃': { text: '\\snow{}', controlsequencespacer: true } },
+    charmap: {
+      '☃': { text: '\\snow{}', math: '\\snow{}', textcontrolsequencespacer: true, mathcontrolsequencespacer: true },
+      '☀': { math: '+' },
+    },
   } })
   assert.equal(converter.tolatex('☃a', { markup: 'none' }).latex, '\\snow{} a')
   const pending = converter.tolatex('☃a', { markup: 'none', preservecontrolsequencespacers: true }).latex
   assert.equal(pending, '\\snow{}\0a')
   assert.equal(replace_control_sequence_spacers(pending), '\\snow{} a')
+  assert.equal(converter.tolatex('☀☃a', { markup: 'none', bracemath: false }).latex, '$+\\snow{} a$')
 })
 
 test('math bracing and package accumulation work in every markup mode', () => {

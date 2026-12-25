@@ -178,7 +178,8 @@ Case protection controls inferred protection and formatting-command protection;
 explicit `<nc>` and `nocase` markup remains active either way.
 Title casing preserves Greek letters, which may represent case-sensitive symbols.
 
-`TeX::controlsequencespacer` marks output that needs a separator after concatenation.
+`TeX::textcontrolsequencespacer` and `TeX::mathcontrolsequencespacer` mark output
+that needs a separator after concatenation in the corresponding mode.
 `TransformOptions::control_sequence_spacers` retains the internal NUL markers;
 resolve them after joining fragments with `replace_control_sequence_spacers`.
 

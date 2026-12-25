@@ -387,8 +387,10 @@ export interface TeXChar {
   math?: string
   /** TeX to use in text mode. */
   text?: string
-  /** Append a NUL separator marker for resolution after fragments are joined. */
-  controlsequencespacer?: boolean
+  /** Append a NUL separator marker after text-mode output. */
+  textcontrolsequencespacer?: boolean
+  /** Append a NUL separator marker after math-mode output. */
+  mathcontrolsequencespacer?: boolean
   stopgap?: boolean
   combining?: boolean
   /** Package names required by this mapping. */

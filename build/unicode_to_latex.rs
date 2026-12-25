@@ -11,7 +11,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub struct TeX {
   pub text: Option<String>,
   pub math: Option<String>,
-  pub controlsequencespacer: bool,
+  pub textcontrolsequencespacer: bool,
+  pub mathcontrolsequencespacer: bool,
   pub stopgap: bool,
   pub combining: bool,
   pub alt: Option<Vec<String>>,
@@ -95,7 +96,8 @@ fn extract_character_map(map: &Value) -> Result<CharacterMap> {
     let tex = TeX {
       text: entry["text"].as_str().map(String::from),
       math: entry["math"].as_str().map(String::from),
-      controlsequencespacer: entry["controlsequencespacer"].as_bool().unwrap_or(false),
+      textcontrolsequencespacer: entry["textcontrolsequencespacer"].as_bool().unwrap_or(false),
+      mathcontrolsequencespacer: entry["mathcontrolsequencespacer"].as_bool().unwrap_or(false),
       stopgap: entry["stopgap"].as_bool().unwrap_or(false),
       combining: entry["combining"].as_bool().unwrap_or(false),
       alt: entry["alt"].as_array().and_then(|arr| {

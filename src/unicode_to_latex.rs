@@ -211,7 +211,9 @@ pub struct TeX {
   pub text: Option<String>,
   pub math: Option<String>,
   #[serde(default)]
-  pub controlsequencespacer: bool,
+  pub textcontrolsequencespacer: bool,
+  #[serde(default)]
+  pub mathcontrolsequencespacer: bool,
   #[serde(default)]
   pub stopgap: bool,
   #[serde(default)]
@@ -251,11 +253,29 @@ impl TeX {
     .filter(|text| !text.is_empty())
   }
 
+  /// Return the separator requirement for the selected output mode.
+  fn control_sequence_spacer(&self, mode: Mode) -> bool {
+    match mode {
+      Mode::Text => self.textcontrolsequencespacer,
+      Mode::Math => self.mathcontrolsequencespacer,
+    }
+  }
+
   /// Create a mode-only entry, deliberately discarding other metadata.
   fn in_mode(mode: Mode, text: String) -> Self {
     match mode {
       Mode::Text => Self { text: Some(text), ..Self::default() },
       Mode::Math => Self { math: Some(text), ..Self::default() },
+    }
+  }
+
+  /// Create a text-primary entry, but allow alphanum to stay in math
+  fn text(text: String) -> Self {
+    let math = if text.bytes().all(|b| b.is_ascii_alphanumeric()) { Some(text.clone()) } else { None };
+    Self {
+      text: Some(text.clone()),
+      math,
+      ..Self::default()
     }
   }
 }
@@ -676,9 +696,8 @@ impl Transform {
       if let Some(script) = entry.text.as_deref().and_then(ScriptMapping::text) {
         text_script.insert(unicode.clone(), script);
       }
-      if entry.combining || entry.text.as_deref().is_some_and(needs_control_sequence_separator) {
-        entry.controlsequencespacer = true;
-      }
+      entry.textcontrolsequencespacer |= entry.combining || entry.text.as_deref().is_some_and(needs_control_sequence_separator);
+      entry.mathcontrolsequencespacer |= entry.math.as_deref().is_some_and(needs_control_sequence_separator);
     }
     Ok(Self { map, math_script: math_scripts, text_script, mode })
   }
@@ -945,7 +964,7 @@ impl Translation<'_> {
               following.push(TeX::in_mode(Mode::Text, format!(" {mark}")));
             }
           }
-          if !has_mapping {
+          if !has_mapping && entry.math.as_ref().is_some_and(|math| !math.bytes().all(|b| b.is_ascii_alphanumeric())) {
             // With neither a base mapping nor a known mark, literal input is text.
             entry.math = None;
           }
@@ -955,7 +974,7 @@ impl Translation<'_> {
 
       let was_mapped = mapped.is_some();
       // Preserve unsupported characters verbatim rather than dropping them.
-      let mapped = mapped.unwrap_or_else(|| TeX::in_mode(Mode::Text, chr.matched().into()));
+      let mapped = mapped.unwrap_or_else(|| TeX::text(chr.matched().into()));
       for (part, mapped) in std::iter::once(mapped).chain(following).enumerate() {
         // A mapping absent from the current mode requires switching before appending it.
         if mapped.get(mode).is_none() {
@@ -996,11 +1015,11 @@ impl Translation<'_> {
           None
         };
         if let Some(script_mapping) = script_mapping {
-          script.append(&mut latex, self.transform, mode, script_mapping, mapped.controlsequencespacer);
+          script.append(&mut latex, self.transform, mode, script_mapping, mapped.control_sequence_spacer(mode));
         } else {
           // Ordinary math or text mappings end the active script without inspecting emitted TeX.
           script.flush(&mut latex, self.transform, false);
-          latex.push_str(&self.transform.braceorspace(mode, text, mapped.controlsequencespacer));
+          latex.push_str(&self.transform.braceorspace(mode, text, mapped.control_sequence_spacer(mode)));
         }
         if let Some(packages) = mapped.alt {
           // Report packages required for the selected alternate mapping to the caller.
@@ -1078,6 +1097,8 @@ mod tests {
   fn translation_regressions() {
     for (mode, input, expected) in [
       (ConversionMode::BibLaTeX, "££p", "\\pounds\\pounds p"),
+      (ConversionMode::BibTeX, "k⋅p", "k$\\cdot p$"),
+      (ConversionMode::BibTeX, "⟨00", "$\\langle 00$"),
       (ConversionMode::BibLaTeX, "K\u{0305}", "$\\overline K$"),
       (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
@@ -1357,9 +1378,7 @@ mod tests {
     assert_eq!(minimal.tolatex("<I>word</I>"), "\\emph{word}");
     assert_eq!(minimal.tolatex("a & b"), plain.tolatex("a & b"));
 
-    let opening = plain.tolatex("<em>");
-    let closing = plain.tolatex("</em>");
-    assert_eq!(minimal.tolatex("<em>word</em>"), format!("{opening}word{closing}"));
+    assert_eq!(minimal.tolatex("<em>word</em>"), "\\emph{word}");
   }
 
   /// Ignore declarations in full markup and preserve non-allowlisted wrappers in minimal markup.
@@ -1453,6 +1472,36 @@ mod tests {
     assert_eq!(replace_control_sequence_spacers("\0\u{feff}\0\u{0085}\0\0x"), " \u{feff}{}\u{0085} x");
     assert_eq!(replace_control_sequence_spacers("\0\0 "), "{} ");
     assert_eq!(replace_control_sequence_spacers("a\r\nb\rc"), "a\nbc");
+  }
+
+  /// Select automatic and explicit spacer flags by mode, including inside script runs.
+  #[test]
+  fn mode_specific_control_sequence_spacers() {
+    let charmap = [
+      ("x".into(), TeX { text: Some("X".into()), math: Some("\\alpha".into()), ..TeX::default() }),
+      ("y".into(), TeX { text: Some("\\beta".into()), math: Some("Y".into()), ..TeX::default() }),
+      ("z".into(), TeX { text: Some("Z".into()), math: Some("Z".into()), textcontrolsequencespacer: true, ..TeX::default() }),
+      ("w".into(), TeX { text: Some("W".into()), math: Some("W".into()), mathcontrolsequencespacer: true, ..TeX::default() }),
+      ("s".into(), TeX { text: Some("\\textsuperscript{a}".into()), math: Some("\\alpha".into()), ..TeX::default() }),
+      ("t".into(), TeX { text: Some("\\beta".into()), math: Some("^a".into()), ..TeX::default() }),
+    ]
+    .into_iter()
+    .collect();
+    let transform = Transform::new(ConversionMode::BibTeX, MapOptions { charmap: Some(charmap), ..MapOptions::default() }).unwrap();
+    for (input, expected) in [
+      ("xa", "Xa"),
+      ("ya", "\\beta a"),
+      ("⟨xa", "$\\langle\\alpha a$"),
+      ("⟨ya", "$\\langle Ya$"),
+      ("za", "Z a"),
+      ("⟨za", "$\\langle Za$"),
+      ("wa", "Wa"),
+      ("⟨wa", "$\\langle W a$"),
+      ("ss", "\\textsuperscript{aa}"),
+      ("⟨tt", "$\\langle^{aa}$"),
+    ] {
+      assert_eq!(transform.with_options(TranslateOptions::default()).tolatex(input), expected, "{input}");
+    }
   }
 
   /// Merge classified braced and unbraced mappings, leaving other math expressions opaque.

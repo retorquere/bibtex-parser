@@ -704,7 +704,7 @@ mod tests {
   fn pseudo_html_and_html() {
     let converter = Transform::new(TransformConfig::default()).unwrap();
     let pseudo = converter.tolatex("<i>word</i> &amp; <strong>text</strong>", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap();
-    assert_eq!(pseudo.latex, "\\mkbibemph{word} \\&amp; {$<$}strong{$>$}text{$<$}/strong{$>$}");
+    assert_eq!(pseudo.latex, "\\mkbibemph{word} \\&amp; \\textbf{text}");
     let html = converter.tolatex("<I>word</I> &amp; <strong>text</strong>", TransformOptions { html: true, title_case: false, ..TransformOptions::default() }).unwrap();
     assert_eq!(html.latex, "\\mkbibemph{word} \\& \\textbf{text}");
   }
@@ -878,6 +878,10 @@ mod tests {
     })
     .unwrap();
     assert_eq!(converter.tolatex("x <nc>x</nc>", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "{$X$} {{$X$}}");
+    assert_eq!(
+      converter.tolatex("<span class=\"nocase\">k⋅p</span> method for strained wurtzite semiconductors", TransformOptions::default()).unwrap().latex,
+      "{{k$\\cdot p$}} Method for Strained Wurtzite Semiconductors"
+    );
     let creator = TransformOptions { creator: true, ..TransformOptions::default() };
     assert_eq!(converter.tolatex("de Silva", creator).unwrap().latex, "de Silva");
   }

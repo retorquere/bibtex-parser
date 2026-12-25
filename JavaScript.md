@@ -102,8 +102,9 @@ declare required packages. Bracing defaults to true; set `bracemath: false` to d
 If a combining mark cannot be applied, the converted prefix is retained and that
 mark and all following marks remain literal in the prefix's output mode.
 
-Custom mapping entries can set `controlsequencespacer: true` to append an internal
-NUL separator after their output. Set `preservecontrolsequencespacers: true` in
+Custom mapping entries can set `textcontrolsequencespacer: true` or
+`mathcontrolsequencespacer: true` to append an internal NUL separator after output
+in the corresponding mode. Set `preservecontrolsequencespacers: true` in
 `Transform.tolatex` options to retain these markers until fragments have been joined,
 then resolve them with the exported `replace_control_sequence_spacers` helper.
 `controlsequencespacers: true` has the same effect.

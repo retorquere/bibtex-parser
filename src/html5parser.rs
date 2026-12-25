@@ -27,7 +27,13 @@ use std::{error::Error, fmt};
 
 /// Tag names interpreted as markup in minimal HTML mode, including internal casing markers.
 pub(crate) const MINIMAL_MARKUP_TAGS: &[&str] = &[
-  "pre", "emphasis", "span", "nc", "x-case-protected", "x-case-pending", "sc", "x-smallcaps", "i", "b", "sup", "sub", "script",
+  "pre", "script",
+  "span", "nc",
+  "sc", "x-smallcaps",
+  "i", "em", "emphasis", "italic",
+  "b", "strong",
+  "sup", "sub",
+  "x-case-protected", "x-case-pending",
 ];
 
 /// A token category in the flat HTML token stream.
@@ -268,9 +274,11 @@ fn tag_boundary(chars: impl Iterator<Item = (usize, char)>) -> TagBoundary {
   for (position, character) in chars {
     match (quote, character) {
       (Some(delimiter), character) if delimiter == character => quote = None,
+      // Remember a nested opener in a quote so malformed markup can recover there at EOF.
       (Some(_), '<') => { nested.get_or_insert(position); }
       (Some(_), _) => {}
       (None, '\'' | '"') => quote = Some(character),
+      // Outside quotes, `>` completes this candidate while `<` starts the next one.
       (None, '>') => return TagBoundary::End(position),
       (None, '<') => return TagBoundary::Nested(position),
       _ => {}
@@ -315,6 +323,7 @@ impl Tokenizer {
     while self.source.get(end).is_some_and(|byte| !whitespace(*byte) && !matches!(*byte, b'/' | b'>' | b'<')) {
       end += 1;
     }
+    // Compare the entire delimited name so allowlisted prefixes do not admit longer tags.
     if !MINIMAL_MARKUP_TAGS.iter().any(|name| self.source[start..end].eq_ignore_ascii_case(name.as_bytes())) {
       return false;
     }
@@ -372,9 +381,11 @@ impl Tokenizer {
       self.pending_tag.clone_from(&value);
     }
     if kind == TokenKind::CloseTag {
+      // Leaving a text element restores normal markup interpretation.
       self.mode = TextMode::Data;
       self.end_tag.clear();
     }
+    // Empty literal/whitespace fragments carry no source content and are not useful tokens.
     if !matches!(kind, TokenKind::Literal | TokenKind::Whitespace) || end != self.byte_start {
       self.tokens.push(Token {
         byte_start: self.byte_start,
@@ -426,6 +437,7 @@ impl Tokenizer {
     match self.state {
       Literal => {
         if self.mode != TextMode::PlainText && ch == b'<' {
+          // In minimal mode unsupported candidates stay in the literal run; only allowlisted tags enter tokenization.
           if self.minimal_html && self.mode == TextMode::Data && !self.minimal_tag() {
             self.skip_minimal_literal();
           } else {
@@ -435,6 +447,7 @@ impl Tokenizer {
       }
       BeforeOpenTag => {
         if self.mode != TextMode::Data {
+          // Raw-text modes recognize only a possible closing tag; all other `<` sequences remain text.
           if ch == b'/' {
             self.state = ClosingTag;
             self.byte_start = self.index + 1;
@@ -445,6 +458,7 @@ impl Tokenizer {
           self.state = OpeningTag;
           self.byte_start = self.index;
         } else {
+          // Special declarations and processing instructions have separate token shapes; malformed openers resume as text.
           match ch as u32 {
             47 => {
               if self.source.get(self.index + 1).is_some_and(u8::is_ascii_alphabetic) {
@@ -472,6 +486,7 @@ impl Tokenizer {
         if whitespace(ch) {
           self.emit_here(K::OpenTag, AfterOpenTag);
         } else if ch == 62 {
+          // Emit the name and terminator separately so the parser can distinguish `<tag>` from an unfinished name.
           self.emit_here(K::OpenTag, OpeningTag);
           self.emit_here(K::OpenTagEnd, OpeningTag);
         } else if ch == 47 {
@@ -484,6 +499,7 @@ impl Tokenizer {
           self.emit_here(K::AttrValueNq, InValueNq);
           self.emit_here(K::OpenTagEnd, InValueNq);
         } else if ch == 47 {
+          // Treat `/` as the tag-ending marker only after ending the current unquoted value.
           self.emit_here(K::AttrValueNq, ClosingOpenTag);
         } else if ch == 61 {
           self.emit_here(K::AttrValueNq, InValueNq);
@@ -493,6 +509,7 @@ impl Tokenizer {
         }
       }
       InValueSq | InValueDq => {
+        // A quoted value ignores tag punctuation until its matching quote.
         if (self.state == InValueSq && ch == 39) || (self.state == InValueDq && ch == 34) {
           let kind = if self.state == InValueSq { K::AttrValueSq } else { K::AttrValueDq };
           self.emit(kind, AfterOpenTag, self.index + 1);
@@ -529,6 +546,7 @@ impl Tokenizer {
           self.emit_here(K::Literal, OpeningDoctype);
           self.emit_here(K::OpenTagEnd, OpeningDoctype);
         } else if ch.to_ascii_lowercase() != word[offset] {
+          // Do not partially accept a misspelled declaration as a doctype.
           self.emit(K::OpenTag, InShortComment, self.byte_start + 1);
         }
       }
@@ -574,6 +592,7 @@ impl Tokenizer {
             self.emit_here(K::Literal, BeforeOpenTag);
           } else if offset < name.len() {
             if ch.to_ascii_lowercase() != name[offset] {
+              // Resume from the candidate's `<` so a later valid end tag remains discoverable.
               self.reset_text_closing_tag();
             }
           } else if ch == 62 {
@@ -849,6 +868,7 @@ impl Parser {
         tag.open.byte_end = next.byte_end + 1;
         tag.open.char_end = next.char_end + 1;
         tag.open.value = open;
+        // Only a non-void opener without a slash creates a child stack frame.
         if next.value.is_empty() && !self_closing(&tag.name) {
           tag.body = Body::Children(Vec::new());
           self.stack.push(id);
@@ -861,6 +881,7 @@ impl Parser {
       let attributes = &mut self.tag_mut(id).tag.attributes;
       match state {
         AttributeState::Before => {
+          // Ignore separators between attributes; the first nonseparator starts the next name.
           if next.kind != TokenKind::Whitespace {
             attributes.push(attribute(&next));
             state = AttributeState::Name;
@@ -873,6 +894,7 @@ impl Parser {
             attributes.last_mut().expect("attribute state requires an attribute").byte_end = next.byte_end;
             state = AttributeState::AfterEqual;
           } else if let Some(attr) = attributes.last_mut() {
+            // Token fragments without a separator or `=` continue the same attribute name.
             attr.name.value.push_str(&next.value.to_ascii_lowercase());
             attr.name.byte_end = next.byte_end;
             attr.name.char_end = next.char_end;
@@ -880,6 +902,7 @@ impl Parser {
           }
         }
         AttributeState::AfterName => {
+          // Whitespace after a name is ambiguous until `=` or another attribute resolves it.
           if next.kind != TokenKind::Whitespace {
             if next.kind == TokenKind::AttrValueEq {
               attributes.last_mut().expect("attribute state requires an attribute").byte_end = next.byte_end;
@@ -891,6 +914,7 @@ impl Parser {
           }
         }
         AttributeState::AfterEqual => {
+          // Preserve an assigned-but-empty attribute if the tag ends or input ends before a value.
           if next.kind != TokenKind::Whitespace {
             let attr = attributes.last_mut().expect("attribute state requires an attribute");
             attr.value = Some(attribute_value(&next));
@@ -903,6 +927,7 @@ impl Parser {
           }
         }
         AttributeState::Value => {
+          // Unquoted values can span adjacent tokenizer pieces until whitespace or the tag terminator.
           let attr = attributes.last_mut().expect("value state requires an attribute");
           let value = attr.value.as_mut().expect("value state requires a value");
           if next.kind == TokenKind::Whitespace {
@@ -984,10 +1009,12 @@ impl Parser {
   fn close_tag(&mut self, token: &Token) {
     self.current_text = None;
     // The tokenizer emits a closing-tag token at EOF even without the final `>`.
+    // Such a token is not a complete source delimiter and therefore cannot close an AST node.
     if self.source.get(token.byte_end) != Some(&b'>') {
       return;
     }
     let target = self.stack.iter().rposition(|id| matches!(&self.nodes[*id], ArenaNode::Tag(tag) if tag.tag.name == token.value.trim()));
+    // An unmatched close is ignored rather than implicitly closing unrelated open elements.
     if let Some(position) = target {
       let id = self.stack[position];
       let start = token.byte_start.saturating_sub(2);
@@ -1034,6 +1061,7 @@ impl Parser {
         TokenKind::OpenTag => self.open_tag(&token),
         TokenKind::CloseTag => self.close_tag(&token),
         _ => {
+          // Attribute-level tokens are consumed only while parsing an opening tag.
           return Err(ParseError {
             offset: token.byte_start,
             message: format!("Unexpected token {:?}", token.kind),
@@ -1084,10 +1112,12 @@ pub fn stringify(nodes: &[Node]) -> String {
 /// Serialize one tag, normalizing opening-tag whitespace like the source serializer.
 fn stringify_tag(tag: &Tag, output: &mut String) {
   if matches!(tag.body, Body::Incomplete) {
+    // Re-emitting the captured opener preserves malformed source exactly.
     output.push_str(&tag.open.value);
     return;
   }
   if matches!(tag.name.as_str(), "!--" | "!" | "") {
+    // Declarations use their text body as raw content, not as ordinary nested markup.
     output.push('<');
     output.push_str(&tag.raw_name);
     if let Body::Children(children) = &tag.body {
@@ -1113,6 +1143,7 @@ fn stringify_tag(tag: &Tag, output: &mut String) {
       .checked_sub(tag.open.byte_start)
       .zip(attr.name.byte_end.checked_sub(tag.open.byte_start))
       .and_then(|(start, end)| tag.open.value.get(start..end))
+      // Fall back when the source range cannot be mapped into this opening tag.
       .unwrap_or(&attr.name.value);
     output.push_str(raw_name);
     if let Some(value) = &attr.value {
@@ -1129,6 +1160,7 @@ fn stringify_tag(tag: &Tag, output: &mut String) {
   output.push('>');
   if let Body::Children(children) = &tag.body {
     output.push_str(&stringify(children));
+    // Emit an end tag only when parsing recorded a complete closing delimiter.
     if tag.close.is_some() {
       output.push_str("</");
       output.push_str(&tag.raw_name);
@@ -1674,9 +1706,11 @@ mod tests {
     let source = "<em>x</em><strong>x</strong><input><iframe><i>x</i></iframe>";
     let ast = parse_with_options(source, options).unwrap();
     assert_eq!(stringify(&ast), source);
-    assert!(matches!(&ast[0], Node::Text(text) if text.value == "<em>x</em><strong>x</strong><input><iframe>"));
-    assert_eq!(tag(&ast[1]).name, "i");
-    assert!(matches!(&ast[2], Node::Text(text) if text.value == "</iframe>"));
+    assert_eq!(tag(&ast[0]).name, "em");
+    assert_eq!(tag(&ast[1]).name, "strong");
+    assert!(matches!(&ast[2], Node::Text(text) if text.value == "<input><iframe>"));
+    assert_eq!(tag(&ast[3]).name, "i");
+    assert!(matches!(&ast[4], Node::Text(text) if text.value == "</iframe>"));
   }
 
   /// Parse renderer-internal casing tags as minimal markup rather than literal text.
@@ -1714,9 +1748,9 @@ mod tests {
     assert!(matches!(&ast[0], Node::Text(text) if text.value == "before <broken "));
     assert_eq!(tag(&ast[1]).name, "i");
     let tokens = tokenize_with_options("<strong>x</strong><b>y</b>", options);
-    assert_eq!(tokens[0].kind, TokenKind::Literal);
-    assert_eq!(tokens[0].value, "<strong>x</strong>");
-    assert_eq!(tokens[1].kind, TokenKind::OpenTag);
+    assert_eq!(tokens[0].kind, TokenKind::OpenTag);
+    assert_eq!(tokens[0].value, "strong");
+    assert_eq!(tokens[1].kind, TokenKind::OpenTagEnd);
   }
 
   #[test]
