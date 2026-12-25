@@ -5,7 +5,7 @@
 //! 3. Title-case eligible text and render fragments through the selected transform.
 //! 4. Resolve control sequence spacers when needed and normalize paragraph and line-break control sequences.
 //!
-//! Raw script and math-pre content bypass text conversion; text transforms collect packages.
+//! Raw script and LaTeX-pre content bypass text conversion; text transforms collect packages.
 
 use crate::html5parser::{self, Node, ParseOptions, Tag};
 use crate::TransformConfig;
@@ -319,8 +319,8 @@ impl Builder<'_> {
     let class = self.attribute(tag, "class");
     let classes: IndexSet<_> = class.split_whitespace().collect();
     // Raw LaTeX bypasses text conversion and title casing.
-    // Pseudo-HTML pre and math pre are raw; other HTML pre is monospaced.
-    if name == "script" || (name == "pre" && (!self.options.html || classes.contains("math"))) {
+    // Pseudo-HTML pre and HTML pre.latex are raw; other HTML pre is monospaced.
+    if name == "script" || (name == "pre" && (!self.options.html || classes.contains("latex"))) {
       let value = if name == "script" && matches!(tag.body, html5parser::Body::SelfClosing | html5parser::Body::Incomplete) {
         String::new()
       } else if name == "script" {
@@ -728,6 +728,8 @@ mod tests {
     assert_eq!(bibtex("<script>a & b</script>", TransformOptions { title_case: false, ..TransformOptions::default() }).latex, "a &amp; b");
     let options = TransformOptions { html: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(bibtex("<pre>x</pre><span class=\"relax enquote smallcaps\">test</span>", options.clone()).latex, "\\texttt{x}\\enquote{{\\relax \\textsc{test}}}");
+    assert_eq!(bibtex("<pre class=math>x</pre>", options.clone()).latex, "\\texttt{x}");
+    assert_eq!(bibtex("<pre class=latex>$x$</pre>", options.clone()).latex, "$x$");
     assert_eq!(bibtex("<SPAN CLASS=\"smallcaps\">word</SPAN>", options).latex, "\\textsc{word}");
   }
 
@@ -737,7 +739,7 @@ mod tests {
     let html = TransformOptions { html: true, title_case: false, ..TransformOptions::default() };
     assert_eq!(bibtex("<script data-x='>'>a</not-script>b</script><b>word</b>", html.clone()).latex, "a</not-script>b\\textbf{word}");
     assert_eq!(bibtex("<script/>after", html.clone()).latex, "after");
-    assert_eq!(bibtex("<pre class=math><b>x</b><!-- a & b --></pre>", html).latex, "<b>x</b><!-- a & b -->");
+    assert_eq!(bibtex("<pre class=latex><b>x</b><!-- a & b --></pre>", html).latex, "<b>x</b><!-- a & b -->");
     assert_eq!(bibtex("<script>a & b</script><b>word</b>", TransformOptions { title_case: false, ..TransformOptions::default() }).latex, "a &amp; b\\textbf{word}");
   }
 
