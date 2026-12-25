@@ -208,7 +208,7 @@ pub(crate) fn convert(
     title: String::new(),
     title_start: true,
   };
-  // Collect the complete title and hoist nocase before rendering wrappers and text.
+  // Adapt the parsed HTML tree for rendering: collect text for title casing and mark case-protection boundaries before emitting LaTeX.
   let mut root = Element { discard: true, ..Element::default() };
   for node in &dom {
     root.children.extend(builder.fragment(node, false, true));
@@ -295,13 +295,14 @@ impl Builder<'_> {
   fn fragment(&mut self, node: &Node, protected: bool, title_case: bool) -> Vec<Fragment> {
     match node {
       Node::Tag(tag) if matches!(tag.name.as_str(), "!" | "!--" | "" | "!doctype") => Vec::new(),
+      Node::Tag(tag) => self.element(tag, protected, title_case),
+
       Node::Text(text) => {
         let mut children = Vec::new();
         let text = if self.options.html { decode_entities(&text.value, false) } else { text.value.clone() };
         self.text(&mut children, &text, protected, title_case);
         children
       }
-      Node::Tag(tag) => self.element(tag, protected, title_case),
     }
   }
 
