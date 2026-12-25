@@ -36,15 +36,15 @@ fn ordinal(source: &str) -> Option<&str> {
     .map(|matched| matched.as_str())
 }
 
-/// Recognize `#` followed by ASCII alphanumerics, ending before a tokenizer word character.
+/// Recognize a hashtag with ASCII alphanumerics, ending before a tokenizer word character.
 ///
 /// Underscores are separators here, matching the tokenizer's word-character definition.
-fn tag(source: &str) -> Option<&str> {
-  static TAG: OnceLock<Regex> = OnceLock::new();
-  TAG
-    .get_or_init(|| Regex::new(r"^(?P<tag>#[A-Za-z][A-Za-z0-9]*)(?:[^\p{L}\p{N}\p{M}\u{00ad}\u{2060}]|$)").expect("tag pattern is valid"))
+fn hashtag(source: &str) -> Option<&str> {
+  static HASHTAG: OnceLock<Regex> = OnceLock::new();
+  HASHTAG
+    .get_or_init(|| Regex::new(r"^(?P<hashtag>#[A-Za-z][A-Za-z0-9]*)(?:[^\p{L}\p{N}\p{M}\u{00ad}\u{2060}]|$)").expect("hashtag pattern is valid"))
     .captures(source)?
-    .name("tag")
+    .name("hashtag")
     .map(|matched| matched.as_str())
 }
 
@@ -74,29 +74,92 @@ fn initialism(source: &str) -> Option<&str> {
     .map(|matched| matched.as_str())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
+/// Position of a word within a hyphenated compound, independent of title or segment position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompoundPosition {
+  First,
+  Inner,
+  Last,
+}
+
+/// Classification of a word token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WordKind {
+  Plain,
+  /// Whether to use ordinary-word rules outside inner-compound title casing.
+  Preposition { case_as_word: bool },
+  Acronym,
+  Contraction,
+  Ordinal,
+}
+
+/// Token category and data specific to that category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
-  Word,
-  Domain,
+  Word {
+    /// Word classification and its casing rules.
+    kind: WordKind,
+    /// Whether this word starts the title or a segment after terminal punctuation.
+    segment_start: bool,
+    /// Position in a hyphenated compound, or `None` outside a compound.
+    compound_position: Option<CompoundPosition>,
+  },
+  /// A domain retains whether its first label contains a contraction.
+  Domain { contraction: bool },
   Whitespace,
   Number,
   Email,
   Handle,
-  Tag,
+  Hashtag,
   Website,
   Markup,
   Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum TokenSubtype {
-  Word,
-  Preposition,
-  Acronym,
-  Contraction,
-  Ordinal,
+impl TokenKind {
+  /// Create a word whose position is populated during tokenization.
+  fn word(kind: WordKind) -> Self {
+    Self::Word { kind, segment_start: false, compound_position: None }
+  }
+
+  /// Return whether this category is a word, regardless of its classification.
+  pub(crate) fn is_word(self) -> bool {
+    matches!(self, Self::Word { .. })
+  }
+
+  /// Return whether this word starts a title segment; non-word tokens never do.
+  pub(crate) fn segment_start(self) -> bool {
+    matches!(self, Self::Word { segment_start: true, .. })
+  }
+
+  /// Return the classification used by sentence casing and ordinary title-casing rules.
+  ///
+  /// Prepositions marked to use ordinary-word rules are treated as plain words here. Title
+  /// casing handles inner compound prepositions separately using their actual kind.
+  pub(crate) fn casing_word_kind(self) -> Option<WordKind> {
+    match self {
+      Self::Word { kind: WordKind::Preposition { case_as_word: true }, .. } => Some(WordKind::Plain),
+      Self::Word { kind, .. } => Some(kind),
+      _ => None,
+    }
+  }
+
+  /// Return the JavaScript token category, excluding Rust-only word metadata.
+  #[cfg(target_arch = "wasm32")]
+  pub(crate) fn external_name(self) -> &'static str {
+    match self {
+      Self::Word { .. } => "word",
+      Self::Domain { .. } => "domain",
+      Self::Whitespace => "whitespace",
+      Self::Number => "number",
+      Self::Email => "email",
+      Self::Handle => "handle",
+      Self::Hashtag => "hashtag",
+      Self::Website => "website",
+      Self::Markup => "markup",
+      Self::Other => "other",
+    }
+  }
 }
 
 #[derive(Debug, Clone)]
@@ -104,10 +167,7 @@ pub(crate) struct TitleToken {
   pub(crate) start: usize,
   pub(crate) end: usize,
   pub(crate) kind: TokenKind,
-  pub(crate) subtype: TokenSubtype,
   pub(crate) shape: String,
-  /// This word begins the title or a segment following recognized punctuation.
-  pub(crate) segment_start: bool,
 }
 
 impl TitleToken {
@@ -131,10 +191,10 @@ impl TitleToken {
 ///
 /// `characters` contains the rendered field as Unicode scalar values. Keeping markup, whitespace,
 /// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
-/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, tags, numbers, and ordinals.
+/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, hashtags, numbers, and ordinals.
 /// Rule order protects these forms from being split by general word recognition. A segment begins
-/// at the start of the title or after terminal punctuation followed by whitespace. Word-like tokens
-/// consume pending starts.
+/// at the start of the title or after terminal punctuation; word-like tokens consume pending starts.
+/// A second pass marks each word's position in a hyphenated compound and recognizes its prepositions.
 pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec<TitleToken> {
   let (mut position, mut segment_start) = (0, true);
   let source: String = characters.iter().collect();
@@ -142,19 +202,15 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
   let mut tokens = Vec::new();
   while position < characters.len() {
     let start = position;
-    let (text, kind, subtype) = recognize(remaining, characters, position, recognize_markup);
+    let (text, mut kind) = recognize(remaining, characters, position, recognize_markup);
     // Recognizers slice the UTF-8 source by bytes; tokens expose offsets into `characters`.
     let end = start + text.chars().count();
     remaining = &remaining[text.len()..];
 
-    let token = TitleToken {
-      start,
-      end,
-      kind,
-      subtype,
-      shape: token_shape(&characters[start..end]),
-      segment_start: kind == TokenKind::Word && segment_start,
-    };
+    if let TokenKind::Word { segment_start: word_segment_start, .. } = &mut kind {
+      *word_segment_start = segment_start;
+    }
+    let token = TitleToken { start, end, kind, shape: token_shape(&characters[start..end]) };
     let token_text = token.text(characters);
     if kind == TokenKind::Other {
       // These punctuation marks start a new segment even when compactly joined to the next word.
@@ -164,21 +220,35 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     }
     // Only word-like tokens identify the next phrase's first word; punctuation and spacing can
     // appear between a boundary and that word, so they do not consume the pending state.
-    if matches!(kind, TokenKind::Word | TokenKind::Number | TokenKind::Email | TokenKind::Handle | TokenKind::Tag | TokenKind::Domain | TokenKind::Website) {
+    if matches!(kind, TokenKind::Word { .. } | TokenKind::Number | TokenKind::Email | TokenKind::Handle | TokenKind::Hashtag | TokenKind::Domain { .. } | TokenKind::Website) {
       segment_start = false;
     }
     tokens.push(token);
     position = end.max(position + 1);
   }
 
-  // Recognizers see only the remaining suffix, so a `v` can look like versus
-  // before the whole hyphenated word is known. Restore its ordinary-word casing here.
+  // Compound membership is known only after tokenization; classify its components together.
   let mut index = 0;
   while index < tokens.len() {
     if let Some(run) = hyphenated_run(&tokens, characters, index) {
-      for token in &mut tokens[run.clone()] {
-        if token.subtype == TokenSubtype::Acronym && token.text(characters) == "v" {
-          token.subtype = TokenSubtype::Word;
+      for (offset, token) in tokens[run.clone()].iter_mut().enumerate() {
+        let text = token.text(characters);
+        if let TokenKind::Word { kind, compound_position, .. } = &mut token.kind {
+          *compound_position = Some(if offset == 0 {
+            CompoundPosition::First
+          } else if offset + 1 == run.len() {
+            CompoundPosition::Last
+          } else {
+            CompoundPosition::Inner
+          });
+          // A compound's `v` is a component, not the standalone versus abbreviation.
+          if *kind == WordKind::Acronym && text == "v" {
+            *kind = WordKind::Plain;
+          }
+          // The pattern also recognizes lowercase initials; only "a" is a small word here.
+          if *kind == WordKind::Plain && (text.chars().count() > 1 || text == "a") && preposition(&text) == Some(text.as_str()) {
+            *kind = WordKind::Preposition { case_as_word: true };
+          }
         }
       }
       index = run.end;
@@ -193,45 +263,44 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
 ///
 /// `position` is a scalar offset into `characters`; `source` is the corresponding UTF-8 suffix.
 /// The final fallback consumes one character (or an ellipsis) so progress is guaranteed.
-fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, TokenKind, TokenSubtype) {
+fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, TokenKind) {
   use TokenKind as Kind;
-  use TokenSubtype as Subtype;
 
   // Keep markup and layout intact before text-oriented recognizers can absorb their contents.
   if recognize_markup && let Some(text) = markup(source) {
-    (text, Kind::Markup, Subtype::Word)
+    (text, Kind::Markup)
   }
   else if let Some(text) = prefix_while(source, is_case_whitespace) {
-    (text, Kind::Whitespace, Subtype::Word)
+    (text, Kind::Whitespace)
   }
   // Structured addresses and identifiers must win before general word recognition can split them.
   else if let Some(text) = website(source) {
-    (text, Kind::Website, Subtype::Word)
+    (text, Kind::Website)
   }
   else if let Some(text) = email(source) {
-    (text, Kind::Email, Subtype::Word)
+    (text, Kind::Email)
   }
   else if let Some(text) = handle(source) {
-    (text, Kind::Handle, Subtype::Word)
+    (text, Kind::Handle)
   }
-  else if let Some(text) = tag(source) {
-    (text, Kind::Tag, Subtype::Word)
+  else if let Some(text) = hashtag(source) {
+    (text, Kind::Hashtag)
   }
   // Versus abbreviations and initialisms take precedence over overlapping prepositions.
   else if let Some(text) = acronym(source) {
-    (text, Kind::Word, Subtype::Acronym)
+    (text, Kind::word(WordKind::Acronym))
   }
   else if !inside_markup(characters, position) && let Some(text) = preposition(source) {
     // Inside markup, leave text to ordinary word recognition.
-    (text, Kind::Word, Subtype::Preposition)
+    (text, Kind::word(WordKind::Preposition { case_as_word: false }))
   }
   // An ordinal is a specialized form of an integer and must take precedence over the number rule.
   else if let Some(text) = ordinal(source) {
-    (text, Kind::Word, Subtype::Ordinal)
+    (text, Kind::word(WordKind::Ordinal))
   }
   // Keep numeric runs separate from words, which may also contain digits.
   else if let Some(text) = number(source) {
-    (text, Kind::Number, Subtype::Word)
+    (text, Kind::Number)
   }
   else if let Some(token) = word(source) {
     token
@@ -239,7 +308,7 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   else {
     // Keep an ellipsis together; otherwise consume one scalar so every iteration advances.
     let end = if source.starts_with("...") { 3 } else { characters[position].len_utf8() };
-    (&source[..end], Kind::Other, Subtype::Word)
+    (&source[..end], Kind::Other)
   }
 }
 
@@ -248,7 +317,7 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
 /// The single pattern keeps the shared Unicode word shape consistent across the base, contraction,
 /// and domain labels. Only the base and domain labels require a letter; contraction suffixes may be
 /// numeric-only, matching the tokenizer's existing behavior.
-fn word(source: &str) -> Option<(&str, TokenKind, TokenSubtype)> {
+fn word(source: &str) -> Option<(&str, TokenKind)> {
   static WORD: OnceLock<Regex> = OnceLock::new();
   let captures = WORD
     .get_or_init(|| {
@@ -259,9 +328,13 @@ fn word(source: &str) -> Option<(&str, TokenKind, TokenSubtype)> {
     })
     .captures(source)?;
   let text = captures.get(0)?.as_str();
-  let kind = if captures.name("domain").is_some_and(|domain| !domain.is_empty()) { TokenKind::Domain } else { TokenKind::Word };
-  let subtype = if captures.name("contraction").is_some() { TokenSubtype::Contraction } else { TokenSubtype::Word };
-  Some((text, kind, subtype))
+  let contraction = captures.name("contraction").is_some();
+  let kind = if captures.name("domain").is_some_and(|domain| !domain.is_empty()) {
+    TokenKind::Domain { contraction }
+  } else {
+    TokenKind::word(if contraction { WordKind::Contraction } else { WordKind::Plain })
+  };
+  Some((text, kind))
 }
 
 /// Determine whether the scalar offset is inside an HTML-style markup element.
@@ -301,15 +374,15 @@ fn inside_markup(characters: &[char], start: usize) -> bool {
 /// * `characters` — Source characters used to recover separator text.
 /// * `start` — Index of the first token to check.
 pub(crate) fn hyphenated_run(tokens: &[TitleToken], characters: &[char], start: usize) -> Option<std::ops::Range<usize>> {
-  if tokens.get(start)?.kind != TokenKind::Word {
+  if !tokens.get(start)?.kind.is_word() {
     return None;
   }
   let mut end = start;
-  while end + 2 < tokens.len() && tokens[end + 1].kind == TokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}") && tokens[end + 2].kind == TokenKind::Word {
+  while end + 2 < tokens.len() && tokens[end + 1].kind == TokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}") && tokens[end + 2].kind.is_word() {
     end += 2;
   }
   // Reject a prefix when another word or supported dash could continue the same compound.
-  let boundary = end + 1 == tokens.len() || (tokens[end + 1].kind != TokenKind::Word && !(tokens[end + 1].kind == TokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}")));
+  let boundary = end + 1 == tokens.len() || (!tokens[end + 1].kind.is_word() && !(tokens[end + 1].kind == TokenKind::Other && matches!(token_text(&tokens[end + 1], characters).as_str(), "-" | "\u{2013}")));
   (end > start && boundary).then_some(start..end + 1)
 }
 
@@ -368,7 +441,7 @@ fn acronym(source: &str) -> Option<&str> {
     }
   }
   // Use word recognition to avoid taking the `v` prefix of a word or domain.
-  if source.starts_with('v') && word(source).is_some_and(|(text, kind, _)| text == "v" && kind == TokenKind::Word) {
+  if source.starts_with('v') && word(source).is_some_and(|(text, kind)| text == "v" && kind.is_word()) {
     return Some(&source[..1]);
   }
   initialism(source)
@@ -464,6 +537,51 @@ fn website(source: &str) -> Option<&str> {
 mod tests {
   use super::*;
 
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  enum TestKind {
+    Word,
+    Domain,
+    Number,
+    Email,
+    Handle,
+    Website,
+    Other,
+  }
+
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  enum TestSubtype {
+    Word,
+    Preposition,
+    Acronym,
+    Contraction,
+    Ordinal,
+  }
+
+  /// Summarize the category and casing classification for recognition tests.
+  fn recognition_summary(kind: TokenKind) -> (TestKind, TestSubtype) {
+    let category = match kind {
+      TokenKind::Word { .. } => TestKind::Word,
+      TokenKind::Domain { .. } => TestKind::Domain,
+      TokenKind::Number => TestKind::Number,
+      TokenKind::Email => TestKind::Email,
+      TokenKind::Handle => TestKind::Handle,
+      TokenKind::Website => TestKind::Website,
+      TokenKind::Other => TestKind::Other,
+      _ => panic!("unexpected recognition test category: {kind:?}"),
+    };
+    let subtype = match kind {
+      TokenKind::Domain { contraction: true } => TestSubtype::Contraction,
+      _ => match kind.casing_word_kind() {
+        Some(WordKind::Preposition { .. }) => TestSubtype::Preposition,
+        Some(WordKind::Acronym) => TestSubtype::Acronym,
+        Some(WordKind::Contraction) => TestSubtype::Contraction,
+        Some(WordKind::Ordinal) => TestSubtype::Ordinal,
+        _ => TestSubtype::Word,
+      },
+    };
+    (category, subtype)
+  }
+
   /// Measure first-use and repeated tokenization separately.
   ///
   /// Seven trials alternate input traversal order and report the median to reduce order and
@@ -511,10 +629,10 @@ mod tests {
     assert_eq!(ordinal("21st"), Some("21st"));
     assert_eq!(ordinal("21stPlace"), None);
     assert_eq!(ordinal("21st_"), None);
-    assert_eq!(tag("#ab"), Some("#ab"));
-    assert_eq!(tag("#e_f"), Some("#e"));
-    assert_eq!(tag("#abé"), None);
-    assert_eq!(tag("#ab_"), Some("#ab"));
+    assert_eq!(hashtag("#ab"), Some("#ab"));
+    assert_eq!(hashtag("#e_f"), Some("#e"));
+    assert_eq!(hashtag("#abé"), None);
+    assert_eq!(hashtag("#ab_"), Some("#ab"));
     assert_eq!(handle("@ab"), Some("@ab"));
     assert_eq!(handle("@a"), None);
     assert_eq!(handle("@abé"), None);
@@ -581,11 +699,11 @@ mod tests {
   #[test]
   fn word_regex_matches_unicode_components() {
     let word_text = "\u{0301}2\u{00ad}\u{2060}é";
-    assert_eq!(word(&format!("{word_text}!")), Some((word_text, TokenKind::Word, TokenSubtype::Word)));
+    assert_eq!(word(&format!("{word_text}!")), Some((word_text, TokenKind::word(WordKind::Plain))));
     assert_eq!(word("12\u{0301}"), None);
-    assert_eq!(word("x'123"), Some(("x'123", TokenKind::Word, TokenSubtype::Contraction)));
-    assert_eq!(word("don't.example"), Some(("don't.example", TokenKind::Domain, TokenSubtype::Contraction)));
-    assert_eq!(word("α.例"), Some(("α.例", TokenKind::Domain, TokenSubtype::Word)));
+    assert_eq!(word("x'123"), Some(("x'123", TokenKind::word(WordKind::Contraction))));
+    assert_eq!(word("don't.example"), Some(("don't.example", TokenKind::Domain { contraction: true })));
+    assert_eq!(word("α.例"), Some(("α.例", TokenKind::Domain { contraction: false })));
   }
 
   /// Keep category flags equivalent to the Unicode general-category mapping.
@@ -611,8 +729,8 @@ mod tests {
   #[test]
   /// Verify token-rule priority, boundary rejection, and handling of Unicode edge cases.
   fn recognition_priority_and_boundaries() {
-    use TokenKind::*;
-    use TokenSubtype as Subtype;
+    use TestKind::*;
+    use TestSubtype as Subtype;
 
     for (source, text, kind, subtype) in [
       ("according\tto Results", "according\tto", Word, Subtype::Preposition),
@@ -664,14 +782,14 @@ mod tests {
       let characters: Vec<char> = source.chars().collect();
       let tokens = tokenize_title(&characters, true);
       let token = &tokens[0];
-      assert_eq!((token.text(&characters), token.kind, token.subtype), (text.to_owned(), kind, subtype), "{source:?}",);
+      assert_eq!((token.text(&characters), recognition_summary(token.kind)), (text.to_owned(), (kind, subtype)), "{source:?}",);
     }
     let characters: Vec<_> = "plane-v".chars().collect();
     let tokens = tokenize_title(&characters, true);
-    assert_eq!(tokens[2].subtype, Subtype::Word);
+    assert_eq!(tokens[2].kind.casing_word_kind(), Some(WordKind::Plain));
     let characters: Vec<_> = "plane-V Results".chars().collect();
     let tokens = tokenize_title(&characters, true);
-    assert_eq!(tokens[2].subtype, Subtype::Word);
+    assert_eq!(tokens[2].kind.casing_word_kind(), Some(WordKind::Plain));
   }
 
   #[test]
@@ -680,7 +798,7 @@ mod tests {
     for (source, expected) in [("v Results", "v"), ("v. Results", "v."), ("vs. Results", "vs.")] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, true);
-      assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].subtype), (expected, TokenSubtype::Acronym), "{source}");
+      assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].kind.casing_word_kind()), (expected, Some(WordKind::Acronym)), "{source}");
     }
   }
 
@@ -693,8 +811,30 @@ mod tests {
     let run = hyphenated_run(&tokens, &characters, 0).unwrap();
     assert_eq!(run, 0..3);
     assert_eq!(run.len(), 3);
-    assert_eq!(tokens[run].iter().map(|token| token.kind).collect::<Vec<_>>(), vec![TokenKind::Word, TokenKind::Other, TokenKind::Word]);
+    assert!(tokens[run.start].kind.is_word());
+    assert_eq!(tokens[run.start + 1].kind, TokenKind::Other);
+    assert!(tokens[run.end - 1].kind.is_word());
     assert!(hyphenated_run(&tokens, &characters, 3).is_none());
+  }
+
+  #[test]
+  /// Classify compound prepositions and distinguish compound positions from segment starts.
+  fn compound_positions_and_prepositions() {
+    let characters: Vec<_> = "configuration-as-code next: as-built word-built-as!".chars().collect();
+    let tokens = tokenize_title(&characters, false);
+    let words: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| (token.text(&characters), token.kind)).collect();
+    let word = |kind, segment_start, compound_position| TokenKind::Word { kind, segment_start, compound_position };
+    assert_eq!(words, vec![
+      ("configuration".into(), word(WordKind::Plain, true, Some(CompoundPosition::First))),
+      ("as".into(), word(WordKind::Preposition { case_as_word: true }, false, Some(CompoundPosition::Inner))),
+      ("code".into(), word(WordKind::Plain, false, Some(CompoundPosition::Last))),
+      ("next".into(), word(WordKind::Plain, false, None)),
+      ("as".into(), word(WordKind::Preposition { case_as_word: true }, true, Some(CompoundPosition::First))),
+      ("built".into(), word(WordKind::Plain, false, Some(CompoundPosition::Last))),
+      ("word".into(), word(WordKind::Plain, false, Some(CompoundPosition::First))),
+      ("built".into(), word(WordKind::Plain, false, Some(CompoundPosition::Inner))),
+      ("as".into(), word(WordKind::Preposition { case_as_word: true }, false, Some(CompoundPosition::Last))),
+    ]);
   }
 
   #[test]
@@ -702,8 +842,8 @@ mod tests {
   fn scalar_offsets_markup_and_pending_starts() {
     let characters: Vec<char> = "\u{1f600} <i>Inside</i>: Next. Final".chars().collect();
     let tokens = tokenize_title(&characters, true);
-    let words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| (token.start, token.end, token.subtype, token.segment_start)).collect();
-    assert_eq!(words, vec![(5, 11, TokenSubtype::Word, true), (17, 21, TokenSubtype::Word, true), (23, 28, TokenSubtype::Word, true),]);
+    let words: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| (token.start, token.end, token.kind.casing_word_kind(), token.kind.segment_start())).collect();
+    assert_eq!(words, vec![(5, 11, Some(WordKind::Plain), true), (17, 21, Some(WordKind::Plain), true), (23, 28, Some(WordKind::Plain), true),]);
   }
 
   #[test]
@@ -718,27 +858,27 @@ mod tests {
         let source = format!("the{punctuation}{separator}in practice");
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
-        let segment_starts: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word).map(|token| token.segment_start).collect();
+        let segment_starts: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| token.kind.segment_start()).collect();
         assert_eq!(segment_starts, [true, true, false], "{source}");
       }
     }
     for source in ["the?\" in practice", "the? \"in practice"] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
-      let word_start = tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start;
+      let word_start = tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start();
       assert!(word_start, "{source}");
     }
     let characters: Vec<_> = "https://example.org/a:b after".chars().collect();
     let tokens = tokenize_title(&characters, false);
     assert_eq!(tokens[0].kind, TokenKind::Website);
-    assert!(!tokens.iter().find(|token| token.text(&characters) == "after").unwrap().segment_start);
+    assert!(!tokens.iter().find(|token| token.text(&characters) == "after").unwrap().kind.segment_start());
     let characters: Vec<_> = "the.in practice".chars().collect();
     let tokens = tokenize_title(&characters, false);
-    assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].kind), ("the.in", TokenKind::Domain));
+    assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].kind), ("the.in", TokenKind::Domain { contraction: false }));
     for source in ["one,in practice", "one, in practice"] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
-      assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start, "{source}");
+      assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start(), "{source}");
     }
   }
 
@@ -750,7 +890,7 @@ mod tests {
         let source = format!("examples {abbreviation}{separator}in practice");
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
-        assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().segment_start, "{source}");
+        assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start(), "{source}");
       }
     }
   }

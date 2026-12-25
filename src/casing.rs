@@ -29,7 +29,7 @@
 //! Final rendering converts `<x-case-protected>` to `<span class="nocase">`, signaling to
 //! consumers that apply casing after this library returns the title to leave that text unchanged.
 
-use crate::tokenizer::{TitleToken, TokenKind, TokenSubtype, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
+use crate::tokenizer::{CompoundPosition, TitleToken, TokenKind, WordKind, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -328,7 +328,7 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
       if !grouped_shape.starts_with('x') {
         let mut rendered = String::new();
         for token in run_tokens {
-          if token.kind == TokenKind::Word {
+          if token.kind.is_word() {
             rendered.push_str(&sentence_word(token, &view.characters, all_caps, true));
           }
           else {
@@ -354,7 +354,7 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
 
     let token = &tokens[index];
     // Case every visible token first; protected source spans are overlaid after all edits.
-    if token.kind == TokenKind::Word || token.kind == TokenKind::Domain {
+    if token.kind.is_word() || matches!(token.kind, TokenKind::Domain { .. }) {
       let rendered = sentence_word(token, &view.characters, all_caps, false);
       let original = token.text(&view.characters);
       if rendered != original {
@@ -380,19 +380,20 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
 /// Initials of the title and segments following terminal punctuation and whitespace are capitalized,
 /// including small words.
 /// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
-/// beginning or end of the title. Other words are capitalized, with recognized dotted acronyms and
-/// existing mixed-case words and Greek letters preserved. A standalone lowercase `v` remains
-/// lowercase as a likely abbreviation for versus. Tags are restored through the same token edit
-/// maps used by other casing operations. Handles and tags count as title boundaries but are never cased.
+/// beginning or end of the title. Prepositions strictly inside a hyphenated run retain their
+/// original case. Other words are capitalized, with recognized dotted acronyms and existing
+/// mixed-case words and Greek letters preserved. A standalone lowercase `v` remains lowercase
+/// as a likely abbreviation for versus. Tags are restored through the same token edit maps used
+/// by other casing operations. Handles and hashtags count as title boundaries but are never cased.
 pub(crate) fn title_case(text: &str) -> String {
   let view = strip_markup(text);
   let tokens = tokenize_title(&view.characters, false);
-  let cased_words: Vec<_> = tokens.iter().filter(|token| token.kind == TokenKind::Word && token.subtype != TokenSubtype::Preposition).collect();
+  let cased_words: Vec<_> = tokens.iter().filter(|token| token.kind.is_word() && !matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. }))).collect();
   let all_caps = !cased_words.is_empty() && cased_words.iter().all(|token| !token.shape.contains('x'));
   let word_token_indices: Vec<_> = tokens
     .iter()
     .enumerate()
-    .filter(|(_, token)| matches!(token.kind, TokenKind::Word | TokenKind::Domain | TokenKind::Handle | TokenKind::Tag))
+    .filter(|(_, token)| matches!(token.kind, TokenKind::Word { .. } | TokenKind::Domain { .. } | TokenKind::Handle | TokenKind::Hashtag))
     .map(|(index, _)| index)
     .collect();
   let first_word_index = word_token_indices.first().copied();
@@ -401,13 +402,17 @@ pub(crate) fn title_case(text: &str) -> String {
   let mut edits = Vec::new();
 
   for (index, token) in tokens.iter().enumerate() {
-    if token.kind != TokenKind::Word {
+    if !token.kind.is_word() {
       continue;
     }
     let start = first_word_index == Some(index);
     let end = last_word_index == Some(index);
     let original = token.text(&view.characters);
-    let rendered = title_case_word(token, &original, start, end, token.segment_start, all_caps);
+    // Preserve prepositions only between the two ends of a compound.
+    if matches!(token.kind, TokenKind::Word { kind: WordKind::Preposition { .. }, compound_position: Some(CompoundPosition::Inner), .. }) {
+      continue;
+    }
+    let rendered = title_case_word(token, &original, start, end, token.kind.segment_start(), all_caps);
     if rendered != original {
       edits.push(CasingEdit {
         start: token.start,
@@ -517,7 +522,7 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
     let token = &tokens[index];
     let shape = tokens[run.clone()].iter().map(|part| if part.kind == TokenKind::Other { token_text(part, &characters) } else { part.shape.clone() }).collect::<String>();
     let text_length = if run.len() == 1 { token.text_len(&characters) } else { characters[token.start..tokens[run.end - 1].end].iter().map(|character| character.len_utf16()).sum() };
-    if token.kind != TokenKind::Word || text_length <= 1 || matches!(token.subtype, TokenSubtype::Preposition | TokenSubtype::Acronym | TokenSubtype::Ordinal) || (index != 0 && tokens[index - 1].kind != TokenKind::Whitespace) {
+    if !token.kind.is_word() || text_length <= 1 || matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. } | WordKind::Acronym | WordKind::Ordinal)) || (index != 0 && tokens[index - 1].kind != TokenKind::Whitespace) {
       // Guessing counts only leading words longer than one character, excluding special token classes.
       index = run.end;
       continue;
@@ -544,11 +549,11 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
 fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyphenated_run: bool) -> String {
   let text = token.text(characters);
   // Domains are case-insensitive, so their labels are always lowercased.
-  if token.kind == TokenKind::Domain {
+  if matches!(token.kind, TokenKind::Domain { .. }) {
     return text.chars().flat_map(char::to_lowercase).collect();
   }
   // Punctuation, websites, and other non-word token types are left untouched; URLs may be case-sensitive.
-  if token.kind != TokenKind::Word {
+  if !token.kind.is_word() {
     return text;
   }
   // Preserve uppercase `I`, including when the hyphenated-word rule would lowercase initials.
@@ -560,15 +565,15 @@ fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyp
     return lowercase_after_first(&text);
   }
   // Segment starts retain their first word; in all-caps titles, normalize it to title case.
-  if token.segment_start {
+  if token.kind.segment_start() {
     return if all_caps { lowercase_after_first(&text) } else { lower_connected_inner_words(&text) };
   }
   // Prepositions are normally already lowercase, but normalize them defensively.
-  if token.subtype == TokenSubtype::Preposition {
+  if matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. })) {
     return text.chars().flat_map(char::to_lowercase).collect();
   }
   // Acronyms keep the spelling supplied by the source.
-  if token.subtype == TokenSubtype::Acronym {
+  if token.kind.casing_word_kind() == Some(WordKind::Acronym) {
     return text;
   }
   // Lowercase article A; preserve other one-letter capitals only when they stand alone.
@@ -597,18 +602,18 @@ fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyp
 /// Case one title token, capitalizing segment initials and applying small-word exceptions.
 ///
 /// `token` provides the subtype and case shape; `text` is its original spelling. `start` and
-/// `end` mark the first and last word, domain, handle, or tag in the title. `segment_start`
+/// `end` mark the first and last word, domain, handle, or hashtag in the title. `segment_start`
 /// marks the first word of a segment. `all_caps` is true when the title has at least one
 /// non-preposition word and none of those words have a lowercase shape marker.
 fn title_case_word(token: &TitleToken, text: &str, start: bool, end: bool, segment_start: bool, all_caps: bool) -> String {
-  if token.subtype == TokenSubtype::Acronym {
+  if token.kind.casing_word_kind() == Some(WordKind::Acronym) {
     return text.to_string();
   }
   // Keep the ordinal suffix lowercase
-  if token.subtype == TokenSubtype::Ordinal {
+  if token.kind.casing_word_kind() == Some(WordKind::Ordinal) {
     return text.to_string();
   }
-  if token.subtype == TokenSubtype::Preposition {
+  if matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. })) {
     return title_case_preposition(text, start, end, segment_start);
   }
   if segment_start {
@@ -630,7 +635,7 @@ fn title_case_word(token: &TitleToken, text: &str, start: bool, end: bool, segme
 /// Tokens start and end with a component; intervening whitespace is preserved exactly.
 ///
 /// `text` is the original token. `start` and `end` indicate whether it is the first or last
-/// word, domain, handle, or tag in the title. `segment_start` marks the first word of a segment;
+/// word, domain, handle, or hashtag in the title. `segment_start` marks the first word of a segment;
 /// it takes precedence over title-boundary casing for the first component.
 fn title_case_preposition(text: &str, start: bool, end: bool, segment_start: bool) -> String {
   static COMPONENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\x20\t\n\u{00a0}]+").expect("preposition component pattern is valid"));

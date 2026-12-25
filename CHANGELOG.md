@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Removed the pure TypeScript parser and its `/js` package entry point. The Rust crate now uses the repository root Cargo layout.
+- **Breaking:** JavaScript tokenizer output identifies hashtags as `hashtag` instead of `tag`.
 
 ## Since v10.0.2
 

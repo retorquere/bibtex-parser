@@ -1,6 +1,6 @@
 - title: "non-braking space: \_; accented characters: ñ and ñ; tilde in URL: <a href=\"http://example.com/~user\">http://example.com/~user</a>"
-  minimal: 'Non-Braking Space: ~; Accented Characters: Ñ and Ñ; Tilde in {{URL}}: {$<$}a href="{{http://example.com/\textasciitilde user"$>$http://example.com/\textasciitilde user$<$/a$>$}}'
-  bibtex: 'Non-Braking Space: ~; Accented Characters: \~N and \~N; Tilde in {{URL}}: {$<$}a href="{{http://example.com/\textasciitilde user"$>$http://example.com/\textasciitilde user$<$/a$>$}}'
+  minimal: 'Non-Braking Space: ~; Accented Characters: Ñ and Ñ; Tilde in {{URL}}: {$<$}A Href="{{http://example.com/\textasciitilde user"$>$http://example.com/\textasciitilde user$<$/a$>$}}'
+  bibtex: 'Non-Braking Space: ~; Accented Characters: \~N and \~N; Tilde in {{URL}}: {$<$}A Href="{{http://example.com/\textasciitilde user"$>$http://example.com/\textasciitilde user$<$/a$>$}}'
 - title: "non-braking space: \_; accented characters: ñ and ñ; tilde in URL: <a href=\"http://example.com/~user\">Home</a>"
-  minimal: 'Non-Braking Space: ~; Accented Characters: Ñ and Ñ; Tilde in {{URL}}: {$<$}a href="{{http://example.com/\textasciitilde user"$>$Home$<$/a$>$}}'
-  bibtex: 'Non-Braking Space: ~; Accented Characters: \~N and \~N; Tilde in {{URL}}: {$<$}a href="{{http://example.com/\textasciitilde user"$>$Home$<$/a$>$}}'
+  minimal: 'Non-Braking Space: ~; Accented Characters: Ñ and Ñ; Tilde in {{URL}}: {$<$}A Href="{{http://example.com/\textasciitilde user"$>$Home$<$/a$>$}}'
+  bibtex: 'Non-Braking Space: ~; Accented Characters: \~N and \~N; Tilde in {{URL}}: {$<$}A Href="{{http://example.com/\textasciitilde user"$>$Home$<$/a$>$}}'

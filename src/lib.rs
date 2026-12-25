@@ -2034,8 +2034,9 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 ///
 /// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
 /// lowercase except at the beginning or end of the title, or at the start of a segment following
-/// terminal punctuation followed by whitespace. Greek letters, recognized dotted acronyms,
-/// standalone lowercase `v`, and mixed-case words otherwise retain their source spelling.
+/// terminal punctuation followed by whitespace. Prepositions strictly inside a hyphenated run
+/// retain their original case. Greek letters, recognized dotted acronyms, standalone lowercase
+/// `v`, and mixed-case words otherwise retain their source spelling.
 pub fn to_title_case(input: &str) -> String {
   casing::title_case(&input.replace('\r', ""))
 }
@@ -2076,14 +2077,14 @@ mod wasm_bindings {
 
   use super::{
     Options, Parser, parse, parse_verbatim, reparse_with_yield,
-    tokenizer::{TokenKind, tokenize_title},
+    tokenizer::tokenize_title,
   };
 
   #[derive(Serialize)]
   #[serde(rename_all = "camelCase")]
   struct Token {
     #[serde(rename = "type")]
-    kind: TokenKind,
+    kind: &'static str,
     text: String,
     shape: String,
     segment_start: bool,
@@ -2119,10 +2120,10 @@ mod wasm_bindings {
     let tokens: Vec<_> = tokenize_title(&characters, false)
       .into_iter()
       .map(|token| Token {
-        kind: token.kind,
+        kind: token.kind.external_name(),
         text: token.text(&characters),
         shape: token.shape,
-        segment_start: token.segment_start,
+        segment_start: token.kind.segment_start(),
       })
       .collect();
     encode_result(&tokens)
@@ -2851,6 +2852,8 @@ mod tests {
     assert_eq!(super::casing::sentence_case_with_options("A K-Cap'01", false, true), "A k-cap'01");
     assert_eq!(super::casing::sentence_case_with_options("A K Barker", false, true), "A K barker");
     assert_eq!(super::casing::sentence_case_with_options("K-Cap Proceedings", false, true), "K-cap proceedings");
+    assert_eq!(super::casing::sentence_case_with_options("A WORD-AS-WORD example", false, false), "A WORD-AS-WORD example");
+    assert_eq!(super::casing::sentence_case_with_options("as-built Big", true, false), "as-built Big");
   }
 
   #[test]
@@ -2990,9 +2993,10 @@ mod tests {
   }
 
   #[test]
-  /// Keeps the lowercase suffix of a recognized ordinal during title casing.
-  fn title_case_preserves_ordinal_suffix() {
+  /// Preserve lowercase ordinal suffixes and lowercase uppercase suffixes in sentence case.
+  fn casing_handles_ordinal_suffixes() {
     assert_eq!(super::to_title_case("Volume 2nd edition"), "Volume 2nd Edition");
+    assert_eq!(super::casing::sentence_case_with_options("2ND EDITION", false, false), "2nd edition");
   }
 
   #[test]
@@ -3020,8 +3024,8 @@ mod tests {
   }
 
   #[test]
-  /// Keeps prepositions lowercase before trailing handles and tags without changing those tokens.
-  fn title_case_counts_handles_and_tags_as_word_boundaries() {
+  /// Keeps prepositions lowercase before trailing handles and hashtags without changing those tokens.
+  fn title_case_counts_handles_and_hashtags_as_word_boundaries() {
     let source = "Biologists have identified more than 400 different plant species growing in @BadlandsNPS #DYK #biodoversity";
     let expected = "Biologists Have Identified More than 400 Different Plant Species Growing in @BadlandsNPS #DYK #biodoversity";
     assert_eq!(super::to_title_case(source), expected);
@@ -3032,6 +3036,27 @@ mod tests {
   fn title_case_keeps_preposition_rules_before_hyphens() {
     assert_eq!(super::to_title_case("Defect reduction in (1120̄) a-Plane"), "Defect Reduction in (1120̄) A-Plane");
     assert_eq!(super::to_title_case("Defect reduction in (110̄0) m-Plane"), "Defect Reduction in (110̄0) M-Plane");
+  }
+
+  #[test]
+  /// Preserve the source case of prepositions inside hyphenated runs, including across markup.
+  fn title_case_preserves_mid_run_prepositions() {
+    for (source, expected) in [
+      ("configuration-as-code", "Configuration-as-Code"),
+      ("configuration-As-code", "Configuration-As-Code"),
+      ("configuration-AS-code", "Configuration-AS-Code"),
+      ("configuration–as–code", "Configuration–as–Code"),
+      ("configuration-<i>as</i>-code", "Configuration-<i>as</i>-Code"),
+      ("configuration-<i>a</i>s-code", "Configuration-<i>a</i>s-Code"),
+      ("configuration-some-code", "Configuration-Some-Code"),
+      ("part-a-whole", "Part-a-Whole"),
+      ("part-b-whole", "Part-B-Whole"),
+      ("part-v-whole", "Part-V-Whole"),
+      ("as-built configuration", "As-Built Configuration"),
+      ("configuration-built-as", "Configuration-Built-As"),
+    ] {
+      assert_eq!(super::to_title_case(source), expected, "{source}");
+    }
   }
 
   #[test]

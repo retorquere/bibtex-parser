@@ -209,7 +209,7 @@ test('title case preserves small words, acronyms, and markup', () => {
   assert.equal(toTitleCase('The lord of the rings'), 'The Lord of the Rings')
   assert.equal(toTitleCase('a TALE OF TWO CITIES'), 'A Tale of Two Cities')
   assert.equal(toTitleCase('a study of DNA in cells'), 'A Study of DNA in Cells')
-  assert.equal(toTitleCase('The <i>lord</i> of <nocase>nASA</nocase>'), 'The <i>Lord</i> of <nocase>nASA</nocase>')
+  assert.equal(toTitleCase('The <i>lord</i> of <nc>nASA</nc>'), 'The <i>Lord</i> of <nc>nASA</nc>')
   assert.equal(toTitleCase('The start. the second part.'), 'The Start. The Second Part.')
 })
 
@@ -272,7 +272,7 @@ test('Rust tokenizer exports the requested token fields', () => {
   })
   assert.deepEqual(Object.keys(tokens[0]).sort(), ['segmentStart', 'shape', 'text', 'type'])
   assert.deepEqual(tokenize('#e_f')[0], {
-    type: 'tag',
+    type: 'hashtag',
     text: '#e',
     shape: '#x',
     segmentStart: false,

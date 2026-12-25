@@ -216,7 +216,7 @@ export interface SentenceCaseOptions {
 }
 
 /** A token recognized in the input text. */
-export type TokenType = 'word' | 'domain' | 'whitespace' | 'number' | 'email' | 'handle' | 'website' | 'markup' | 'other'
+export type TokenType = 'word' | 'domain' | 'whitespace' | 'number' | 'email' | 'handle' | 'hashtag' | 'website' | 'markup' | 'other'
 
 export interface Token {
   type: TokenType
