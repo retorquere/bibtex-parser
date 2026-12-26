@@ -3014,6 +3014,20 @@ mod tests {
   }
 
   #[test]
+  /// Preserve uppercase single-letter initials, including `A`, within a mixed-case title.
+  fn title_case_preserves_uppercase_single_letter_initials() {
+    for (source, expected) in [
+      ("war A tale of two cities", "War A Tale of Two Cities"),
+      ("war a tale of two cities", "War a Tale of Two Cities"),
+      ("A tale", "A Tale"),
+      ("tale A", "Tale A"),
+      ("war B tale", "War B Tale"),
+    ] {
+      assert_eq!(super::to_title_case(source), expected, "{source}");
+    }
+  }
+
+  #[test]
   /// Preserves Greek letter case at title-segment boundaries and within mixed-script words.
   fn title_case_never_capitalizes_greek_letters() {
     for (source, expected) in [
@@ -3084,7 +3098,9 @@ mod tests {
       ("configuration-<i>a</i>s-code", "Configuration-<i>a</i>s-Code"),
       ("configuration-some-code", "Configuration-Some-Code"),
       ("part-a-whole", "Part-a-Whole"),
-      ("part-b-whole", "Part-B-Whole"),
+      ("part-b-whole", "Part-b-Whole"),
+      ("part-A-whole", "Part-A-Whole"),
+      ("part-B-whole", "Part-B-Whole"),
       ("part-v-whole", "Part-V-Whole"),
       ("as-built configuration", "As-Built Configuration"),
       ("configuration-built-as", "Configuration-Built-As"),

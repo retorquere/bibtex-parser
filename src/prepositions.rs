@@ -6,8 +6,8 @@ use std::sync::LazyLock;
 ///
 /// A match requires tokenizer whitespace or end-of-input; `or:` is a special case accepted only before tokenizer whitespace.
 /// Delimiters are excluded from the preposition capture.
-/// ASCII case is ignored; the accented character in `vis-à-vis` remains exact.
-/// The one-letter alternative is lowercase-only so uppercase initials are not classified as prepositions.
+/// ASCII case is ignored except for one-letter alternatives, which are lowercase-only so uppercase
+/// initials are not classified as prepositions. The accented character in `vis-à-vis` remains exact.
 pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
   let ws = r"(?u:[\x20\t\n\u{00a0}]+)";
   let pattern = r"(?x)

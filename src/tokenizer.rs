@@ -273,8 +273,8 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
           if *kind == WordKind::Acronym && text == "v" {
             *kind = WordKind::Plain;
           }
-          // The pattern also recognizes lowercase initials; only "a" is a small word here.
-          if *kind == WordKind::Plain && (text.chars().count() > 1 || text == "a") && preposition(&text) == Some(text.as_str()) {
+          // Classify matched components so inner compound prepositions retain their source case.
+          if *kind == WordKind::Plain && preposition(&text) == Some(text.as_str()) {
             *kind = WordKind::Preposition { case_as_word: true };
           }
         }
@@ -655,6 +655,10 @@ mod tests {
       ("d' results", Some("d'")),
       ("d'x", None),
       ("v.example", None),
+      ("a ", Some("a")),
+      ("b ", Some("b")),
+      ("A ", None),
+      ("B ", None),
       ("in", Some("in")),
       ("in.", None),
       ("in,", None),
