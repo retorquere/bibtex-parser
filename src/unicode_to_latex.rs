@@ -134,6 +134,48 @@ type PackageOverrides = IndexMap<String, CharMap>;
 /// Combining mark sequences mapped to their mode and control sequence.
 type CombiningMap = IndexMap<String, (Mode, String)>;
 
+/// A generated base fallback and packages offering Unicode-to-TeX alternatives.
+///
+/// Field order matches the build-time Postcard representation.
+#[derive(Clone, Deserialize)]
+struct StopgapMapping {
+  /// Base TeX used to check whether the fallback is still selected.
+  tex: String,
+  /// Candidate packages, not requirements for the fallback output.
+  packages: Vec<String>,
+}
+
+/// Stopgap mappings in text and math modes, in build-time serialization order.
+#[derive(Clone, Default, Deserialize)]
+struct Stopgap {
+  /// Text-mode fallback, if defined.
+  text: Option<StopgapMapping>,
+  /// Math-mode fallback, if defined.
+  math: Option<StopgapMapping>,
+}
+
+impl Stopgap {
+  /// Retain only modes whose selected base TeX is the recorded fallback.
+  ///
+  /// This guards against tables or minimal-mode selection choosing a different
+  /// mapping for the same Unicode key; the other mode is checked independently.
+  fn matching(&self, entry: &TeX) -> Self {
+    Self {
+      text: self.text.clone().filter(|stopgap| entry.text.as_deref() == Some(stopgap.tex.as_str())),
+      math: self.math.clone().filter(|stopgap| entry.math.as_deref() == Some(stopgap.tex.as_str())),
+    }
+  }
+
+  /// Return package candidates only if the emitted mode uses a stopgap.
+  fn packages(&self, mode: Mode) -> Option<&[String]> {
+    match mode {
+      Mode::Text => self.text.as_ref(),
+      Mode::Math => self.math.as_ref(),
+    }
+    .map(|stopgap| stopgap.packages.as_slice())
+  }
+}
+
 /// Default Unicode-to-TeX map and package-specific overrides for one conversion mode.
 struct CharacterTable {
   default_map: CharMap,
@@ -146,6 +188,8 @@ struct UnicodeTables {
   bibtex: CharacterTable,
   biblatex: CharacterTable,
   combining_marks: CombiningMap,
+  /// Generated base stopgaps, indexed by ordered-NFD Unicode key.
+  stopgaps: IndexMap<String, Stopgap>,
 }
 
 /// Compact serialized representation emitted by the table generator.
@@ -155,6 +199,7 @@ struct SerializedUnicodeTables {
   bibtex: (CharMap, PackageOverrides),
   biblatex: (CharMap, PackageOverrides),
   combining_marks: CombiningMap,
+  stopgaps: IndexMap<String, Stopgap>,
 }
 
 /// Unicode mappings decompressed and indexed once for the current process.
@@ -182,7 +227,7 @@ fn load_unicode_tables() -> &'static UnicodeTables {
       package_overrides: tables.biblatex.1,
     };
 
-    UnicodeTables { minimal, bibtex, biblatex, combining_marks: tables.combining_marks }
+    UnicodeTables { minimal, bibtex, biblatex, combining_marks: tables.combining_marks, stopgaps: tables.stopgaps }
   })
 }
 
@@ -622,6 +667,8 @@ impl ConversionMode {
 /// from a following ASCII letter, preventing e.g. `\alpha` plus `b` becoming `\alphab`.
 pub struct Transform {
   map: CharMap,
+  /// Stopgap candidates for the base mappings that survived overrides.
+  stopgaps: IndexMap<String, Stopgap>,
   /// Script metadata for math forms, keyed by Unicode input.
   ///
   /// A character's text and math forms can have different script kinds or
@@ -642,7 +689,7 @@ pub struct Translation<'a> {
   options: TranslateOptions,
   /// Enable ASCII math passthrough for a markup math span.
   pub(crate) math_alpha_num: bool,
-  /// Package hints accumulated across calls to `tolatex`.
+  /// Deduplicated selected-mapping requirements and used-stopgap alternatives across calls.
   pub packages: IndexSet<String>,
 }
 
@@ -650,6 +697,7 @@ impl Transform {
   /// Load package layers before preferences, ASCII overrides, and custom entries.
   ///
   /// Read math continuation from configuration, suppressing it in explicit creator mode.
+  /// Keep stopgap candidates only while their corresponding base mapping remains selected.
   pub fn new(config: crate::TransformConfig) -> Result<Self, String> {
     let mode = config.mode;
     let options = config.mappings;
@@ -672,14 +720,20 @@ impl Transform {
         (chr.clone(), tex)
       })
       .collect();
+    // Restrict the generated lookup to the chosen table and its actually selected mode values.
+    let mut stopgaps: IndexMap<String, Stopgap> = tables.stopgaps.iter()
+      .filter_map(|(chr, stopgap)| map.get(chr).map(|entry| (chr.clone(), stopgap.matching(entry))))
+      .collect();
     // Package overrides are layered in the requested order; later ones win.
     for package in options.packages {
       if let Some(overrides) = selected_table.package_overrides.get(&package) {
-        map.extend(overrides.iter().filter(|(chr, _)| allowed(chr)).map(|(chr, tex)| {
+        for (chr, tex) in overrides.iter().filter(|(chr, _)| allowed(chr)) {
           let mut tex = tex.clone();
           tex.alt = Some(vec![package.clone()]);
-          (chr.clone(), tex)
-        }));
+          map.insert(chr.clone(), tex);
+          // A package layer replaces the entire base entry, so its stopgap no longer applies.
+          stopgaps.shift_remove(chr);
+        }
       }
     }
     for (preferred, forced) in [(Mode::Text, options.text), (Mode::Math, options.math)] {
@@ -704,13 +758,21 @@ impl Transform {
         let mut tex = entry.clone();
         tex.alt = None;
         map.insert(chr, tex);
+        // Restoring a base mapping must also restore its matching stopgap metadata.
+        if let Some(stopgap) = tables.stopgaps.get(&character.to_string()) {
+          stopgaps.insert(character.to_string(), stopgap.matching(entry));
+        }
       }
     }
     if let Some(custom) = options.charmap {
       // Match canonical variants in minimal mode without altering passed-through input.
+      // Custom entries replace base metadata even when their TeX happens to be identical.
       for (unicode, entry) in custom {
-        map.insert(unicode.nfc().collect(), entry.clone());
+        let nfc: String = unicode.nfc().collect();
+        stopgaps.shift_remove(&nfc);
+        map.insert(nfc, entry.clone());
         let chr = if mode.is_minimal() { unicode.nfd().collect() } else { ordered_nfd(&unicode) };
+        stopgaps.shift_remove(&chr);
         map.insert(chr, entry);
       }
     }
@@ -729,7 +791,7 @@ impl Transform {
     }
     // Explicit creator mode must opt out even when no per-call creator flag is used.
     let math_alpha_num = config.math_alpha_num && mode != ConversionMode::BibTeXCreator;
-    Ok(Self { map, math_script: math_scripts, text_script, mode, math_alpha_num })
+    Ok(Self { map, stopgaps, math_script: math_scripts, text_script, mode, math_alpha_num })
   }
 
   /// Create a translation context that borrows this map and owns its options.
@@ -905,10 +967,11 @@ impl Translation<'_> {
     latex.nfc().collect()
   }
 
-  /// Convert text, using ordered-NFD lookup keys in full modes, and accumulate packages.
+  /// Convert text using ordered-NFD lookup keys in full modes and accumulate package hints.
   ///
   /// Flush pending scripts before mode delimiters, ordinary mappings, and the final
   /// math delimiter so script arguments remain ordered and in their selected mode.
+  /// Report alternatives only for the selected stopgap key and emitted output mode.
   fn text_to_latex(&mut self, text: &str) -> String {
     let math_alpha_num = self.transform.math_alpha_num || self.math_alpha_num;
     // Output starts in text mode; each mapping may require switching modes.
@@ -934,6 +997,8 @@ impl Translation<'_> {
     };
     for chr in units {
       let mut following = Vec::new();
+      // Combining resolution may select a shorter mapped prefix or the base instead.
+      let mut stopgap_key = chr.matched();
       let mapped = match chr {
         // The minimal table is already filtered; absent keys pass through below.
         Char::Single(single) => self.transform.map.get(single).cloned(),
@@ -960,18 +1025,23 @@ impl Translation<'_> {
             .find_map(|end| {
               if let Some(mapped) = self.transform.map.get(&matched[..base.len() + end]) {
                 // A direct mapping retains its own text/math forms and metadata.
+                stopgap_key = &matched[..base.len() + end];
                 Some((mapped.clone(), end))
               }
               else if end == 0 {
                 // The unmarked base always resolves, even if it has no explicit mapping.
                 // `find_map` may invoke its closure repeatedly, so it cannot move
                 // the captured base entry out; clone it for the owned result.
+                stopgap_key = base;
                 Some((base_entry.clone(), end))
               }
               else {
                 // Apply a combining entry only if its mode is available in the base.
                 // Otherwise try shorter prefixes; record consumed bytes on success.
-                self.transform.apply(&base_entry, &marks[..end]).map(|mapped| (mapped, end))
+                self.transform.apply(&base_entry, &marks[..end]).map(|mapped| {
+                  stopgap_key = base;
+                  (mapped, end)
+                })
               }
             })
             .expect("the empty combining prefix resolves to the base");
@@ -1063,6 +1133,13 @@ impl Translation<'_> {
         if let Some(packages) = mapped.alt {
           // Report packages required for the selected alternate mapping to the caller.
           self.packages.extend(packages);
+        }
+        if part == 0 && was_mapped {
+          // Following marks are separate output; only the selected base or prefix can
+          // contribute its stopgap candidates, in the mode actually emitted.
+          if let Some(packages) = self.transform.stopgaps.get(stopgap_key).and_then(|stopgap| stopgap.packages(mode)) {
+            self.packages.extend(packages.iter().cloned());
+          }
         }
       }
     }
@@ -1231,6 +1308,57 @@ mod tests {
     .unwrap();
     let mut translated = overridden.with_options(TranslateOptions::default());
     assert_eq!(translated.tolatex("→"), "arrow");
+    assert!(translated.packages.is_empty());
+  }
+
+  /// Report candidates only for stopgaps retained after mapping selection.
+  #[test]
+  fn stopgap_packages_follow_selected_mappings() {
+    let default = Transform::new(TransformConfig::default()).unwrap();
+    let mut translated = default.with_options(TranslateOptions::default());
+    assert_eq!(translated.tolatex("Α━Α"), "$A$=$A$");
+    assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["unicode-math", "pmboxdraw"]);
+
+    let mut translated = default.with_options(TranslateOptions::default());
+    translated.tolatex("━\u{0301}");
+    assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["pmboxdraw"]);
+
+    let mut translated = default.with_options(TranslateOptions::default());
+    translated.tolatex("ℒ");
+    assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["mathrsfs", "unicode-math"]);
+
+    let mut translated = default.with_options(TranslateOptions::default());
+    translated.tolatex("Ⓐ");
+    assert!(translated.packages.is_empty());
+
+    let selected = Transform::new(TransformConfig {
+      mappings: MapOptions { packages: vec!["unicode-math".into()], ..MapOptions::default() },
+      ..TransformConfig::default()
+    }).unwrap();
+    let mut translated = selected.with_options(TranslateOptions::default());
+    assert_eq!(translated.tolatex("Α"), "$\\mupAlpha$");
+    assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["unicode-math"]);
+
+    let selected = Transform::new(TransformConfig {
+      mappings: MapOptions { packages: vec!["mathrsfs".into()], ..MapOptions::default() },
+      ..TransformConfig::default()
+    }).unwrap();
+    let mut translated = selected.with_options(TranslateOptions::default());
+    translated.tolatex("ℒ");
+    assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["mathrsfs"]);
+
+    let custom = [("Α".into(), TeX::in_mode(Mode::Text, "custom".into()))].into_iter().collect();
+    let overridden = Transform::new(TransformConfig {
+      mappings: MapOptions { charmap: Some(custom), ..MapOptions::default() },
+      ..TransformConfig::default()
+    }).unwrap();
+    let mut translated = overridden.with_options(TranslateOptions::default());
+    assert_eq!(translated.tolatex("Α"), "custom");
+    assert!(translated.packages.is_empty());
+
+    let minimal = Transform::new(TransformConfig { mode: ConversionMode::BibLaTeXMinimal, ..TransformConfig::default() }).unwrap();
+    let mut translated = minimal.with_options(TranslateOptions::default());
+    assert_eq!(translated.tolatex("Α"), "Α");
     assert!(translated.packages.is_empty());
   }
 

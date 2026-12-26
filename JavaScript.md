@@ -94,10 +94,12 @@ The mode is selected in the constructor, not on each `tolatex` call. `MapOptions
 provide package preferences and custom text, math, ASCII, or character mappings.
 Explicit `ascii` and `charmap` overrides can also map other characters. All other
 characters pass through, and the final output is normalized to Unicode NFC.
-`TransformOptions` supports bracing math output with `bracemath` and collecting required
-package names into a supplied `Set` with `packages`. Package alternatives on base mappings
-are not reported unless their package mapping is selected. Custom mapping `alt` entries
-declare required packages. Bracing defaults to true; set `bracemath: false` to disable it.
+`TransformOptions` supports bracing math output with `bracemath` and collecting package
+names into a supplied `Set` with `packages`. The returned package list includes required
+packages and, when stopgaps are used, package alternatives that could replace them. Those
+alternatives are suggestions, not requirements for the emitted LaTeX; other unused
+alternatives are not reported. Custom mapping `alt` entries declare required packages.
+Bracing defaults to true; set `bracemath: false` to disable it.
 
 Set `mathAlphaNum: true` in the transformer configuration to let unmapped ASCII
 letters and digits remain in an active math run. The default is `false`, so these

@@ -57,13 +57,15 @@ impl Default for TransformOptions {
   }
 }
 
-/// Converted LaTeX and ordered package suggestions for one conversion.
+/// Converted LaTeX and ordered package requirements and stopgap suggestions.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize))]
 pub struct LatexOutput {
   /// Converted LaTeX.
   pub latex: String,
-  /// Packages required by the selected character mappings.
+  /// Deduplicated package requirements and alternatives for used stopgaps.
+  ///
+  /// Alternatives are suggestions, not requirements of the emitted LaTeX.
   pub packages: Vec<String>,
 }
 
@@ -93,7 +95,7 @@ impl JsTransform {
     Ok(Self(Transform::new(config).map_err(|error| JsError::new(&error))?))
   }
 
-  /// Convert one fragment and return its LaTeX and required packages.
+  /// Convert one fragment and return its LaTeX and package requirements or stopgap suggestions.
   pub fn translate(&self, source: &str, html: bool, markup: Option<String>, bracemath: bool, case_protection: bool, title_case: bool, creator: bool, control_sequence_spacers: bool) -> Result<JsValue, JsValue> {
     let markup = match markup.as_deref() {
       None => None,
@@ -667,6 +669,22 @@ mod tests {
         assert_eq!(output.latex, expected);
         assert_eq!(output.packages, ["existing", "snow-package"]);
       }
+    }
+  }
+
+  /// Preserve stopgap package suggestions through all public markup paths.
+  #[test]
+  fn stopgap_packages_in_all_markup_modes() {
+    let converter = Transform::new(TransformConfig::default()).unwrap();
+    for (markup, source) in [
+      (Markup::None, "Α━Α"),
+      (Markup::Minimal, "<i>Α</i>━Α"),
+      (Markup::Full, "<i>Α</i>━Α"),
+    ] {
+      let output = converter.tolatex(source, TransformOptions {
+        markup: Some(markup), title_case: false, packages: vec!["existing".into()], ..TransformOptions::default()
+      }).unwrap();
+      assert_eq!(output.packages, ["existing", "unicode-math", "pmboxdraw"]);
     }
   }
 

@@ -484,13 +484,14 @@ export interface TransformOptions {
   controlsequencespacers?: boolean
   /** Retain NUL control-sequence separators, equivalent to `controlsequencespacers`. */
   preservecontrolsequencespacers?: boolean
-  /** Add required packages to this set as well as returning them. */
+  /** Add returned package requirements and stopgap alternatives to this set. */
   packages?: Set<string>
 }
 
-/** Converted LaTeX and its required packages. */
+/** Converted LaTeX and its required packages and stopgap alternatives. */
 export interface TransformResult {
   latex: string
+  /** Unique required packages and alternatives for used stopgaps; alternatives are suggestions. */
   packages: string[]
 }
 
@@ -504,7 +505,7 @@ export class Transform {
     this.#transform = new JsTransform(mode, config.bibtex ?? (mode === 'bibtex' || mode === 'bibtex-creator' || mode === 'bibtex-minimal'), config.braceProtection ?? false, config.mathAlphaNum ?? false, config.quotes ?? '', config.mappings ?? {})
   }
 
-  /** Convert input, returning the LaTeX and required packages for that call. */
+  /** Convert input, returning LaTeX and package requirements or stopgap alternatives. */
   tolatex(source: string, options: TransformOptions = {}): TransformResult {
     const result = this.#transform.translate(source, options.html ?? false, options.markup, options.bracemath ?? true, options.applyCaseProtection ?? false, options.applyTitleCase ?? true, options.creator ?? false, options.controlsequencespacers ?? options.preservecontrolsequencespacers ?? false) as TransformResult
     if (options.packages) {

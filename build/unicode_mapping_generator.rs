@@ -26,6 +26,9 @@ pub fn generate_to(repository: &Path, output: &Path) -> Result<Vec<(&'static str
 }
 
 /// Build all mappings from a UTF-8 configuration without writing files.
+///
+/// The separate stopgap table records each base fallback's TeX and the packages
+/// with non-stopgap Unicode-to-TeX alternatives for the same source key.
 fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
   // ---------------- Setup DB ----------------
   // Open the requested SQLite database connection.
@@ -249,6 +252,33 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
     // Keep package-free mappings separate from mappings requiring optional packages.
     tables.push((table, json!({ "base": mapping.remove("").unwrap(), "package": mapping })));
   }
+
+  // Keep stopgap provenance separate from the public mapping tables. Reverse-only
+  // mappings cannot replace a fallback during Unicode-to-TeX conversion, and
+  // another stopgap is not an improvement. The left join retains stopgaps for
+  // which no package alternative is known.
+  let mut stopgaps = Map::new();
+  for row in db
+    .prepare(
+      "SELECT base.unicode, base.tex, base.mode, GROUP_CONCAT(DISTINCT alt.package)
+       FROM texmap base LEFT JOIN texmap alt
+         ON base.unicode = alt.unicode AND alt.package <> ''
+         AND alt.stopgap = 0 AND alt.conversion IN ('u2t', '=')
+       WHERE base.package = '' AND base.stopgap = 1 AND base.conversion IN ('u2t', '=')
+       GROUP BY base.line ORDER BY base.mode, base.line",
+    )?
+    .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)))?
+  {
+    let (unicode, tex, mode, packages) = row?;
+    // Deduplicate and sort candidates independently of SQLite's aggregation order.
+    let packages: BTreeSet<_> = packages.as_deref().unwrap_or("").split(',').filter(|package| !package.is_empty()).collect();
+    let entry = stopgaps.entry(unicode).or_insert_with(|| json!({}));
+    // Unqualified rows apply to both modes; explicit modes take precedence.
+    for mode in if mode.is_empty() { vec!["text", "math"] } else { vec![mode.as_str()] } {
+      entry[mode] = json!({ "tex": tex, "packages": packages });
+    }
+  }
+  tables.push(("stopgaps", Value::Object(stopgaps)));
 
   // ---------------- T2U ----------------
   // Build the TeX-to-Unicode mapping, preserving text and math variants.

@@ -56,6 +56,16 @@ test('package hints accumulate in the supplied set across calls', () => {
   assert.deepEqual([...separate], ['package-b'])
 })
 
+test('stopgap alternatives are deduplicated and returned in every markup mode', () => {
+  const converter = new Transform({ mode: 'biblatex' })
+  const packages = new Set(['existing'])
+  for (const markup of ['none', 'minimal', 'full']) {
+    const result = converter.tolatex('Α━Α', { markup, packages, applyTitleCase: false })
+    assert.deepEqual(result.packages, ['unicode-math', 'pmboxdraw'])
+  }
+  assert.deepEqual([...packages], ['existing', 'unicode-math', 'pmboxdraw'])
+})
+
 test('control sequence spacer helper follows ordered TeX-safe replacements', () => {
   assert.equal(replace_control_sequence_spacers('\\S\0 next\0, x\0y\0'), '\\S{} next, x y')
   assert.equal(replace_control_sequence_spacers('\0\0 '), '{} ')

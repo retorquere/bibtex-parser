@@ -127,15 +127,17 @@ fn main() -> Result<(), String> {
     let converter = Transform::new(TransformConfig::default())?;
     let result = converter.tolatex("Overall Normalization → Reactions", TransformOptions::default())?;
     println!("{}", result.latex);
-    // result.packages contains required packages.
+    // result.packages contains required packages and alternatives for used stopgaps.
     Ok(())
 }
 ```
 
 To accumulate packages across calls, pass the previous result's `packages` in
-`TransformOptions::packages`. Package alternatives on base mappings are not
-reported unless their package mapping is selected. Custom mapping `alt` entries
-declare required packages.
+`TransformOptions::packages`. When a stopgap mapping is used, `packages` also
+includes available package alternatives that could replace it; these are
+suggestions, not requirements for the emitted LaTeX. Other unused package
+alternatives are not reported. Custom mapping `alt` entries declare required
+packages.
 
 In BibTeX and BibLaTeX modes, the converter tries progressively shorter ordered
 mark prefixes. For each prefix it prefers a mapping of the base and marks, then

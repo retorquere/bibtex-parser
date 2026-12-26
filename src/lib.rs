@@ -80,7 +80,7 @@ impl Transform {
     Ok(Self { text, creator, config })
   }
 
-  /// Convert input to NFC LaTeX and return required packages, including supplied packages.
+  /// Convert to NFC LaTeX and return supplied and required packages plus stopgap alternatives.
   pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
     let source = sanitize(source);
     // Use the creator transformer to suppress math_alpha_num even for styles without a distinct creator mode.

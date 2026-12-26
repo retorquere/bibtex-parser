@@ -24,6 +24,24 @@ pub type CharacterMap = BTreeMap<String, TeX>;
 /// Package names mapped to their character overrides.
 pub type PackageMaps = BTreeMap<String, CharacterMap>;
 
+/// A selected stopgap's TeX and package-specific alternatives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopgapMapping {
+  /// Base TeX used to verify that this fallback survived mapping selection.
+  pub tex: String,
+  /// Distinct package candidates, not requirements of the fallback TeX.
+  pub packages: Vec<String>,
+}
+
+/// Stopgap metadata for each output mode of a Unicode key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopgap {
+  /// Text-mode fallback, if one is defined.
+  pub text: Option<StopgapMapping>,
+  /// Math-mode fallback, if one is defined.
+  pub math: Option<StopgapMapping>,
+}
+
 /// All compressed Unicode-to-LaTeX mapping tables.
 #[derive(Serialize, Deserialize)]
 pub struct UnicodeTables {
@@ -32,16 +50,21 @@ pub struct UnicodeTables {
   pub biblatex: (CharacterMap, PackageMaps),
   /// Mark sequences mapped to their mode and control sequence.
   pub combining: BTreeMap<String, (Mode, String)>,
+  /// Base stopgaps and alternative packages, keyed by normalized Unicode.
+  pub stopgaps: BTreeMap<String, Stopgap>,
 }
 
-/// Serialize Unicode-to-LaTeX mappings into compressed binary format.
-/// Uses Postcard for compact binary serialization, compressed with DEFLATE.
+/// Serialize Unicode-to-LaTeX mappings and stopgap candidates into compressed binary format.
+///
+/// Stopgap keys use the same deterministic NFD ordering as character maps;
+/// conflicting normalized entries fail the build. Postcard is compressed with DEFLATE.
 pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
   let mut unicode_tables = UnicodeTables {
     minimal: Default::default(),
     bibtex: Default::default(),
     biblatex: Default::default(),
     combining: BTreeMap::new(),
+    stopgaps: BTreeMap::new(),
   };
 
   for (name, table) in tables {
@@ -75,6 +98,19 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
           }
         }
         unicode_tables.combining = entries;
+      }
+      "stopgaps" => {
+        // The serialized field order must match the runtime decoder's Stopgap types.
+        let entries: BTreeMap<String, Stopgap> = serde_json::from_value(table.clone())?;
+        for (unicode, stopgap) in entries {
+          let chr = ordered_nfd(&unicode);
+          if let Some(previous) = unicode_tables.stopgaps.insert(chr.clone(), stopgap.clone()) {
+            // Canonically equivalent keys must not silently disagree.
+            if previous != stopgap {
+              return Err(format!("conflicting stopgaps after deterministic ordering for {chr:?}").into());
+            }
+          }
+        }
       }
       _ => {}
     }
