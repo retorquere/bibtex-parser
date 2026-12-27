@@ -7,13 +7,12 @@
 #[cfg(test)]
 use crate::MapOptions;
 use crate::TransformConfig;
-use crate::html5parser::{self, Node, ParseOptions, Tag};
+use crate::htmlparser::{self, Node, ParseOptions, Tag};
 use crate::unicode_to_latex::{Markup, Transform as UnicodeTransform, TranslateOptions, Translation, expand_compatibility_ligatures, replace_control_sequence_spacers};
 #[cfg(any(test, target_arch = "wasm32"))]
 use crate::{ConversionMode, Transform};
 use indexmap::IndexSet;
-use regex::{Captures, Regex};
-use std::sync::LazyLock;
+use unicode_general_category::{GeneralCategory as Category, get_general_category};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -171,18 +170,161 @@ struct Renderer<'a, 'b> {
   embraced: bool,
 }
 
-static LEADING_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"^(\p{Lu}[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*)[ \t\n\u{00a0}.\-\u{2000}-\u{206f}\u{2e00}-\u{2e7f}\\'!"#$%&()*+,/:;<=>?@\[\]^_`{|}~]"##).unwrap());
-/// Match mixed-case words.
-static MIXED_CASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*(?:[- \t\n\u{00a0}][\p{Ll}\p{Lt}\p{Lm}\p{Lo}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*\p{Lu}[\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Nl}]*|-\d+)*").unwrap());
-static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{L}+").unwrap());
-static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:https?://|mailto:)[^\s]+").unwrap());
-static PARAGRAPHS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\par[\s~]+)+").unwrap());
-static LINE_BREAKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\\\\)+\n\n").unwrap());
-static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
-static TRAILING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n*\\par\n*$").unwrap());
-static LEADING_PAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\n*\\par\n*").unwrap());
-static HEADING_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^h([0-9]*)$").unwrap());
-static CONTROL_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\\[a-z]+\{$").unwrap());
+/// Return the byte length of the initial run satisfying `predicate`.
+fn initial_run(text: &str, predicate: impl Fn(char) -> bool) -> usize {
+  text.char_indices().find(|&(_, character)| !predicate(character)).map_or(text.len(), |(offset, _)| offset)
+}
+
+/// Identify Unicode letter categories, rather than the broader alphabetic property.
+fn is_letter(character: char) -> bool {
+  matches!(get_general_category(character), Category::UppercaseLetter | Category::LowercaseLetter | Category::TitlecaseLetter | Category::ModifierLetter | Category::OtherLetter)
+}
+
+/// Identify characters admitted in a word besides uppercase letters.
+fn is_non_upper_word(character: char) -> bool {
+  matches!(
+    get_general_category(character),
+    Category::LowercaseLetter | Category::TitlecaseLetter | Category::ModifierLetter | Category::OtherLetter | Category::NonspacingMark | Category::SpacingMark | Category::DecimalNumber | Category::LetterNumber
+  )
+}
+
+/// Identify characters admitted anywhere in a protected word.
+fn is_word(character: char) -> bool {
+  is_non_upper_word(character) || get_general_category(character) == Category::UppercaseLetter
+}
+
+/// Return the byte length of a title-initial capitalized word followed by an accepted delimiter.
+fn leading_word(text: &str) -> Option<usize> {
+  let first = text.chars().next()?;
+  if get_general_category(first) != Category::UppercaseLetter {
+    return None;
+  }
+  let end = first.len_utf8() + initial_run(&text[first.len_utf8()..], is_non_upper_word);
+  // The caller formerly appended a space, so end-of-input is also a valid delimiter.
+  let delimiter = text[end..].chars().next().unwrap_or(' ');
+  if matches!(delimiter, ' ' | '\t' | '\n' | '\u{a0}' | '.' | '-' | '\u{2000}'..='\u{206f}' | '\u{2e00}'..='\u{2e7f}' | '\\' | '\'' | '!' | '"' | '#' | '$' | '%' | '&' | '(' | ')' | '*' | '+' | ',' | '/' | ':' | ';' | '<' | '=' | '>' | '?' | '@' | '[' | ']' | '^' | '_' | '`' | '{' | '|' | '}' | '~')
+  {
+    Some(end)
+  } else {
+    None
+  }
+}
+
+/// Return the byte length of a word containing uppercase letters and its eligible continuations.
+fn mixed_case(text: &str) -> Option<usize> {
+  let mut end = initial_run(text, is_non_upper_word);
+  let uppercase = text[end..].chars().next()?;
+  if get_general_category(uppercase) != Category::UppercaseLetter {
+    return None;
+  }
+  end += uppercase.len_utf8();
+  end += initial_run(&text[end..], is_word);
+  loop {
+    let Some(separator) = text[end..].chars().next() else { break };
+    if !matches!(separator, '-' | ' ' | '\t' | '\n' | '\u{a0}') {
+      break;
+    }
+    let start = end + separator.len_utf8();
+    let after_lower = start + initial_run(&text[start..], is_non_upper_word);
+    if let Some(uppercase) = text[after_lower..].chars().next().filter(|&c| get_general_category(c) == Category::UppercaseLetter) {
+      end = after_lower + uppercase.len_utf8();
+      end += initial_run(&text[end..], is_word);
+    } else if separator == '-' {
+      // The numeric fallback is attempted only if the uppercase continuation failed.
+      let digits = initial_run(&text[start..], |c| get_general_category(c) == Category::DecimalNumber);
+      if digits == 0 {
+        break;
+      }
+      end = start + digits;
+    } else {
+      break;
+    }
+  }
+  Some(end)
+}
+
+/// Return the byte length of an anchored supported URL with a nonempty address.
+fn url(text: &str) -> Option<usize> {
+  let prefix = ["https://", "http://", "mailto:"].into_iter().find(|prefix| text.starts_with(prefix))?;
+  let end = prefix.len() + initial_run(&text[prefix.len()..], |c| !c.is_whitespace());
+  (end > prefix.len()).then_some(end)
+}
+
+/// Collapse joined line and paragraph separators, preserving the original pass order.
+fn normalize_paragraphs(text: &str) -> String {
+  let mut lines = String::new();
+  let mut rest = text;
+  while !rest.is_empty() {
+    if rest.starts_with("\\\\") {
+      let slashes = rest.bytes().take_while(|&b| b == b'\\').count();
+      let paired = slashes / 2 * 2;
+      // An odd leading slash remains outside the matched pairs.
+      if paired > 0 && rest[slashes..].starts_with("\n\n") {
+        if slashes % 2 == 1 {
+          lines.push('\\');
+        }
+        lines.push_str("\n\n");
+        rest = &rest[slashes + 2..];
+        continue;
+      }
+    }
+    let c = rest.chars().next().unwrap();
+    lines.push(c);
+    rest = &rest[c.len_utf8()..];
+  }
+  let mut newlines = String::new();
+  rest = &lines;
+  while !rest.is_empty() {
+    let c = rest.chars().next().unwrap();
+    if c == '\n' {
+      let count = rest.bytes().take_while(|&b| b == b'\n').count();
+      newlines.push_str(if count >= 3 { "\n\n" } else { &rest[..count] });
+      rest = &rest[count..];
+    } else {
+      newlines.push(c);
+      rest = &rest[c.len_utf8()..];
+    }
+  }
+  let mut paragraphs = String::new();
+  rest = &newlines;
+  while !rest.is_empty() {
+    if let Some(after) = rest.strip_prefix("\\par") {
+      let whitespace = initial_run(after, |c| c.is_whitespace() || c == '~');
+      if whitespace > 0 {
+        paragraphs.push_str("\\par\n");
+        rest = &after[whitespace..];
+        // Adjacent paragraph commands separated by whitespace collapse as one match.
+        while let Some(after) = rest.strip_prefix("\\par") {
+          let whitespace = initial_run(after, |c| c.is_whitespace() || c == '~');
+          if whitespace == 0 {
+            break;
+          }
+          rest = &after[whitespace..];
+        }
+        continue;
+      }
+    }
+    let c = rest.chars().next().unwrap();
+    paragraphs.push(c);
+    rest = &rest[c.len_utf8()..];
+  }
+  // Remove at most one terminal and one initial paragraph, in that order.
+  let trailing = paragraphs.trim_end_matches('\n');
+  let text = if let Some(before) = trailing.strip_suffix("\\par") { before.trim_end_matches('\n') } else { &paragraphs };
+  let leading = text.trim_start_matches('\n');
+  if let Some(after) = leading.strip_prefix("\\par") { after.trim_start_matches('\n').to_owned() } else { text.to_owned() }
+}
+
+/// Recognize a heading name and return its ASCII digit suffix, including an empty suffix.
+fn heading_digits(name: &str) -> Option<&str> {
+  let digits = name.strip_prefix('h')?;
+  digits.bytes().all(|b| b.is_ascii_digit()).then_some(digits)
+}
+
+/// Recognize a complete ASCII lowercase control word opening a braced argument.
+fn is_control_word(prefix: &str) -> bool {
+  prefix.strip_prefix('\\').and_then(|s| s.strip_suffix('{')).is_some_and(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
+}
 
 /// Convert markup with an existing Unicode transform.
 ///
@@ -208,8 +350,8 @@ pub(crate) fn translate_markup(source: &str, transform: &UnicodeTransform, marku
 /// Returns an error if the input cannot be parsed. The result includes LaTeX and the packages
 /// collected while rendering.
 pub(crate) fn convert(source: &str, config: &TransformConfig, options: &TransformOptions, transform: &UnicodeTransform) -> Result<LatexOutput, String> {
-  let parse_options = ParseOptions { minimal_html: !options.html, ..ParseOptions::default() };
-  let dom = html5parser::parse_with_options(source, parse_options).map_err(|error| format!("HTML parsing failed: {error}"))?;
+  let parse_options = ParseOptions { minimal_html: !options.html };
+  let dom = htmlparser::parse(source, parse_options);
   let mut builder = Builder {
     config,
     options,
@@ -240,11 +382,7 @@ pub(crate) fn convert(source: &str, config: &TransformConfig, options: &Transfor
   // Resolve boundary markers only after adjacent fragments have been joined.
   let latex = if options.control_sequence_spacers { renderer.latex } else { replace_control_sequence_spacers(&renderer.latex) };
   // Normalize redundant line and paragraph breaks after all fragments have been joined.
-  let latex = LINE_BREAKS.replace_all(&latex, "\n\n");
-  let latex = NEWLINES.replace_all(&latex, "\n\n");
-  let latex = PARAGRAPHS.replace_all(&latex, "\\par\n");
-  let latex = TRAILING_PAR.replace_all(&latex, "");
-  let latex = LEADING_PAR.replace_all(&latex, "").into_owned();
+  let latex = normalize_paragraphs(&latex);
   Ok(LatexOutput {
     latex,
     packages: renderer.translation.packages.into_iter().collect(),
@@ -254,24 +392,46 @@ pub(crate) fn convert(source: &str, config: &TransformConfig, options: &Transfor
 /// Replace configured pairs of quote characters with quotation markup.
 ///
 /// `quotes` contains opening and closing characters in pairs, in the order to try them.
-/// An unmatched final character is ignored. Returns the source unchanged when there are no pairs,
-/// or an error if the generated matching pattern is invalid.
+/// An unmatched final character is ignored. Returns the source unchanged when there are no pairs.
+/// The result remains fallible for compatibility with callers.
 pub(crate) fn replace_quotes(source: &str, quotes: &str) -> Result<String, String> {
-  // Quote pairs are literal delimiters, not regular expressions.
   let pairs: Vec<_> = quotes.chars().collect::<Vec<_>>().chunks_exact(2).map(|pair| (pair[0], pair[1])).collect();
-  if pairs.is_empty() {
-    return Ok(source.to_string());
+  let mut output = String::new();
+  let mut rest = source;
+  while let Some(open) = rest.chars().next() {
+    let after_open = &rest[open.len_utf8()..];
+    let found = pairs.iter().filter(|&&(candidate, _)| candidate == open).find_map(|&(_, close)| {
+      let start = initial_run(after_open, char::is_whitespace);
+      if let Some(position) = after_open[start..].find(close) {
+        let close_pos = start + position;
+        // Whitespace around the lazy capture is greedy, including whitespace delimiters.
+        let content = after_open[start..close_pos].trim_end_matches(char::is_whitespace);
+        let end = if close.is_whitespace() {
+          let run_start = start + content.len();
+          let run_end = run_start + initial_run(&after_open[run_start..], char::is_whitespace);
+          after_open[run_start..run_end].rfind(close).unwrap() + run_start + close.len_utf8()
+        } else {
+          close_pos + close.len_utf8()
+        };
+        Some((content, end))
+      } else if close.is_whitespace() {
+        // The leading whitespace can backtrack to leave a closing delimiter.
+        after_open[..start].rfind(close).map(|position| ("", position + close.len_utf8()))
+      } else {
+        None
+      }
+    });
+    if let Some((content, end)) = found {
+      output.push_str("<span class=\"enquote\">");
+      output.push_str(content);
+      output.push_str("</span>");
+      rest = &after_open[end..];
+    } else {
+      output.push(open);
+      rest = after_open;
+    }
   }
-  let patterns: Vec<_> = pairs.iter().map(|(open, close)| format!(r"{}\s*([^\x{{{:x}}}]*?)\s*{}", regex::escape(&open.to_string()), *close as u32, regex::escape(&close.to_string()))).collect();
-  let pattern = Regex::new(&patterns.join("|")).map_err(|error| format!("invalid quote pattern: {error}"))?;
-  Ok(
-    pattern
-      .replace_all(source, |captures: &Captures<'_>| {
-        let content = (1..captures.len()).find_map(|index| captures.get(index)).map_or("", |capture| capture.as_str());
-        format!("<span class=\"enquote\">{content}</span>")
-      })
-      .into_owned(),
-  )
+  Ok(output)
 }
 
 /// Decode character references in text or an attribute.
@@ -289,18 +449,19 @@ impl Builder<'_> {
     for node in tag.children() {
       match node {
         Node::Text(text) => {
-          let text = if self.options.html { decode_entities(&text.value, false) } else { text.value.clone() };
+          let raw = text.slice(self.source);
+          let text = if self.options.html { decode_entities(raw, false) } else { raw.to_string() };
           output.push_str(&htmlize::escape_text(&text).replace('\u{a0}', "&nbsp;"));
         }
-        Node::Tag(child) if child.name == "!--" && child.close.is_some() => {
-          let close = child.close.as_ref().expect("complete comment has a closing delimiter");
-          output.push_str(&self.source[child.open.byte_start..close.byte_end]);
-        }
+        // Comments, declarations and doctypes are emitted verbatim.
+        Node::Comment(range) => output.push_str(range.slice(self.source)),
+        // Stray closing tags are dropped from rendered output.
+        Node::UnmatchedClose(_) => {}
         Node::Tag(child) => {
-          output.push_str(&self.source[child.open.byte_start..child.open.byte_end]);
+          output.push_str(&child.open.slice(self.source));
           output.push_str(&self.raw_children(child));
           if let Some(close) = &child.close {
-            output.push_str(&self.source[close.byte_start..close.byte_end]);
+            output.push_str(&close.slice(self.source));
           }
         }
       }
@@ -311,12 +472,15 @@ impl Builder<'_> {
   /// Create fragments for a parsed node, tracking protection and title-case context.
   fn fragment(&mut self, node: &Node, protected: bool, title_case: bool) -> Vec<Fragment> {
     match node {
-      Node::Tag(tag) if matches!(tag.name.as_str(), "!" | "!--" | "" | "!doctype") => Vec::new(),
       Node::Tag(tag) => self.element(tag, protected, title_case),
-
+      // Comments, declarations and doctypes do not contribute rendered text.
+      Node::Comment(_) => Vec::new(),
+      // Stray closing tags are dropped from rendered output.
+      Node::UnmatchedClose(_) => Vec::new(),
       Node::Text(text) => {
+        let raw = text.slice(self.source);
         let mut children = Vec::new();
-        let text = if self.options.html { decode_entities(&text.value, false) } else { text.value.clone() };
+        let text = if self.options.html { decode_entities(raw, false) } else { raw.to_string() };
         self.text(&mut children, &text, protected, title_case);
         children
       }
@@ -325,20 +489,20 @@ impl Builder<'_> {
 
   /// Return a tag attribute's value, treating an absent or valueless attribute as empty.
   fn attribute(&self, tag: &Tag, name: &str) -> String {
-    let value = tag.attributes.iter().find(|attr| attr.name.value.eq_ignore_ascii_case(name)).and_then(|attr| attr.value.as_ref()).map_or("", |value| value.value.as_str());
+    let value = tag.attributes.iter().find(|attr| attr.name == name).and_then(|attr| attr.value.as_ref()).map_or("", |value| value.value.as_str());
     if self.options.html { decode_entities(value, true) } else { value.to_string() }
   }
 
   /// Construct a formatting element and split it where protection must surround its control sequence.
   fn element(&mut self, tag: &Tag, protected: bool, title_case: bool) -> Vec<Fragment> {
     let name = &tag.name;
-    let heading = HEADING_TAG.captures(&name);
+    let heading = heading_digits(name);
     let class = self.attribute(tag, "class");
     let classes: IndexSet<_> = class.split_whitespace().collect();
     // Raw LaTeX bypasses text conversion and title casing.
     // Pseudo-HTML pre and HTML pre.latex are raw; other HTML pre is monospaced.
     if name == "script" || (name == "pre" && (!self.options.html || classes.contains("latex"))) {
-      let value = if name == "script" && matches!(tag.body, html5parser::Body::SelfClosing | html5parser::Body::Incomplete) {
+      let value = if name == "script" && matches!(tag.body, htmlparser::Body::SelfClosing | htmlparser::Body::Incomplete) {
         String::new()
       } else if name == "script" {
         let end = tag.close.as_ref().map_or(self.source.len(), |close| close.byte_start);
@@ -409,7 +573,7 @@ impl Builder<'_> {
       element.suffix = self.attribute(tag, "title");
     }
     // Numbered heading tags map to section levels by nesting additional `sub` commands.
-    let heading_level = heading.as_ref().and_then(|captures| captures.get(1)).and_then(|digits| digits.as_str().chars().next());
+    let heading_level = heading.and_then(|digits| digits.chars().next());
     if let Some(level) = heading_level.and_then(|digit| digit.to_digit(10)).filter(|level| *level > 0) {
       element.prefix = format!("\n\n\\{}section{{", "sub".repeat((level - 1) as usize));
       element.suffix = "}\n\n".into();
@@ -511,19 +675,18 @@ impl Builder<'_> {
       // If it is formatted, `embrace` may add braces around its LaTeX command;
       // for a command at the start of the field, those braces allow recasing.
       if self.title_start {
-        let padded = format!("{text} ");
-        if let Some(found) = LEADING_WORD.captures(&padded).and_then(|captures| captures.get(1)).map(|capture| capture.as_str().to_string()) {
+        if let Some(end) = leading_word(text) {
           self.title_start = false;
-          self.plain(children, &found, title_case);
-          text = &text[found.len()..];
+          self.plain(children, &text[..end], title_case);
+          text = &text[end..];
           continue;
         }
       }
       self.title_start = false;
       // Protect mixed-case text when enabled, and URLs regardless of that preference.
-      let matched = if self.config.brace_protection { MIXED_CASE.find(text) } else { None }.or_else(|| URL.find(text));
-      if let Some(found) = matched {
-        let value = found.as_str().to_string();
+      let matched = if self.config.brace_protection { mixed_case(text) } else { None }.or_else(|| url(text));
+      if let Some(end) = matched {
+        let value = text[..end].to_string();
         let offset = self.title.chars().count();
         self.title.push_str(&value);
         children.push(Fragment::Element(Element {
@@ -531,10 +694,10 @@ impl Builder<'_> {
           children: vec![Fragment::Text { value, offset, title_case: false }],
           ..Element::default()
         }));
-        text = &text[found.end()..];
+        text = &text[end..];
       } else {
         // Consume unprotected words together, or a single remaining character.
-        let len = WORD.find(text).map_or(first.len_utf8(), |found| found.end());
+        let len = initial_run(text, is_letter).max(first.len_utf8());
         self.plain(children, &text[..len], title_case);
         text = &text[len..];
       }
@@ -587,7 +750,7 @@ impl Renderer<'_, '_> {
             prefix.insert_str(0, "\\\\");
           }
           // Eligibility: a \command{...} wrapper with an ASCII-lowercase command name.
-          let control_word = CONTROL_WORD.is_match(&prefix) && suffix == "}";
+          let control_word = is_control_word(&prefix) && suffix == "}";
           if !prefix.is_empty() || !suffix.is_empty() {
             self.embrace(&mut prefix, &mut suffix, control_word);
           }
@@ -1071,6 +1234,65 @@ mod tests {
       ..TransformOptions::default()
     };
     assert!(converter.tolatex("\u{00a3}a", options).unwrap().latex.contains('\0'));
+  }
+
+  /// Check quote-pair precedence, whitespace delimiters, and unmatched or overlapping pairs.
+  #[test]
+  fn quote_scanner_boundaries() {
+    for (source, pairs, expected) in [
+      ("“ \u{a0}one \n” and “two”", "“”", "<span class=\"enquote\">one</span> and <span class=\"enquote\">two</span>"),
+      ("[a]b}", "[]{}", "<span class=\"enquote\">a</span>b}"),
+      ("[a}b]", "[}[ ]", "<span class=\"enquote\">a</span>b]"),
+      ("x[unclosed “ok”", "[]“”", "x[unclosed <span class=\"enquote\">ok</span>"),
+      ("a  x \t y", "a ", "<span class=\"enquote\">x</span>y"),
+      ("a  x", "a ", "<span class=\"enquote\"></span>x"),
+      ("'one' 'two'", "''x", "<span class=\"enquote\">one</span> <span class=\"enquote\">two</span>"),
+      ("unchanged", "x", "unchanged"),
+    ] {
+      assert_eq!(replace_quotes(source, pairs).unwrap(), expected, "{source:?} {pairs:?}");
+    }
+  }
+
+  /// Check Unicode category boundaries, separators, and byte offsets in protection scanners.
+  #[test]
+  fn word_and_url_scanner_boundaries() {
+    for (text, expected) in [("Éclair.", Some("Éclair")), ("Éclair", Some("Éclair")), ("NASA ", None), ("Ab\r", None), ("A\u{301}\u{2160}—tail", Some("A\u{301}\u{2160}"))] {
+      assert_eq!(leading_word(text).map(|end| &text[..end]), expected, "{text:?}");
+    }
+    for (text, expected) in [("αBeta-١٢foo", Some("αBeta-١٢")), ("αBeta-١٢fooΓ rest", Some("αBeta-١٢fooΓ")), ("NASA Test", Some("NASA Test")), ("lower-12", None), ("A-12-βC", Some("A-12-βC")), ("ǅ", None)] {
+      assert_eq!(mixed_case(text).map(|end| &text[..end]), expected, "{text:?}");
+    }
+    for (text, expected) in [("https://a\u{a0}b", Some("https://a")), ("mailto:", None), ("HTTP://a", None), ("http://x.", Some("http://x."))] {
+      assert_eq!(url(text).map(|end| &text[..end]), expected, "{text:?}");
+    }
+  }
+
+  /// Check normalization pass ordering and paragraph markers at internal and terminal boundaries.
+  #[test]
+  fn paragraph_normalization_boundaries() {
+    for (source, expected) in [
+      ("a\n\\\\\n\nb", "a\n\nb"),
+      ("a\\\\\\\n\nb", "a\\\n\nb"),
+      ("a\\\\\n\n\nb", "a\n\nb"),
+      ("a\\par ~\u{a0}\\par \nb", "a\\par\nb"),
+      ("\n\\par\nbody\n\\par\n", "body"),
+      ("\\paragraph", "agraph"),
+      ("a\\par", "a"),
+      ("a\\parx", "a\\parx"),
+    ] {
+      assert_eq!(normalize_paragraphs(source), expected, "{source:?}");
+    }
+  }
+
+  /// Check heading and control-word syntax, including empty and non-ASCII names.
+  #[test]
+  fn heading_and_control_word_boundaries() {
+    for (name, expected) in [("h", Some("")), ("h123", Some("123")), ("h１", None), ("h1x", None), ("H1", None)] {
+      assert_eq!(heading_digits(name), expected);
+    }
+    for (prefix, expected) in [("\\emph{", true), ("\\{", false), ("\\Emph{", false), ("\\é{", false), ("\\emph{x", false)] {
+      assert_eq!(is_control_word(prefix), expected);
+    }
   }
 
   /// Check HTML character-reference decoding and attribute ambiguity rules.

@@ -4,9 +4,7 @@
 //! current position; the first matching rule wins so a general word rule does not split a special
 //! form such as an email address or version.
 
-use crate::prepositions::PREPOSITIONS;
-use regex::Regex;
-use std::sync::OnceLock;
+use crate::prepositions::match_preposition;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Return the longest nonempty prefix of `source` that passes `predicate`.
@@ -22,36 +20,56 @@ fn prefix_while(source: &str, mut predicate: impl FnMut(char) -> bool) -> Option
 ///
 /// A missing `>` returns `None`, so ordinary token rules can handle the input.
 fn markup(source: &str) -> Option<&str> {
-  static MARKUP: OnceLock<Regex> = OnceLock::new();
-  MARKUP.get_or_init(|| Regex::new(r"^<[^>]*>").expect("markup pattern is valid")).find(source).map(|matched| matched.as_str())
+  source.strip_prefix('<')?;
+  let end = source.find('>')? + 1;
+  Some(&source[..end])
 }
 
 /// Return a version prefix such as `v2.1` or `2.1`, if it ends at a word boundary.
 ///
 /// The suffix must contain at least one dot and digits on both sides. A longer word does not match.
 fn version(source: &str) -> Option<&str> {
-  static VERSION: OnceLock<Regex> = OnceLock::new();
-  VERSION.get_or_init(|| Regex::new(r"^v?[0-9]+(?:\.[0-9]+)+[a-z]*\b").expect("version pattern is valid")).find(source).map(|matched| matched.as_str())
+  let mut end = usize::from(source.starts_with('v'));
+  end += prefix_while(&source[end..], |c| c.is_ascii_digit())?.len();
+  let mut best = None;
+  while source[end..].starts_with('.') {
+    let Some(digits) = prefix_while(&source[end + 1..], |c| c.is_ascii_digit()) else { break };
+    end += 1 + digits.len();
+    let suffix_len = prefix_while(&source[end..], |c| c.is_ascii_lowercase()).map_or(0, str::len);
+    end += suffix_len;
+    if source[end..].chars().next().is_none_or(|c| !is_boundary_word_character(c)) {
+      best = Some(&source[..end]);
+    }
+    // A letter suffix ends the version; a later dot cannot resume its numeric components.
+    if suffix_len != 0 {
+      break;
+    }
+  }
+  // An earlier component may remain valid when a later one runs into a word character.
+  best
 }
 
 /// Return an ASCII integer and lowercase ordinal suffix, if the suffix ends at a word boundary.
 ///
 /// For example, `21st` matches but `21stPlace` does not.
 fn ordinal(source: &str) -> Option<&str> {
-  static ORDINAL: OnceLock<Regex> = OnceLock::new();
-  ORDINAL.get_or_init(|| Regex::new(r"^[0-9]+(?:st|nd|rd|th)\b").expect("ordinal pattern is valid")).find(source).map(|matched| matched.as_str())
+  let digits = prefix_while(source, |c| c.is_ascii_digit())?;
+  let rest = &source[digits.len()..];
+  let suffix = ["st", "nd", "rd", "th"].into_iter().find(|suffix| rest.starts_with(suffix))?;
+  let end = digits.len() + suffix.len();
+  source[end..].chars().next().is_none_or(|c| !is_boundary_word_character(c)).then_some(&source[..end])
 }
 
-/// Return an ASCII hashtag such as `#abc` when it ends before a word character.
+/// Return an ASCII hashtag such as `#abc` when it ends before a separator or input end.
 ///
 /// The tag must start with an ASCII letter. Underscores count as separators.
 fn hashtag(source: &str) -> Option<&str> {
-  static HASHTAG: OnceLock<Regex> = OnceLock::new();
-  HASHTAG
-    .get_or_init(|| Regex::new(r"^(?P<hashtag>#[A-Za-z][A-Za-z0-9]*)(?:[^\p{L}\p{N}\p{M}\u{00ad}\u{2060}]|$)").expect("hashtag pattern is valid"))
-    .captures(source)?
-    .name("hashtag")
-    .map(|matched| matched.as_str())
+  let rest = source.strip_prefix('#')?;
+  if !rest.chars().next()?.is_ascii_alphabetic() {
+    return None;
+  }
+  let end = 1 + prefix_while(rest, |c| c.is_ascii_alphanumeric())?.len();
+  source[end..].chars().next().is_none_or(|c| !is_word_character(c)).then_some(&source[..end])
 }
 
 /// Return an ASCII handle with at least two alphanumeric characters and a valid ending.
@@ -59,12 +77,17 @@ fn hashtag(source: &str) -> Option<&str> {
 /// Internal hyphens are allowed, but a hyphen cannot be the last character. A handle that is only
 /// the prefix of a longer word does not match.
 fn handle(source: &str) -> Option<&str> {
-  static HANDLE: OnceLock<Regex> = OnceLock::new();
-  HANDLE
-    .get_or_init(|| Regex::new(r"^(?P<handle>@[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9])(?:[^\w\p{N}\u{00ad}\u{2060}-]|$)").expect("handle pattern is valid"))
-    .captures(source)?
-    .name("handle")
-    .map(|matched| matched.as_str())
+  let rest = source.strip_prefix('@')?;
+  if !rest.chars().next()?.is_ascii_alphanumeric() {
+    return None;
+  }
+  let candidate = prefix_while(rest, |c| c.is_ascii_alphanumeric() || c == '-')?;
+  // A trailing hyphen rejects the entire handle, rather than accepting an earlier prefix.
+  if candidate.len() < 2 || !candidate.as_bytes().last()?.is_ascii_alphanumeric() {
+    return None;
+  }
+  let end = 1 + candidate.len();
+  source[end..].chars().next().is_none_or(|c| !is_boundary_word_character(c) && !is_word_character(c) && c != '-').then_some(&source[..end])
 }
 
 /// Return a dotted initialism of at least two ASCII letters, if its end is clear.
@@ -72,12 +95,13 @@ fn handle(source: &str) -> Option<&str> {
 /// The initialism must be followed by a non-word character or input end. This prevents a prefix
 /// such as `U.S.A.` in `U.S.A.word` from matching.
 fn initialism(source: &str) -> Option<&str> {
-  static INITIALISM: OnceLock<Regex> = OnceLock::new();
-  INITIALISM
-    .get_or_init(|| Regex::new(r"^(?P<initialism>(?:[A-Za-z]\.){2,})(?:[^\w\p{N}\u{00ad}]|$)").expect("initialism pattern is valid"))
-    .captures(source)?
-    .name("initialism")
-    .map(|matched| matched.as_str())
+  let bytes = source.as_bytes();
+  let mut end = 0;
+  while end + 1 < bytes.len() && bytes[end].is_ascii_alphabetic() && bytes[end + 1] == b'.' {
+    end += 2;
+  }
+  // Unlike handles, word joiners are allowed after an initialism.
+  (end >= 4 && source[end..].chars().next().is_none_or(|c| !is_boundary_word_character(c) && category_flags(c) & CATEGORY_NUMBER == 0 && c != '\u{00ad}')).then_some(&source[..end])
 }
 
 /// A word's position in a hyphenated compound.
@@ -362,22 +386,29 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
 /// The base word and each domain label need a letter. A contraction suffix may contain only
 /// numbers. If a contraction is present, the match ends after it, even when a dot follows.
 fn word(source: &str) -> Option<(&str, TokenKind)> {
-  static WORD: OnceLock<Regex> = OnceLock::new();
-  let captures = WORD
-    .get_or_init(|| {
-      Regex::new(r"^(?P<base>[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)(?P<contraction>['\u{2019}][\p{L}\p{N}\p{M}\u{00ad}\u{2060}]+)?(?P<domain>(?:\.[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)*)").expect("word pattern is valid")
-    })
-    .captures(source)?;
-  let contraction = captures.name("contraction");
-  let text = if let Some(contraction) = contraction { &source[..contraction.end()] } else { captures.get(0)?.as_str() };
-  let kind = if contraction.is_some() {
-    TokenKind::word(WordKind::Contraction)
-  } else if captures.name("domain").is_some_and(|domain| !domain.is_empty()) {
-    TokenKind::Domain
-  } else {
-    TokenKind::word(WordKind::Plain)
-  };
-  Some((text, kind))
+  let base = prefix_while(source, is_word_character)?;
+  if !base.chars().any(is_unicode_letter) {
+    return None;
+  }
+  let mut end = base.len();
+  // Contractions take precedence over domains and return before any following domain label.
+  if let Some(apostrophe) = source[end..].chars().next().filter(|c| matches!(c, '\'' | '\u{2019}'))
+    && let Some(suffix) = prefix_while(&source[end + apostrophe.len_utf8()..], is_word_character)
+  {
+    end += apostrophe.len_utf8() + suffix.len();
+    return Some((&source[..end], TokenKind::word(WordKind::Contraction)));
+  }
+  let mut domain = false;
+  while source[end..].starts_with('.') {
+    let Some(label) = prefix_while(&source[end + 1..], is_word_character) else { break };
+    // A numeric-only label is not part of a domain, even if a later label has a letter.
+    if !label.chars().any(is_unicode_letter) {
+      break;
+    }
+    end += 1 + label.len();
+    domain = true;
+  }
+  Some((&source[..end], if domain { TokenKind::Domain } else { TokenKind::word(WordKind::Plain) }))
 }
 
 /// Return the token range for a complete hyphenated run starting at `start`.
@@ -430,8 +461,7 @@ pub(crate) fn token_text(token: &TitleToken, characters: &[char]) -> String {
 ///
 /// Return `None` when no preposition begins here.
 fn preposition(source: &str) -> Option<&str> {
-  let captures = PREPOSITIONS.captures(source)?;
-  captures.name("or_colon").or_else(|| captures.name("preposition")).map(|matched| matched.as_str())
+  match_preposition(source)
 }
 
 /// Return a recognized dotted initialism or lowercase versus abbreviation.
@@ -459,16 +489,25 @@ fn acronym(source: &str) -> Option<&str> {
 /// Reject a candidate if a dot is followed by a Unicode number, rather than returning an ASCII
 /// prefix. Letter-started forms such as `v2` are not numbers here.
 fn number(source: &str) -> Option<&str> {
-  static NUMBER: OnceLock<Regex> = OnceLock::new();
-  let captures = NUMBER.get_or_init(|| Regex::new(r"^(?P<number>[0-9]+(?:\.[0-9]+)*)\b").expect("number pattern is valid")).captures(source)?;
-  let text = captures.name("number")?.as_str();
-  if let Some(remainder) = source[text.len()..].strip_prefix('.')
+  let mut end = prefix_while(source, |c| c.is_ascii_digit())?.len();
+  let mut best = None;
+  loop {
+    if source[end..].chars().next().is_none_or(|c| !is_boundary_word_character(c)) {
+      best = Some(end);
+    }
+    let Some(rest) = source[end..].strip_prefix('.') else { break };
+    let Some(digits) = prefix_while(rest, |c| c.is_ascii_digit()) else { break };
+    end += 1 + digits.len();
+  }
+  // A later dotted component may fail its boundary, leaving an earlier component as the match.
+  let end = best?;
+  if let Some(remainder) = source[end..].strip_prefix('.')
     && remainder.chars().next().is_some_and(char::is_numeric)
   {
     // Reject the whole candidate instead of splitting off an ASCII prefix of a Unicode number.
     return None;
   }
-  Some(text)
+  Some(&source[..end])
 }
 
 /// Return a complete ASCII email candidate at the start of `source`.
@@ -492,6 +531,14 @@ fn email(source: &str) -> Option<&str> {
 fn is_word_character(character: char) -> bool {
   let categories = category_flags(character);
   categories & (CATEGORY_LETTER | CATEGORY_NUMBER | CATEGORY_MARK) != 0 || matches!(character, '\u{00ad}' | '\u{2060}')
+}
+
+/// Return whether a scalar is a Unicode word-boundary character.
+///
+/// This includes alphabetic characters, marks, decimal digits, connector punctuation, and join
+/// controls; unlike title-word characters, it excludes other numbers and the two format marks.
+fn is_boundary_word_character(character: char) -> bool {
+  character.is_alphabetic() || category_flags(character) & CATEGORY_MARK != 0 || matches!(get_general_category(character), GeneralCategory::DecimalNumber | GeneralCategory::ConnectorPunctuation) || matches!(character, '\u{200c}' | '\u{200d}')
 }
 
 const CATEGORY_LETTER: u8 = 1;
@@ -595,7 +642,7 @@ mod tests {
 
   /// Check that prefix recognizers stop only at valid boundaries.
   #[test]
-  fn anchored_regex_recognizers_keep_boundaries() {
+  fn anchored_recognizers_keep_boundaries() {
     assert_eq!(ordinal("21st"), Some("21st"));
     assert_eq!(ordinal("21stPlace"), None);
     assert_eq!(ordinal("21st_"), None);
@@ -615,7 +662,7 @@ mod tests {
 
   /// Check preposition boundaries and confirm that longer phrases win.
   #[test]
-  fn preposition_regex_handles_phrases_and_boundaries() {
+  fn preposition_handles_phrases_and_boundaries() {
     for (source, expected) in [
       ("according\tto Results", Some("according\tto")),
       ("as long asx", Some("as")),
@@ -650,7 +697,7 @@ mod tests {
 
   /// Check that initialisms and numbers do not stop inside a word.
   #[test]
-  fn initialism_and_number_regexes_enforce_boundaries() {
+  fn initialism_and_number_enforce_boundaries() {
     assert_eq!(initialism("U.S.A."), Some("U.S.A."));
     assert_eq!(initialism("q.r."), Some("q.r."));
     assert_eq!(initialism("Q.r. example"), Some("Q.r."));
@@ -668,7 +715,7 @@ mod tests {
 
   /// Keep markup matching through the first closing angle bracket, including across lines.
   #[test]
-  fn markup_regex_matches_complete_tags_only() {
+  fn markup_matches_complete_tags_only() {
     assert_eq!(markup("<>"), Some("<>"));
     assert_eq!(markup("<a\nb>tail"), Some("<a\nb>"));
     assert_eq!(markup("<a"), None);
@@ -698,13 +745,41 @@ mod tests {
 
   /// Match words, numeric contraction suffixes, and Unicode domain labels.
   #[test]
-  fn word_regex_matches_unicode_components() {
+  fn word_matches_unicode_components() {
     let word_text = "\u{0301}2\u{00ad}\u{2060}\u{00e9}";
     assert_eq!(word(&format!("{word_text}!")), Some((word_text, TokenKind::word(WordKind::Plain))));
     assert_eq!(word("12\u{0301}"), None);
     assert_eq!(word("x'123"), Some(("x'123", TokenKind::word(WordKind::Contraction))));
     assert_eq!(word("don't.example"), Some(("don't", TokenKind::word(WordKind::Contraction))));
     assert_eq!(word("\u{03b1}.\u{4f8b}"), Some(("\u{03b1}.\u{4f8b}", TokenKind::Domain)));
+  }
+
+  /// Preserve distinct boundary classes, dotted-component fallback, and UTF-8 token offsets.
+  #[test]
+  fn scanned_recognizers_cover_boundaries_and_fallbacks() {
+    assert_eq!(version("v1.2.3A"), Some("v1.2"));
+    assert_eq!(version("1.2a.3"), Some("1.2a"));
+    assert_eq!(version("1.2\u{200d}"), None);
+    assert_eq!(version("1.2\u{00ad}"), Some("1.2"));
+    assert_eq!(number("1.2A"), None);
+    assert_eq!(number("12\u{00b2}"), Some("12"));
+    assert_eq!(number("12\u{200c}"), None);
+    assert_eq!(ordinal("1st\u{203f}"), None);
+    assert_eq!(ordinal("1st\u{2060}"), Some("1st"));
+    assert_eq!(hashtag("#a\u{203f}"), Some("#a"));
+    assert_eq!(hashtag("#a\u{0301}"), None);
+    assert_eq!(handle("@ab\u{203f}"), None);
+    assert_eq!(handle("@ab\u{00b2}"), None);
+    assert_eq!(initialism("A.B.\u{2060}"), Some("A.B."));
+    assert_eq!(initialism("A.B.\u{200c}"), None);
+    assert_eq!(initialism("A.B.\u{00b2}"), None);
+    assert_eq!(word("\u{00e9}.12.\u{03b1}"), Some(("\u{00e9}", TokenKind::word(WordKind::Plain))));
+    assert_eq!(word("\u{00e9}\u{2019}\u{0301}.x"), Some(("\u{00e9}\u{2019}\u{0301}", TokenKind::word(WordKind::Contraction))));
+
+    let characters: Vec<_> = "\u{1f600} \u{00e9}\u{2019}\u{0301} #a\u{203f}".chars().collect();
+    let tokens = tokenize_title(&characters, true);
+    let parts: Vec<_> = tokens.iter().map(|token| (token.start, token.end, token.text(&characters))).collect();
+    assert_eq!(parts, [(0, 1, "\u{1f600}".into()), (1, 2, " ".into()), (2, 5, "\u{00e9}\u{2019}\u{0301}".into()), (5, 6, " ".into()), (6, 8, "#a".into()), (8, 9, "\u{203f}".into())]);
   }
 
   /// Split contractions from following periods rather than absorbing them into domain tokens.

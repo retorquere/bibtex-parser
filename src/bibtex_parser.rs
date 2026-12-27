@@ -16,13 +16,15 @@ pub(crate) struct Parser {
 impl Parser {
   /// Create a parser and combine built-in strings with caller-provided strings.
   ///
-  /// Caller-provided values replace built-in values with the same case-insensitive key.
+  /// The input is sanitized so carriage returns are removed and paragraph separators become
+  /// line feeds, matching every other public source-string entry point. Caller-provided values
+  /// replace built-in values with the same case-insensitive key.
   pub(crate) fn new(input: &str, options: Options) -> Self {
     let Options { max_entries, strings, .. } = options;
     let mut defaults = default_strings();
     defaults.extend(strings.into_iter().map(|(key, value)| (key.to_uppercase(), value)));
     Self {
-      chars: input.chars().filter(|&c| c != '\r').collect(),
+      chars: crate::sanitize(input).chars().collect(),
       pos: 0,
       parsing: String::new(),
       library: Library::default(),

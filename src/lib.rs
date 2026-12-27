@@ -18,9 +18,9 @@ mod canonical_order;
 mod casing;
 #[path = "../shared/combining_mode.rs"]
 mod combining_mode;
-/// Source-spanned HTML fragment tokenizer, parser and serializer.
-pub mod html5parser;
 mod html_to_latex;
+/// Source-spanned HTML fragment tokenizer, parser and serializer.
+pub(crate) mod htmlparser;
 mod prepositions;
 mod tex;
 mod tokenizer;
@@ -718,7 +718,7 @@ fn default_remove_outer_braces() -> Vec<String> {
 
 /// Remove carriage returns and replace paragraph separators with line feeds.
 pub(crate) fn sanitize(input: &str) -> String {
-  input.replace('\r', "").replace('\u{2029}', "\n")
+  input.replace('\r', "").replace('\u{2029}', "\n\n")
 }
 
 /// Parse BibTeX directives without rendering TeX or interpreting field modes.
@@ -893,11 +893,15 @@ mod wasm_bindings {
 mod tests {
   use super::{FieldValue, Options, ParsedLibrary, Transform, TransformConfig, TransformOptions, field_mode, parse, parse_verbatim, reparse_with_options};
 
-  /// Ensure public parsing and conversion inputs drop carriage returns before internal processing.
+  /// Ensure public parsing and conversion inputs drop carriage returns and turn paragraph
+  /// separators into line feeds before internal processing.
   #[test]
-  fn public_text_entry_points_remove_carriage_returns() {
+  fn public_text_entry_points_sanitize_input() {
     let raw = parse_verbatim("@article{k,title={a\rb}}", Options::default());
     assert_eq!(raw.entries[0].input, "@article{k,title={ab}}");
+    // BibTeX parsing uses the same sanitization as every other source-string entry point.
+    let raw = parse_verbatim("@article{k,title={a\u{2029}b}}", Options::default());
+    assert_eq!(raw.entries[0].input, "@article{k,title={a\nb}}");
 
     let transform = Transform::new(TransformConfig::default()).unwrap();
     let options = TransformOptions::default();

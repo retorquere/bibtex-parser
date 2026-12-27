@@ -16,7 +16,7 @@ const inputs = fixture.concat([
   'Email a+b@example.org or Visit https://example.org/path?!',
   'An Ex<i>ample</i> with \u{1f600} and \u{301}\u{e9} Unicode',
 ])
-const options = { guess: false, subSentenceCapitalization: true, preserveQuoted: true }
+const options = { guess: false, preserveQuoted: true }
 const arguments_ = process.argv.slice(2)
 const variants = (arguments_.length ? arguments_ : ['current=pkg/bibtex_parser_bg.wasm']).map(argument => {
   const separator = argument.indexOf('=')
@@ -37,7 +37,7 @@ let expected
 for (let trial = 0; trial < 7; trial++) {
   const ordered = trial % 2 ? [...variants].reverse() : variants
   for (const variant of ordered) {
-    // A separate loader module creates a fresh WASM instance, including any lazy regex cache.
+    // A separate loader module creates a fresh WASM instance for every first-call sample.
     const engine = await import(`${loader}?tokenizer-benchmark=${encodeURIComponent(variant.label)}-${trial}`)
     let started = performance.now()
     await engine.default({ module_or_path: variant.bytes })

@@ -1,8 +1,6 @@
 //! Interpret raw BibTeX entries, render TeX fields, and apply library-level policies.
 
-use std::{collections::HashMap, num::NonZeroUsize, sync::LazyLock};
-
-use regex::Regex;
+use std::{collections::HashMap, num::NonZeroUsize};
 
 use crate::{Annotation, AnnotationContent, CrossRefSource, FieldValue, JabRefGroup, Library, Name, Options, PARSER_DATA, ParseError, ParsedEntry, ParsedLibrary, casing, crossref_inherit, default_remove_outer_braces, parse_jabref_metadata, tex};
 
@@ -58,7 +56,12 @@ const LIST_FIELDS: &[&str] = &[
   "xdata",
 ];
 
-static SEQUENCE_VERBATIM_FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:keywords\+duplicate-|citeulike-linkout-|bdsk-url-)[0-9]+\z").expect("numbered verbatim field pattern is valid"));
+/// Return whether `field` is one of the numbered export fields kept verbatim.
+fn is_sequence_verbatim_field(field: &str) -> bool {
+  ["keywords+duplicate-", "citeulike-linkout-", "bdsk-url-"]
+    .iter()
+    .any(|prefix| field.strip_prefix(prefix).is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())))
+}
 
 /// Split a value at unescaped separators outside brace groups.
 fn split_top_level(input: &str, separator: char) -> Vec<String> {
@@ -323,7 +326,7 @@ pub(crate) fn field_mode(field: &str, options: &Options) -> String {
   let configured = options.field_mode.get(field);
   let has_override = configured.is_some();
   let mut mode = "literal";
-  let matches_verbatim_pattern = field == "keywords" || SEQUENCE_VERBATIM_FIELD.is_match(field);
+  let matches_verbatim_pattern = field == "keywords" || is_sequence_verbatim_field(field);
   for (candidate, matches_default) in [
     ("namelist", !has_override && NAME_FIELDS.contains(&field)),
     ("title", !has_override && TITLE_FIELDS.contains(&field)),
@@ -891,4 +894,20 @@ fn normalize_month(value: &str) -> String {
     _ => return value.to_string(),
   };
   month.to_string()
+}
+
+#[cfg(test)]
+mod numbered_field_tests {
+  use super::is_sequence_verbatim_field;
+
+  /// Recognize only the three numbered export-field families with nonempty ASCII digits.
+  #[test]
+  fn numbered_verbatim_fields_require_ascii_digits() {
+    for field in ["keywords+duplicate-0", "citeulike-linkout-17", "bdsk-url-123"] {
+      assert!(is_sequence_verbatim_field(field), "{field}");
+    }
+    for field in ["keywords+duplicate-", "keywords+duplicate-١", "citeulike-linkout-2x", "bdsk-url-1-more", "url-1"] {
+      assert!(!is_sequence_verbatim_field(field), "{field}");
+    }
+  }
 }

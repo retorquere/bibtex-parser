@@ -282,16 +282,44 @@ fn just_journal(j: &str) -> bool {
 
 /// Restore conventional uppercase spelling for selected acronyms in a title.
 fn fix(journal: &str) -> String {
-  // Correct known acronym spellings that source lists may provide in mixed case.
-  static ACRONYM_PATTERNS: std::sync::LazyLock<[regex::Regex; 7]> =
-    std::sync::LazyLock::new(|| ["ipemc", "ces/ieee", "acm-ieee", "iccad-ieee", "'Leos '", "IEEE/leos", "ieee"].map(|acro| regex::RegexBuilder::new(&format!(r"\b{}\b", regex::escape(acro))).case_insensitive(true).build().expect("fixed acronym pattern is valid")));
-  // Match acronyms case-insensitively at word boundaries so surrounding title text
-  // and punctuation are left as supplied.
+  // Match acronyms case-insensitively at word boundaries so surrounding title text and punctuation are left as supplied.
   let mut journal = journal.to_string();
-  for re in ACRONYM_PATTERNS.iter() {
-    journal = re.replace_all(&journal, |caps: &regex::Captures| caps[0].to_uppercase()).to_string();
+  for acronym in ["ipemc", "ces/ieee", "acm-ieee", "iccad-ieee", "'Leos '", "IEEE/leos", "ieee"] {
+    journal = replace_acronym(&journal, acronym);
   }
   journal
+}
+
+/// Return whether a character belongs to the Unicode word-character set used for acronym bounds.
+fn is_word_character(character: char) -> bool {
+  use unicode_general_category::{GeneralCategory, get_general_category};
+  character.is_alphanumeric() || matches!(get_general_category(character), GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark | GeneralCategory::ConnectorPunctuation) || matches!(character, '\u{200c}' | '\u{200d}')
+}
+
+/// Uppercase each case-insensitive occurrence of `acronym` surrounded by word boundaries.
+fn replace_acronym(source: &str, acronym: &str) -> String {
+  let first = acronym.chars().next().expect("acronym is nonempty");
+  let last = acronym.chars().next_back().expect("acronym is nonempty");
+  let mut output = String::with_capacity(source.len());
+  let mut cursor = 0;
+  while cursor < source.len() {
+    let remaining = &source[cursor..];
+    let matched = remaining.get(..acronym.len()).filter(|candidate| candidate.eq_ignore_ascii_case(acronym));
+    if let Some(matched) = matched {
+      let end = cursor + matched.len();
+      let previous_is_word = source[..cursor].chars().next_back().is_some_and(is_word_character);
+      let next_is_word = source[end..].chars().next().is_some_and(is_word_character);
+      if previous_is_word != is_word_character(first) && is_word_character(last) != next_is_word {
+        output.push_str(&matched.to_ascii_uppercase());
+        cursor = end;
+        continue;
+      }
+    }
+    let character = remaining.chars().next().expect("cursor is before the source end");
+    output.push(character);
+    cursor += character.len_utf8();
+  }
+  output
 }
 
 /// Check if all target files are newer than all source files.
@@ -389,4 +417,23 @@ fn fetch(name: &str) -> Result<String, Box<dyn std::error::Error>> {
   fs::write(&cache_path, &body)?;
   fs::write(etag_path, etag)?;
   Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{fix, replace_acronym};
+
+  /// Capitalize known acronyms without matching embedded word fragments.
+  #[test]
+  fn fixes_acronyms_at_word_boundaries() {
+    assert_eq!(fix("iPeMc, CES/ieee and ACM-ieee"), "IPEMC, CES/IEEE and ACM-IEEE");
+    assert_eq!(fix("xipemc ipemc2 (ieee)"), "xipemc ipemc2 (IEEE)");
+  }
+
+  /// Preserve the punctuation-sensitive word boundaries in the Leos spelling.
+  #[test]
+  fn fixes_leos_only_between_word_characters() {
+    assert_eq!(replace_acronym("x'leos y", "'Leos "), "x'LEOS y");
+    assert_eq!(replace_acronym("'leos y", "'Leos "), "'leos y");
+  }
 }

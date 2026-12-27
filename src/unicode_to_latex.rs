@@ -35,9 +35,9 @@
 use crate::canonical_order::ordered_nfd;
 use crate::combining_mode::Mode;
 use indexmap::{IndexMap, IndexSet};
-use regex::Regex;
 use serde::Deserialize;
 use std::sync::OnceLock;
+use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 use wasm_bindgen::prelude::*;
 
@@ -279,8 +279,7 @@ impl TeX {
 
 /// Return whether `text` is exactly a TeX control word made of ASCII letters.
 fn is_control_word(text: &str) -> bool {
-  static CONTROL_WORD: OnceLock<Regex> = OnceLock::new();
-  CONTROL_WORD.get_or_init(|| Regex::new(r"^\\[A-Za-z]+$").expect("control word pattern is valid")).is_match(text)
+  text.strip_prefix('\\').is_some_and(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_alphabetic()))
 }
 
 /// Match a trailing backslash followed by ASCII letters, `0`, or `1` for separator placement.
@@ -288,8 +287,7 @@ fn is_control_word(text: &str) -> bool {
 /// The digits preserve the legacy spacing and creator-grouping rule; they are not
 /// treated as letters when parsing TeX control words.
 fn needs_control_sequence_separator(text: &str) -> bool {
-  static CONTROL_SEQUENCE_SUFFIX: OnceLock<Regex> = OnceLock::new();
-  CONTROL_SEQUENCE_SUFFIX.get_or_init(|| Regex::new(r"\\[0-1A-Za-z]+$").expect("control sequence suffix pattern is valid")).is_match(text)
+  text.rsplit_once('\\').is_some_and(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'0' | b'1')))
 }
 
 /// Return whether the character is a line separator kept apart from combining marks.
@@ -299,16 +297,23 @@ fn is_line_terminator(character: char) -> bool {
 
 /// Return whether an accent command has a braced argument or control-word argument.
 fn grouped_accent(text: &str) -> bool {
-  // Original regex: /^\\[`\'^~"=.](?:\{.*\}|\\[a-z]+)$/i
-  static GROUPED_ACCENT: OnceLock<Regex> = OnceLock::new();
-  GROUPED_ACCENT.get_or_init(|| Regex::new(r#"^\\[`'^~"=.](?:\{[^\n\u{2028}\u{2029}]*\}|\\[A-Za-z]+)$"#).expect("grouped accent pattern is valid")).is_match(text)
+  let Some(argument) = text.strip_prefix('\\').and_then(|text| text.strip_prefix(['`', '\'', '^', '~', '"', '=', '.'])) else {
+    return false;
+  };
+  // Braced contents are opaque and may contain braces, but not line terminators.
+  argument.strip_prefix('{').and_then(|body| body.strip_suffix('}')).is_some_and(|body| !body.chars().any(is_line_terminator)) || is_control_word(argument)
 }
 
 /// Return whether `text` needs an outer group to count as one BibTeX name character.
 fn needs_creator_bracing(text: &str) -> bool {
-  static NEEDS_CREATOR_BRACING: OnceLock<Regex> = OnceLock::new();
-  // Keep the accent alternative ASCII-case-insensitive and the other shape alternatives lowercase-only.
-  NEEDS_CREATOR_BRACING.get_or_init(|| Regex::new(r#"[^{]\{|^\\[`'~"=.][A-Za-z]$|^\\\^\\[ij]$|^\\[kr]\{[A-Za-z]\}$"#).expect("creator group pattern is valid")).is_match(text) || needs_control_sequence_separator(text)
+  let bytes = text.as_bytes();
+  // The accent alternatives have distinct case and argument rules; a suffix
+  // control word is also sufficient regardless of the preceding text.
+  bytes.windows(2).any(|pair| pair[0] != b'{' && pair[1] == b'{')
+    || matches!(bytes, [b'\\', b'`' | b'\'' | b'~' | b'"' | b'=' | b'.', letter] if letter.is_ascii_alphabetic())
+    || matches!(bytes, [b'\\', b'^', b'\\', b'i' | b'j'])
+    || matches!(bytes, [b'\\', b'k' | b'r', b'{', letter, b'}'] if letter.is_ascii_alphabetic())
+    || needs_control_sequence_separator(text)
 }
 
 /// Replace internal NUL markers after LaTeX fragments have been joined.
@@ -326,13 +331,20 @@ pub fn replace_control_sequence_spacers(latex: &str) -> String {
   if !latex.contains('\0') {
     return latex;
   }
-  static BEFORE_WHITESPACE: OnceLock<Regex> = OnceLock::new();
-  static BEFORE_ASCII_LETTER: OnceLock<Regex> = OnceLock::new();
-  static REMAINING: OnceLock<Regex> = OnceLock::new();
-  // Resolve whitespace first so it is preserved; only ASCII letters can extend a TeX control word.
-  let whitespace_preserved = BEFORE_WHITESPACE.get_or_init(|| Regex::new(r"\x00(\s)").expect("whitespace spacer pattern is valid")).replace_all(&latex, "{}$1");
-  let separated = BEFORE_ASCII_LETTER.get_or_init(|| Regex::new(r"\x00([0-9A-Za-z])").expect("ASCII letter spacer pattern is valid")).replace_all(&whitespace_preserved, " $1");
-  REMAINING.get_or_init(|| Regex::new(r"\x00").expect("spacer pattern is valid")).replace_all(&separated, "").into_owned()
+  let mut output = String::with_capacity(latex.len());
+  let mut characters = latex.chars().peekable();
+  while let Some(character) = characters.next() {
+    if character != '\0' {
+      output.push(character);
+    } else if characters.peek().is_some_and(|next| next.is_whitespace()) {
+      // Whitespace must survive TeX's control-word space consumption.
+      output.push_str("{}");
+    } else if characters.peek().is_some_and(|next| next.is_ascii_alphanumeric()) {
+      // Digits also use the legacy separator even though they end control words.
+      output.push(' ');
+    }
+  }
+  output
 }
 
 /// One input chunk and the rule that matched it.
@@ -353,25 +365,40 @@ impl<'a> Char<'a> {
   }
 }
 
+/// Return whether a scalar belongs to any of the Unicode mark categories.
+fn is_mark(character: char) -> bool {
+  matches!(get_general_category(character), GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark)
+}
+
 /// Split ordered-NFD text into ties, base-plus-mark groups, and single characters.
 ///
 /// Each result borrows the matching slice from `text`.
-fn chars(text: &str) -> impl Iterator<Item = Char<'_>> {
-  static CHARS: OnceLock<Regex> = OnceLock::new();
-  // Line breaks must match before the combined alternative can use one as its base.
-  let pattern = CHARS.get_or_init(|| Regex::new(r"(?<match>(?<linebreaks>[\n\x{2028}\x{2029}])|(?<tie>i\x{fe20}a\x{fe21})|(?<combined>(?<base>[^\p{M}])(?<cccs>\p{M}+))|(?<single>.))").expect("character pattern is valid"));
-  pattern.captures_iter(text).map(|captures| {
-    if let Some(tie) = captures.name("tie") {
-      Char::Tie(tie.as_str())
-    } else if let Some(combined) = captures.name("combined") {
-      Char::Combined {
-        matched: combined.as_str(),
-        base: captures.name("base").expect("combined character has a base capture").as_str(),
-        marks: captures.name("cccs").expect("combined character has marks").as_str(),
+fn chars(mut text: &str) -> impl Iterator<Item = Char<'_>> {
+  std::iter::from_fn(move || {
+    let first = text.chars().next()?;
+    let base_end = first.len_utf8();
+    // Line terminators and the special tie take precedence over base-plus-mark grouping.
+    let chunk = if is_line_terminator(first) {
+      Char::Single(&text[..base_end])
+    } else if text.starts_with("i\u{fe20}a\u{fe21}") {
+      Char::Tie(&text[.."i\u{fe20}a\u{fe21}".len()])
+    } else if !is_mark(first) {
+      let marks_end = text[base_end..].char_indices().find(|(_, character)| !is_mark(*character)).map_or(text.len(), |(offset, _)| base_end + offset);
+      if marks_end > base_end {
+        Char::Combined {
+          matched: &text[..marks_end],
+          base: &text[..base_end],
+          marks: &text[base_end..marks_end],
+        }
+      } else {
+        Char::Single(&text[..base_end])
       }
     } else {
-      Char::Single(captures.name("linebreaks").or_else(|| captures.name("single")).expect("character pattern matches one of its alternatives").as_str())
-    }
+      // A leading mark is a standalone scalar, not the base of another mark.
+      Char::Single(&text[..base_end])
+    };
+    text = &text[chunk.matched().len()..];
+    Some(chunk)
   })
 }
 
@@ -435,37 +462,49 @@ struct ScriptMapping {
 }
 
 impl ScriptMapping {
-  /// Recognize a complete math mapping matching `^([_^])(?:([^{}])|\{(.+)\})$`.
+  /// Recognize a complete math script mapping.
   ///
   /// The argument is one nonbrace character or a nonempty braced body. Braced bodies
   /// are opaque: nested control sequences are retained, but brace balance and TeX validity are
-  /// not checked. Nonmatching mappings remain ordinary math, not conversion errors.
+  /// not checked. A single unbraced scalar and a braced body may contain other
+  /// line separators, but not a line feed. Nonmatching mappings remain ordinary math.
   fn math(math: &str) -> Option<Self> {
-    static SCRIPT: OnceLock<Regex> = OnceLock::new();
-    let pattern = SCRIPT.get_or_init(|| Regex::new(r"^([_^])(?:([^{}])|\{(.+)\})$").expect("math script pattern is valid"));
-    let captures = pattern.captures(math)?;
-    let kind = if &captures[1] == "_" { Script::Subscript } else { Script::Superscript };
-    let argument = captures.get(2).or_else(|| captures.get(3)).expect("math script pattern captures its argument").as_str();
+    let (kind, remainder) = if let Some(remainder) = math.strip_prefix('_') { (Script::Subscript, remainder) } else { (Script::Superscript, math.strip_prefix('^')?) };
+    // The former dot alternative excludes line feed but accepts other line separators.
+    let single = remainder.chars().next().is_some_and(|character| !matches!(character, '{' | '}' | '\n') && character.len_utf8() == remainder.len());
+    let (argument, braced) = if single {
+      (remainder, false)
+    } else {
+      let argument = remainder.strip_prefix('{')?.strip_suffix('}')?;
+      if argument.is_empty() || argument.contains('\n') {
+        return None;
+      }
+      (argument, true)
+    };
     Some(Self {
       kind,
       argument: argument.into(),
-      braced: captures.get(3).is_some(),
+      braced,
       control_word: needs_control_sequence_separator(argument),
     })
   }
 
-  /// Recognize a complete text mapping matching `^\\text(sub|super)script\{(.+)\}$`.
+  /// Recognize a complete text subscript or superscript mapping.
   ///
-  /// The braced argument must be nonempty and is retained without parsing its TeX.
-  /// Empty arguments, unbraced arguments and control sequences with trailing content are not
-  /// classified as scripts; they remain ordinary text mappings. Requiring braces
-  /// here follows the mapping convention, not a TeX requirement for these control sequences.
+  /// The braced argument must be nonempty, contain no line feed, and is retained without parsing its TeX.
+  /// Empty arguments, unbraced arguments and text outside the final brace are not
+  /// classified as scripts; they remain ordinary text mappings. Inner braces
+  /// are opaque, and requiring the outer braces follows the mapping convention.
   fn text(text: &str) -> Option<Self> {
-    static SCRIPT: OnceLock<Regex> = OnceLock::new();
-    let pattern = SCRIPT.get_or_init(|| Regex::new(r"^\\text(sub|super)script\{(.+)\}$").expect("text script pattern is valid"));
-    let captures = pattern.captures(text)?;
-    let kind = if &captures[1] == "sub" { Script::Subscript } else { Script::Superscript };
-    let argument = &captures[2];
+    let (kind, remainder) = if let Some(remainder) = text.strip_prefix("\\textsubscript{") {
+      (Script::Subscript, remainder)
+    } else {
+      (Script::Superscript, text.strip_prefix("\\textsuperscript{")?)
+    };
+    let argument = remainder.strip_suffix('}')?;
+    if argument.is_empty() || argument.contains('\n') {
+      return None;
+    }
     Some(Self {
       kind,
       argument: argument.into(),
@@ -803,21 +842,21 @@ impl Transform {
         return format!("{{{text}}}");
       }
       // Empty accent arguments count as a single character when wrapped as a group.
-      // Original regex: /^\\(L|O|AE|AA|DH|DJ|OE|SS|TH|NG)\{\}$/i
+      // These uppercase command mappings have an empty argument and no corresponding text entry.
       if let Some(control_sequence) = text.strip_prefix('\\').and_then(|text| text.strip_suffix("{}")) {
         if ["L", "O", "AE", "AA", "DH", "DJ", "OE", "SS", "TH", "NG"].iter().any(|name| control_sequence.eq_ignore_ascii_case(name)) {
           return format!("{{\\{control_sequence}}}");
         }
       }
       // Separate a one-character accent argument so bibtex creator counts it as one unit.
-      // Original regex: /^\\([a-z])\{([a-z0-9])\}$/i
+      // A one-letter command with a single alphanumeric braced argument is a compact accent form.
       if let [b'\\', control_sequence, b'{', argument, b'}'] = text.as_bytes() {
         if control_sequence.is_ascii_alphabetic() && argument.is_ascii_alphanumeric() {
           return format!("{{\\{} {}}}", char::from(*control_sequence), char::from(*argument));
         }
       }
       // Group remaining composite TeX expressions unless already enclosed in braces.
-      // Original regexes: /[\\_^]/ and /(^\{)|(\}$)/
+      // Backslashes, script markers, and outer braces identify values needing creator grouping.
       if text.encode_utf16().count() > 2 && text.contains(['\\', '_', '^']) && !text.starts_with('{') && !text.ends_with('}') {
         return format!("{{{text}}}");
       }
@@ -1130,7 +1169,9 @@ mod tests {
   fn creator_group_patterns_preserve_case_and_separator_rules() {
     for (text, expected) in [
       ("x{", true),
+      ("\u{00e9}{", true),
       ("{{", false),
+      ("{", false),
       ("\\'e", true),
       ("\\'E", true),
       ("\\'\u{00e9}", false),
@@ -1141,6 +1182,8 @@ mod tests {
       ("\\^\\I", true),
       ("\\alpha", true),
       ("prefix\\Alpha", true),
+      ("prefix\\Alpha01", true),
+      ("prefix\\Alpha2", false),
       ("\\", false),
     ] {
       assert_eq!(needs_creator_bracing(text), expected, "{text:?}");
@@ -1681,6 +1724,7 @@ mod tests {
     assert_eq!(replace_control_sequence_spacers("a\r\nb\rc"), "a\nbc");
     assert_eq!(replace_control_sequence_spacers("caf\u{00e9}\r\u{2029}next"), "caf\u{00e9}\nnext");
     assert_eq!(replace_control_sequence_spacers("\\cmd\0\r\u{2029}next"), "\\cmd{}\nnext");
+    assert_eq!(replace_control_sequence_spacers("\0\0a\0\u{2003}\0\u{00e9}\0"), " a{}\u{2003}\u{00e9}");
   }
 
   /// Select automatic and explicit spacer flags by mode, including inside script runs.
@@ -1888,11 +1932,45 @@ mod tests {
   /// Recognize grouped accents while rejecting line breaks and trailing text.
   #[test]
   fn grouped_accent_patterns() {
-    for text in ["\\~{e}", "\\'{e}", "\\~\\foo", "\\~{a{b}}"] {
+    for text in ["\\~{e}", "\\'{}", "\\~\\foo", "\\~{a{b}}", "\\~{a\rb}"] {
       assert!(grouped_accent(text), "{text:?}");
     }
-    for text in ["\\x{e}", "\\~{e}tail", "\\~{e}\n", "\\~{e\nf}", "\\~{e\u{2028}f}", "\\~{e\u{2029}f}"] {
+    for text in ["\\x{e}", "\\~\\", "\\~\\foo1", "\\~{e}tail", "\\~{e}\n", "\\~{e\nf}", "\\~{e\u{2028}f}", "\\~{e\u{2029}f}"] {
       assert!(!grouped_accent(text), "{text:?}");
+    }
+  }
+
+  /// Preserve the distinct single-scalar and opaque braced script boundaries.
+  #[test]
+  fn script_parsing_line_and_brace_boundaries() {
+    for input in ["^\u{2028}", "^{\u{2028}}", "^{a}b}", "^{\r}"] {
+      assert!(ScriptMapping::math(input).is_some(), "{input:?}");
+    }
+    for input in ["^", "^\n", "^{}", "^{\n}", "^{a\nb}", "^{a}tail", "^ab", "_{"] {
+      assert!(ScriptMapping::math(input).is_none(), "{input:?}");
+    }
+    for input in ["\\textsubscript{\u{2028}}", "\\textsuperscript{a}b}", "\\textsubscript{\r}"] {
+      assert!(ScriptMapping::text(input).is_some(), "{input:?}");
+    }
+    for input in ["\\textsubscript{}", "\\textsuperscript{\n}", "\\textsubscript{a\nb}", "\\textsuperscript{a}tail"] {
+      assert!(ScriptMapping::text(input).is_none(), "{input:?}");
+    }
+  }
+
+  /// Restrict complete control words and legacy suffixes to their respective ASCII alphabets.
+  #[test]
+  fn control_word_boundaries() {
+    for text in ["\\a", "\\Alpha"] {
+      assert!(is_control_word(text), "{text:?}");
+    }
+    for text in ["", "\\", "\\a1", "\\\u{00e9}", "x\\a", "\\a\n"] {
+      assert!(!is_control_word(text), "{text:?}");
+    }
+    for text in ["\\0", "x\\A01", "\\bad2\\z"] {
+      assert!(needs_control_sequence_separator(text), "{text:?}");
+    }
+    for text in ["\\", "\\2", "\\a2", "\\\u{00e9}", "\\a\n"] {
+      assert!(!needs_control_sequence_separator(text), "{text:?}");
     }
   }
 
@@ -1949,5 +2027,10 @@ mod tests {
     assert!(matches!(units[3], Char::Single("\n")));
     assert!(matches!(units[4], Char::Combined { base: "\u{1d49c}", marks: "\u{0308}", .. }));
     assert_eq!(super::chars("").count(), 0);
+    // Include spacing and enclosing marks, as well as a leading run of marks.
+    let input = "\u{0301}\u{20dd}x\u{093e}\u{20dd}\n\u{0301}y";
+    let units: Vec<_> = super::chars(input).collect();
+    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), ["\u{0301}", "\u{20dd}", "x\u{093e}\u{20dd}", "\n", "\u{0301}", "y"]);
+    assert!(matches!(units[2], Char::Combined { base: "x", marks: "\u{093e}\u{20dd}", .. }));
   }
 }

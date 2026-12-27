@@ -5,7 +5,6 @@
 //! temporary markers to keep author-protected text in its original case.
 
 use crate::casing::{CaseProtection, needs_case_protection};
-use regex::Regex;
 use std::{
   collections::{HashMap, HashSet},
   sync::LazyLock,
@@ -1051,12 +1050,11 @@ pub(crate) fn collapse_markup(text: &str) -> String {
   let mut output = text.to_string();
   loop {
     let mut changed = false;
-    for (index, (open, close)) in MARKUP_WRAPPERS.iter().enumerate() {
+    for &(open, close) in &MARKUP_WRAPPERS {
       // Tags can merge only if a closing tag comes before a matching opening tag.
-      // Skip the regular expression when that is impossible. It still checks that only
-      // whitespace separates the tags.
+      // Skip the scan when no matching opening tag follows the closing tag.
       if output.find(close).is_some_and(|start| output[start + close.len()..].contains(open)) {
-        let collapsed = collapse_markup_pairs(&output, &MARKUP_PAIR_PATTERNS[index]);
+        let collapsed = collapse_markup_pairs(&output, open, close);
         changed |= collapsed != output;
         output = collapsed;
       }
@@ -1080,15 +1078,29 @@ pub(crate) fn finalize_markup(text: &str, collapse: bool) -> String {
 }
 
 const MARKUP_WRAPPERS: [(&str, &str); 5] = [("<i>", "</i>"), ("<b>", "</b>"), ("<code>", "</code>"), ("<x-smallcaps>", "</x-smallcaps>"), ("<x-case-protected>", "</x-case-protected>")];
-static MARKUP_PAIR_PATTERNS: LazyLock<[Regex; 5]> = LazyLock::new(|| MARKUP_WRAPPERS.map(|(open, close)| Regex::new(&format!("{}(\\s*){}", regex::escape(close), regex::escape(open))).expect("markup pair pattern is valid")));
 /// Remove matching close/open tag pairs separated only by whitespace, preserving that whitespace.
 /// Repeat to a fixed point because each replacement can expose another matching pair.
-fn collapse_markup_pairs(text: &str, pattern: &Regex) -> String {
+fn collapse_markup_pairs(text: &str, open: &str, close: &str) -> String {
   let mut current = text.to_string();
   loop {
-    let collapsed = pattern.replace_all(&current, "$1").into_owned();
+    let mut collapsed = String::with_capacity(current.len());
+    let mut cursor = 0;
+    while let Some(relative) = current[cursor..].find(close) {
+      let closing_start = cursor + relative;
+      let closing_end = closing_start + close.len();
+      collapsed.push_str(&current[cursor..closing_start]);
+      let whitespace_end = current[closing_end..].char_indices().find(|(_, character)| !character.is_whitespace()).map_or(current.len(), |(offset, _)| closing_end + offset);
+      if current[whitespace_end..].starts_with(open) {
+        collapsed.push_str(&current[closing_end..whitespace_end]);
+        cursor = whitespace_end + open.len();
+      } else {
+        collapsed.push_str(close);
+        cursor = closing_end;
+      }
+    }
+    collapsed.push_str(&current[cursor..]);
     if collapsed == current {
-      return current;
+      return collapsed;
     }
     current = collapsed;
   }
