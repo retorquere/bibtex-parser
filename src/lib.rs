@@ -2048,10 +2048,10 @@ pub fn parse(input: &str, options: Options) -> ParsedLibrary {
 /// Apply English title casing to text while preserving inline markup and no-case spans.
 ///
 /// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
-/// lowercase except at the beginning or end of the title, or at the start of a segment following
-/// terminal punctuation followed by whitespace. Prepositions strictly inside a hyphenated run
-/// retain their original case. Greek letters, recognized dotted acronyms, standalone lowercase
-/// `v`, and mixed-case words otherwise retain their source spelling.
+/// lowercase except at the start of a segment following terminal punctuation and whitespace.
+/// Inner prepositions in a hyphenated run retain their original case. Greek letters,
+/// recognized dotted acronyms, standalone lowercase `v`, and mixed-case words otherwise retain
+/// their source spelling.
 pub fn to_title_case(input: &str) -> String {
   casing::title_case(&sanitize(input))
 }
@@ -2985,7 +2985,7 @@ mod tests {
       ("war and peace", "War and Peace"),
       ("a study of DNA in cells", "A Study of DNA in Cells"),
       ("according to the rules", "According to the Rules"),
-      ("birds according to", "Birds according To"),
+      ("birds according to", "Birds according to"),
       ("Growth on r-Plane sapphire", "Growth on R-Plane Sapphire"),
       ("The rise of e-Commerce", "The Rise of E-Commerce"),
       ("NASA", "NASA"),
@@ -2999,7 +2999,7 @@ mod tests {
       ("a title:according to the rules", "A Title:according to the Rules"),
       ("a title: <i>in</i> the garden", "A Title: <i>In</i> the Garden"),
       ("a <nocase>mixed words</nocase> and apps", "A <nocase>mixed words</nocase> and Apps"),
-      ("a,word result", "A,word Result"),
+      ("a,word result", "A,Word Result"),
       ("a \"word\" result", "A \"Word\" Result"),
       ("a “word” result", "A “Word” Result"),
       ("a title: <nocase>iPhone</nocase> and apps", "A Title: <nocase>iPhone</nocase> and Apps"),
@@ -3011,11 +3011,11 @@ mod tests {
   }
 
   #[test]
-  /// Preserve whitespace runs while applying first- and last-word preposition casing.
+  /// Preserve whitespace while lowercasing prepositions outside segment initials.
   fn title_case_preserves_preposition_spacing() {
     for (source, expected) in [
       ("according  TO results", "According  to Results"),
-      ("results ACCORDING \t\u{00a0} TO ", "Results according \t\u{00a0} To "),
+      ("results ACCORDING \t\u{00a0} TO ", "Results according \t\u{00a0} to "),
       ("results: AS   LONG AS needed", "Results: AS   long as Needed"),
     ] {
       assert_eq!(super::to_title_case(source), expected, "{source:?}");

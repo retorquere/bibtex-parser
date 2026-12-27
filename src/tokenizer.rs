@@ -232,7 +232,8 @@ impl TitleToken {
 /// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
 /// distinguish prepositions, contractions, acronyms, domains, URLs, handles, hashtags, numbers, ordinals and versions.
 /// Rule order protects these forms from being split by general word recognition. A segment begins
-/// at the start of the title or after terminal punctuation; word-like tokens consume pending starts.
+/// at the start of the title or after terminal punctuation followed by whitespace; word-like
+/// tokens consume pending starts.
 /// The initial boundary is distinct from punctuation boundaries.
 /// A second pass marks each word's position in a hyphenated compound and recognizes its prepositions.
 pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec<TitleToken> {
@@ -253,8 +254,13 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     let token = TitleToken { start, end, kind, shape: token_shape(&characters[start..end]) };
     let token_text = token.text(characters);
     if kind == TokenKind::Other {
-      // These punctuation marks start a new segment even when compactly joined to the next word.
-      if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') && segment_start != Some(SegmentStart::Title) {
+      let followed_by_whitespace = characters.get(end).is_some_and(|character| character.is_whitespace());
+      // Only a separating whitespace character makes this punctuation a segment boundary.
+      if token_text.len() == 1
+        && matches!(characters[start], '.' | '!' | '?' | ':')
+        && followed_by_whitespace
+        && segment_start != Some(SegmentStart::Title)
+      {
         // Punctuation before the first word must not replace the initial title boundary.
         segment_start = Some(SegmentStart::Punctuation(characters[start]));
       }
@@ -893,14 +899,18 @@ mod tests {
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
         let segment_starts: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| token.kind.segment_start()).collect();
-        assert_eq!(segment_starts, [Some(SegmentStart::Title), Some(SegmentStart::Punctuation(punctuation.chars().next().unwrap())), None], "{source}");
+        let expected = if separator.is_empty() { None } else { Some(SegmentStart::Punctuation(punctuation.chars().next().unwrap())) };
+        assert_eq!(segment_starts, [Some(SegmentStart::Title), expected, None], "{source}");
       }
     }
-    for source in ["the?\" in practice", "the? \"in practice"] {
+    for (source, expected) in [
+      ("the?\" in practice", None),
+      ("the? \"in practice", Some(SegmentStart::Punctuation('?'))),
+    ] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
       let word_start = tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start();
-      assert_eq!(word_start, Some(SegmentStart::Punctuation('?')), "{source}");
+      assert_eq!(word_start, expected, "{source}");
     }
     let characters: Vec<_> = "https://example.org/a:b after".chars().collect();
     let tokens = tokenize_title(&characters, false);
