@@ -218,6 +218,7 @@ export interface SentenceCaseOptions {
 /** A token recognized in the input text. */
 export type TokenType = 'word' | 'domain' | 'whitespace' | 'number' | 'email' | 'handle' | 'hashtag' | 'website' | 'markup' | 'other'
 export type WordKind = 'plain' | 'preposition' | 'acronym' | 'contraction' | 'ordinal'
+export type SegmentStart = { type: 'title' } | { type: 'punctuation', punctuation: string }
 
 export interface Token {
   type: TokenType
@@ -225,8 +226,8 @@ export interface Token {
   kind?: WordKind
   text: string
   shape: string
-  /** True for the first word of the title and for words beginning later segments. */
-  segmentStart: boolean
+  /** Boundary starting this word's segment, if any. */
+  segmentStart?: SegmentStart
 }
 
 /** Options for normalized BibTeX parsing. */

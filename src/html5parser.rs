@@ -28,7 +28,7 @@ use std::{error::Error, fmt};
 /// Tag names interpreted as markup in minimal HTML mode, including internal casing markers.
 pub(crate) const MINIMAL_MARKUP_TAGS: &[&str] = &[
   "pre", "script",
-  "span", "nc",
+  "span", "nc", "nocase",
   "sc", "x-smallcaps",
   "i", "em", "emphasis", "italic",
   "b", "strong",
@@ -1757,15 +1757,16 @@ mod tests {
   /// Parse renderer-internal casing tags as minimal markup rather than literal text.
   #[test]
   fn minimal_html_accepts_casing_markers() {
-    let source = "<x-case-pending><x-case-protected><x-smallcaps>x</x-smallcaps></x-case-protected></x-case-pending>";
+    let source = "<x-case-pending><x-case-protected><x-smallcaps>x</x-smallcaps></x-case-protected><nocase>y</nocase></x-case-pending>";
     let ast = parse_with_options(source, ParseOptions { minimal_html: true }).unwrap();
     let protection = tag(&ast[0]);
     assert_eq!(protection.name, "x-case-pending");
     let nocase = tag(&protection.children()[0]);
     assert_eq!(nocase.name, "x-case-protected");
     assert_eq!(tag(&nocase.children()[0]).name, "x-smallcaps");
+    assert_eq!(tag(&protection.children()[1]).name, "nocase");
     assert_eq!(stringify(&ast), source);
-    let literal = "<case-protection><nocase><smallcaps>x</smallcaps></nocase></case-protection>";
+    let literal = "<case-protection><smallcaps>x</smallcaps></case-protection>";
     let ast = parse_with_options(literal, ParseOptions { minimal_html: true }).unwrap();
     assert!(matches!(&ast[..], [Node::Text(text)] if text.value == literal));
   }

@@ -29,9 +29,10 @@
 //! Final rendering converts `<x-case-protected>` to `<span class="nocase">`, signaling to
 //! consumers that apply casing after this library returns the title to leave that text unchanged.
 
-use crate::tokenizer::{CompoundPosition, TitleToken, TokenKind, WordKind, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
+use crate::tokenizer::{CompoundPosition, SegmentStart, TitleToken, TokenKind, WordKind, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
 use regex::Regex;
 use std::sync::LazyLock;
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Case-protection settings for title rendering.
 ///
@@ -285,6 +286,9 @@ fn apply_casing_edits(characters: &[char], edits: &[CasingEdit]) -> String {
 ///    quoted source ranges.
 /// 5. Reinsert each tag at its translated position.
 ///
+/// Sentence segments begin at the title start or after a period token; other punctuation does not
+/// create a sentence boundary.
+///
 /// Tokenizer and sentence-case tests cover casing, markup placement, and protected ranges.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn sentence_case_with_options(text: &str, guess: bool, preserve_quoted: bool) -> String {
@@ -381,7 +385,8 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
 /// Apply English title casing to visible text while preserving markup and protected spans.
 ///
 /// Initials of the title and segments following terminal punctuation and whitespace are capitalized,
-/// including small words.
+/// including small words. Words immediately preceded by punctuation otherwise retain their source
+/// case, except when the preceding punctuation is a quote mark.
 /// Recognized articles, conjunctions, and prepositions otherwise remain lowercase except at the
 /// beginning or end of the title. Prepositions strictly inside a hyphenated run retain their
 /// original case. Other words are capitalized, with recognized dotted acronyms and existing
@@ -405,7 +410,31 @@ pub(crate) fn title_case(text: &str) -> String {
   let mut edits = Vec::new();
 
   for (index, token) in tokens.iter().enumerate() {
-    if !token.kind.is_word() {
+    // Keep hyphenated compounds and quotes under their own casing rules; other adjacent punctuation
+    // protects the following word from title casing.
+    let preceded_by_punctuation = index.checked_sub(1).and_then(|previous| tokens.get(previous)).is_some_and(|previous| {
+      let text = &view.characters[previous.start..previous.end];
+      previous.end == token.start
+        && previous.kind == TokenKind::Other
+        && text.iter().all(|character| {
+          matches!(
+            get_general_category(*character),
+            GeneralCategory::ConnectorPunctuation
+              | GeneralCategory::DashPunctuation
+              | GeneralCategory::OpenPunctuation
+              | GeneralCategory::ClosePunctuation
+              | GeneralCategory::InitialPunctuation
+              | GeneralCategory::FinalPunctuation
+              | GeneralCategory::OtherPunctuation
+          )
+        })
+        && !(text.len() == 1
+          && matches!(
+            text[0],
+            '/' | '[' | '(' | '-' | '\u{2013}' | '"' | '\'' | '`' | '‘' | '’' | '‚' | '‛' | '“' | '”' | '„' | '‟' | '«' | '»' | '‹' | '›'
+          ))
+    });
+    if !token.kind.is_word() || preceded_by_punctuation {
       continue;
     }
     let start = first_word_index == Some(index);
@@ -415,7 +444,7 @@ pub(crate) fn title_case(text: &str) -> String {
     if matches!(token.kind, TokenKind::Word { kind: WordKind::Preposition { .. }, compound_position: Some(CompoundPosition::Inner), .. }) {
       continue;
     }
-    let rendered = title_case_word(token, &original, start, end, token.kind.segment_start(), all_caps);
+    let rendered = title_case_word(token, &original, start, end, token.kind.segment_start().is_some(), all_caps);
     if rendered != original {
       edits.push(CasingEdit {
         start: token.start,
@@ -567,8 +596,8 @@ fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyp
   if text.starts_with("I'") {
     return lowercase_after_first(&text);
   }
-  // Segment starts retain their first word; in all-caps titles, normalize it to title case.
-  if token.kind.segment_start() {
+  // Only periods start new sentence segments; title casing recognizes additional punctuation.
+  if matches!(token.kind.segment_start(), Some(SegmentStart::Title | SegmentStart::Punctuation('.'))) {
     return if all_caps { lowercase_after_first(&text) } else { lower_connected_inner_words(&text) };
   }
   // Prepositions are normally already lowercase, but normalize them defensively.
@@ -791,7 +820,7 @@ fn nocase_ranges(text: &str, internal_case_protection: bool) -> Vec<std::ops::Ra
   while let Some(node) = pending.pop() {
     let crate::html5parser::Node::Tag(tag) = node else { continue };
     pending.extend(tag.children());
-    let nocase = tag.name == "nc"
+    let nocase = matches!(tag.name.as_str(), "nc" | "nocase")
       || (internal_case_protection && tag.name == "x-case-pending")
       || (tag.name == "span" && tag.attributes.iter().any(|attr| {
         attr.name.value.eq_ignore_ascii_case("class")
@@ -843,6 +872,15 @@ mod html_protection_tests {
     let view = strip_markup(text);
     assert_eq!(view.characters.iter().collect::<String>(), "é <\\value One </1> tail");
     assert_eq!(view.markup.iter().map(|tag| tag.text.as_str()).collect::<Vec<_>>(), ["<b title='>'>", "</b>"]);
+  }
+
+  /// Ignore element depth for casing while preserving explicitly protected content.
+  #[test]
+  fn casing_ignores_markup_depth() {
+    assert_eq!(title_case("A <unsupported>the story</unsupported> continues"), "A <Unsupported>the Story</Unsupported> Continues");
+    assert_eq!(sentence_case_with_options("A <unsupported>AND Story</unsupported> Continues", false, false), "A <unsupported>and story</unsupported> continues");
+    assert_eq!(title_case("a <i>the story</i> and <nc>MiXeD Words</nc>"), "A <i>the Story</i> and <nc>MiXeD Words</nc>");
+    assert_eq!(sentence_case_with_options("A <i>THE Story</i> and <nc>MiXeD Words</nc>", false, false), "A <i>the story</i> and <nc>MiXeD Words</nc>");
   }
 
   /// Treat unsupported HTML as text, while retaining minimal markup inside it.

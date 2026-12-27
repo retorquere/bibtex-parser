@@ -371,7 +371,7 @@ impl Builder<'_> {
         element.discard = tag.attributes.is_empty();
         ("", "")
       }
-      "a" | "img" | "nc" | "x-case-protected" | "x-case-pending" | "sc" | "x-smallcaps" | "address" | "header" | "section" | "tbody" | "html" | "head" | "body" => ("", ""),
+      "a" | "img" | "nc" | "nocase" | "x-case-protected" | "x-case-pending" | "sc" | "x-smallcaps" | "address" | "header" | "section" | "tbody" | "html" | "head" | "body" => ("", ""),
       _ if heading.is_some() => ("", ""),
       _ => {
         eprintln!("unexpected tag '{name}'");
@@ -401,7 +401,7 @@ impl Builder<'_> {
       element.suffix = "}\n\n".into();
     }
     // Explicit attributes, classes and CSS can carry formatting flags.
-    element.protect = !protected && (matches!(name.as_str(), "nc" | "x-case-protected" | "x-case-pending") || classes.contains("nocase") || !self.attribute(tag, "nocase").is_empty());
+    element.protect = !protected && (matches!(name.as_str(), "nc" | "nocase" | "x-case-protected" | "x-case-pending") || classes.contains("nocase") || !self.attribute(tag, "nocase").is_empty());
     element.smallcaps = matches!(name.as_str(), "sc" | "x-smallcaps") || classes.contains("smallcaps") || !self.attribute(tag, "smallcaps").is_empty() || self.attribute(tag, "style").to_ascii_lowercase().contains("small-caps");
     element.relax = classes.contains("relax") || !self.attribute(tag, "relax").is_empty();
     element.enquote = classes.contains("enquote") || !self.attribute(tag, "enquote").is_empty();
@@ -790,6 +790,8 @@ mod tests {
     };
     assert_eq!(converter.tolatex("a <i>NASA</i> word", options.clone()).unwrap().latex, "a {{{\\emph{NASA}}}} word");
     assert_eq!(converter.tolatex("a <nc>nASA</nc> word", options).unwrap().latex, "a {{nASA}} word");
+    let options = TransformOptions { case_protection: true, title_case: false, ..TransformOptions::default() };
+    assert_eq!(converter.tolatex("a <nocase>nASA</nocase> word", options).unwrap().latex, "a {{nASA}} word");
     let options = TransformOptions {
       case_protection: true,
       ..TransformOptions::default()

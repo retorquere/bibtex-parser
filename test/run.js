@@ -269,14 +269,13 @@ test('Rust tokenizer exports the requested token fields', () => {
     kind: 'plain',
     text: 'é',
     shape: 'x',
-    segmentStart: true,
+    segmentStart: { type: 'title' },
   })
   assert.deepEqual(Object.keys(tokens[0]).sort(), ['kind', 'segmentStart', 'shape', 'text', 'type'])
   assert.deepEqual(tokenize('#e_f')[0], {
     type: 'hashtag',
     text: '#e',
     shape: '#x',
-    segmentStart: false,
   })
   for (const [source, kind] of [
     ['ordinary', 'plain'],
@@ -290,12 +289,12 @@ test('Rust tokenizer exports the requested token fields', () => {
   assert.equal(tokenize('configuration-as-code')[2].kind, 'preposition')
   assert.equal(Object.hasOwn(tokens[1], 'kind'), false)
   const words = tokenize('a title: in practice. next part').filter(token => token.type === 'word')
-  assert.deepEqual(words.map(({ segmentStart }) => segmentStart), [true, false, true, false, true, false])
-  assert.equal(tokenize('one, in practice').find(token => token.text === 'in').segmentStart, false)
+  assert.deepEqual(words.map(({ segmentStart }) => segmentStart), [{ type: 'title' }, undefined, { type: 'punctuation', punctuation: ':' }, undefined, { type: 'punctuation', punctuation: '.' }, undefined])
+  assert.equal(tokenize('one, in practice').find(token => token.text === 'in').segmentStart, undefined)
   for (const abbreviation of ['i.e.', 'e.g.']) {
     for (const separator of [' ', ', ']) {
       const tokens = tokenize(`examples ${abbreviation}${separator}in practice`)
-      assert.equal(tokens.find(token => token.text === 'in').segmentStart, false)
+      assert.equal(tokens.find(token => token.text === 'in').segmentStart, undefined)
     }
   }
 })

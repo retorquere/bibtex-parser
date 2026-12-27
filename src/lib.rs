@@ -2092,7 +2092,7 @@ mod wasm_bindings {
 
   use super::{
     Options, Parser, parse, parse_verbatim, reparse_with_yield,
-    tokenizer::{TokenKind, tokenize_title},
+    tokenizer::{SegmentStart, TokenKind, tokenize_title},
   };
 
   #[derive(Serialize)]
@@ -2104,7 +2104,8 @@ mod wasm_bindings {
     kind: Option<&'static str>,
     text: String,
     shape: String,
-    segment_start: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segment_start: Option<SegmentStart>,
   }
 
   /// Install the browser-console panic hook once when the WASM module is initialized.
@@ -2893,7 +2894,7 @@ mod tests {
   #[test]
   /// Checks sentence-case delegation while preserving markup and protected text.
   fn sentence_case_delegates_to_core() {
-    assert_eq!(super::casing::sentence_case_with_options("A TITLE: AN EXPLANATION", false, true), "A title: An explanation");
+    assert_eq!(super::casing::sentence_case_with_options("A TITLE: AN EXPLANATION", false, true), "A title: an explanation");
     assert_eq!(super::casing::sentence_case_with_options("An <i>ex</i>ample Title", false, false), "An <i>ex</i>ample title");
     assert_eq!(super::casing::sentence_case_with_options("An Ex<i>ample</i>", false, false), "An ex<i>ample</i>");
     assert_eq!(super::casing::sentence_case_with_options("A İ<i>X</i>", false, false), "A i\u{0307}<i>x</i>");
@@ -2933,7 +2934,7 @@ mod tests {
   }
 
   #[test]
-  /// Preserve the source case of an article starting a segment after punctuation.
+  /// Preserve initial articles only at the title start or after a period.
   fn sentence_case_preserves_article_after_segment_boundary() {
     for punctuation in [".", "?", "!", ":"] {
       for space in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
@@ -2942,18 +2943,22 @@ mod tests {
           continue;
         }
         let source = format!("A the{punctuation}{space}A review");
-        let expected = format!("A the{punctuation}{space}A review");
+        let next_article = if punctuation == "." { "A" } else { "a" };
+        let expected = format!("A the{punctuation}{space}{next_article} review");
         assert_eq!(super::casing::sentence_case_with_options(&source, false, false), expected);
         let lowercase = format!("A the{punctuation}{space}a review");
         assert_eq!(super::casing::sentence_case_with_options(&lowercase, false, false), lowercase);
         let title = format!("a word{punctuation}{space}in practice");
-        assert_eq!(super::to_title_case(&title), format!("A Word{punctuation}{space}In Practice"));
+        let next_word = if space.is_empty() { "in" } else { "In" };
+        assert_eq!(super::to_title_case(&title), format!("A Word{punctuation}{space}{next_word} Practice"));
       }
     }
-    assert_eq!(super::casing::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? A review");
-    assert_eq!(super::casing::sentence_case_with_options("A title? <i>A</i> review", false, false), "A title? <i>A</i> review");
-    assert_eq!(super::casing::sentence_case_with_options("A title?\" A review", false, false), "A title?\" A review");
-    assert_eq!(super::casing::sentence_case_with_options("A title? \"A review", false, false), "A title? \"A review");
+    assert_eq!(super::casing::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? a review");
+    assert_eq!(super::casing::sentence_case_with_options("A title? <i>A</i> review", false, false), "A title? <i>a</i> review");
+    assert_eq!(super::casing::sentence_case_with_options("A title?\" A review", false, false), "A title?\" a review");
+    assert_eq!(super::casing::sentence_case_with_options("A title? \"A review", false, false), "A title? \"a review");
+    assert_eq!(super::casing::sentence_case_with_options("A title. <i>A</i> review", false, false), "A title. <i>A</i> review");
+    assert_eq!(super::casing::sentence_case_with_options("A title: Well-Known Facts. Well-Known Results", false, false), "A title: well-known facts. Well-known results");
   }
 
   #[test]
@@ -2984,16 +2989,20 @@ mod tests {
       ("Growth on r-Plane sapphire", "Growth on R-Plane Sapphire"),
       ("The rise of e-Commerce", "The Rise of E-Commerce"),
       ("NASA", "NASA"),
-      ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <Nocase>nASA</Nocase>"),
+      ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <nocase>nASA</nocase>"),
       ("The start. the second part.", "The Start. The Second Part."),
       ("the χ and Σ descriptors in café", "The χ and Σ Descriptors in Café"),
       ("the άλφα and ῷ symbols", "The άλφα and ῷ Symbols"),
       ("A ΡΑΔΙΟ SYSTEM", "A ΡΑΔΙΟ System"),
       ("a <i>χ</i> descriptor", "A <i>χ</i> Descriptor"),
       ("Bayesian network models in cyber security: a systematic review", "Bayesian Network Models in Cyber Security: A Systematic Review"),
-      ("a title:according to the rules", "A Title:According to the Rules"),
+      ("a title:according to the rules", "A Title:according to the Rules"),
       ("a title: <i>in</i> the garden", "A Title: <i>In</i> the Garden"),
-      ("a title: <nocase>iPhone</nocase> and apps", "A Title: <Nocase>iPhone</Nocase> and Apps"),
+      ("a <nocase>mixed words</nocase> and apps", "A <nocase>mixed words</nocase> and Apps"),
+      ("a,word result", "A,word Result"),
+      ("a \"word\" result", "A \"Word\" Result"),
+      ("a “word” result", "A “Word” Result"),
+      ("a title: <nocase>iPhone</nocase> and apps", "A Title: <nocase>iPhone</nocase> and Apps"),
       ("eCommerce and apps: iPhone accessories", "ECommerce and Apps: IPhone Accessories"),
       ("integers (i.e. in practice)", "Integers (i.e. in Practice)"),
     ] {

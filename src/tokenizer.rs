@@ -120,14 +120,23 @@ impl WordKind {
   }
 }
 
+/// The beginning of a title or a segment introduced by punctuation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize))]
+#[cfg_attr(target_arch = "wasm32", serde(tag = "type", content = "punctuation", rename_all = "camelCase"))]
+pub(crate) enum SegmentStart {
+  Title,
+  Punctuation(char),
+}
+
 /// Token category and data specific to that category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
   Word {
     /// Word classification and its casing rules.
     kind: WordKind,
-    /// Whether this word starts the title or a segment after terminal punctuation.
-    segment_start: bool,
+    /// Boundary starting this segment, if any.
+    segment_start: Option<SegmentStart>,
     /// Position in a hyphenated compound, or `None` outside a compound.
     compound_position: Option<CompoundPosition>,
   },
@@ -146,7 +155,7 @@ pub(crate) enum TokenKind {
 impl TokenKind {
   /// Create a word whose position is populated during tokenization.
   fn word(kind: WordKind) -> Self {
-    Self::Word { kind, segment_start: false, compound_position: None }
+    Self::Word { kind, segment_start: None, compound_position: None }
   }
 
   /// Return whether this category is a word, regardless of its classification.
@@ -154,9 +163,12 @@ impl TokenKind {
     matches!(self, Self::Word { .. })
   }
 
-  /// Return whether this word starts a title segment; non-word tokens never do.
-  pub(crate) fn segment_start(self) -> bool {
-    matches!(self, Self::Word { segment_start: true, .. })
+  /// Return the boundary starting this word's segment, if any.
+  pub(crate) fn segment_start(self) -> Option<SegmentStart> {
+    match self {
+      Self::Word { segment_start, .. } => segment_start,
+      _ => None,
+    }
   }
 
   /// Return the classification used by sentence casing and ordinary title-casing rules.
@@ -221,16 +233,16 @@ impl TitleToken {
 /// distinguish prepositions, contractions, acronyms, domains, URLs, handles, hashtags, numbers, ordinals and versions.
 /// Rule order protects these forms from being split by general word recognition. A segment begins
 /// at the start of the title or after terminal punctuation; word-like tokens consume pending starts.
+/// The initial boundary is distinct from punctuation boundaries.
 /// A second pass marks each word's position in a hyphenated compound and recognizes its prepositions.
 pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec<TitleToken> {
-  let (mut position, mut segment_start) = (0, true);
+  let (mut position, mut segment_start) = (0, Some(SegmentStart::Title));
   let source: String = characters.iter().collect();
-  let markup_contexts = markup_contexts(characters);
   let mut remaining = source.as_str();
   let mut tokens = Vec::new();
   while position < characters.len() {
     let start = position;
-    let (text, mut kind) = recognize(remaining, characters, position, recognize_markup, markup_contexts[position]);
+    let (text, mut kind) = recognize(remaining, characters, position, recognize_markup);
     // Recognizers slice the UTF-8 source by bytes; tokens expose offsets into `characters`.
     let end = start + text.chars().count();
     remaining = &remaining[text.len()..];
@@ -242,14 +254,15 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     let token_text = token.text(characters);
     if kind == TokenKind::Other {
       // These punctuation marks start a new segment even when compactly joined to the next word.
-      if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') {
-        segment_start = true;
+      if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') && segment_start != Some(SegmentStart::Title) {
+        // Punctuation before the first word must not replace the initial title boundary.
+        segment_start = Some(SegmentStart::Punctuation(characters[start]));
       }
     }
     // Only word-like tokens identify the next phrase's first word; punctuation and spacing can
     // appear between a boundary and that word, so they do not consume the pending state.
     if matches!(kind, TokenKind::Word { .. } | TokenKind::Number | TokenKind::Email | TokenKind::Handle | TokenKind::Hashtag | TokenKind::Domain | TokenKind::Website) {
-      segment_start = false;
+      segment_start = None;
     }
     tokens.push(token);
     position = end.max(position + 1);
@@ -291,7 +304,7 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
 ///
 /// `position` is a scalar offset into `characters`; `source` is the corresponding UTF-8 suffix.
 /// The final fallback consumes one character (or an ellipsis) so progress is guaranteed.
-fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool, is_inside_markup: bool) -> (&'source str, TokenKind) {
+fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, TokenKind) {
   use TokenKind as Kind;
 
   // Keep markup and layout intact before text-oriented recognizers can absorb their contents.
@@ -318,8 +331,7 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   else if let Some(text) = acronym(source) {
     (text, Kind::word(WordKind::Acronym))
   }
-  else if !is_inside_markup && let Some(text) = preposition(source) {
-    // Inside markup, leave text to ordinary word recognition.
+  else if let Some(text) = preposition(source) {
     (text, Kind::word(WordKind::Preposition { case_as_word: false }))
   }
   // An ordinal is a specialized form of an integer and must take precedence over the number rule.
@@ -374,40 +386,6 @@ fn word(source: &str) -> Option<(&str, TokenKind)> {
     TokenKind::word(WordKind::Plain)
   };
   Some((text, kind))
-}
-
-/// Precompute whether each scalar offset is inside an HTML-style markup element.
-///
-/// Each entry describes the depth before that scalar offset, so a complete tag affects positions
-/// after its closing `>`, matching the tokenizer's former prefix scan. Closing tags decrement it,
-/// declarations beginning with `!` are ignored, and other opening tags increment it. This does
-/// not validate HTML; computing the state once avoids rescanning every prefix for each token.
-fn markup_contexts(characters: &[char]) -> Vec<bool> {
-  let mut contexts = vec![false; characters.len() + 1];
-  let (mut position, mut depth) = (0, 0usize);
-  while position < characters.len() {
-    if characters[position] == '<' {
-      if let Some(relative_end) = characters[position..].iter().position(|character| *character == '>') {
-        let end = position + relative_end;
-        contexts[position..=end].fill(depth > 0);
-        if characters.get(position + 1) == Some(&'/') {
-          depth = depth.saturating_sub(1);
-        }
-        else if characters.get(position + 1) != Some(&'!') {
-          depth += 1;
-        }
-        position = end + 1;
-        contexts[position] = depth > 0;
-        continue;
-      }
-      // No later `>` exists, so the remaining characters cannot affect markup depth.
-      contexts[position..].fill(depth > 0);
-      break;
-    }
-    position += 1;
-    contexts[position] = depth > 0;
-  }
-  contexts
 }
 
 /// Find the token range for a complete hyphenated run.
@@ -708,27 +686,15 @@ mod tests {
     assert_eq!(markup("text<a>"), None);
   }
 
-  /// Preserve the markup-depth boundary used to suppress preposition classification within tags.
+  /// Classify prepositions identically inside and outside nested markup.
   #[test]
-  fn markup_contexts_preserve_preposition_classification() {
-    let characters: Vec<char> = "<i>of</i> of".chars().collect();
-    let contexts = markup_contexts(&characters);
-    assert!(contexts[3]);
-    assert!(!contexts[9]);
-
-    let tokens = tokenize_title(&characters, true);
-    let prepositions: Vec<_> = tokens
-      .iter()
-      .filter(|token| token.kind.is_word())
-      .map(|token| (token.text(&characters), token.kind.casing_word_kind()))
-      .collect();
-    assert_eq!(
-      prepositions,
-      [
-        ("of".into(), Some(WordKind::Plain)),
-        ("of".into(), Some(WordKind::Preposition { case_as_word: false })),
-      ]
-    );
+  fn markup_depth_does_not_change_preposition_classification() {
+    let characters: Vec<char> = "<i><b>of time</b></i> of time".chars().collect();
+    for recognize_markup in [false, true] {
+      let tokens = tokenize_title(&characters, recognize_markup);
+      let prepositions: Vec<_> = tokens.iter().filter(|token| token.text(&characters) == "of").map(|token| token.kind.casing_word_kind()).collect();
+      assert_eq!(prepositions, [Some(WordKind::Preposition { case_as_word: false }); 2]);
+    }
   }
 
   /// Keep long unmarked input practical while preserving every word and separator token.
@@ -893,15 +859,15 @@ mod tests {
     let words: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| (token.text(&characters), token.kind)).collect();
     let word = |kind, segment_start, compound_position| TokenKind::Word { kind, segment_start, compound_position };
     assert_eq!(words, vec![
-      ("configuration".into(), word(WordKind::Plain, true, Some(CompoundPosition::First))),
-      ("as".into(), word(WordKind::Preposition { case_as_word: true }, false, Some(CompoundPosition::Inner))),
-      ("code".into(), word(WordKind::Plain, false, Some(CompoundPosition::Last))),
-      ("next".into(), word(WordKind::Plain, false, None)),
-      ("as".into(), word(WordKind::Preposition { case_as_word: true }, true, Some(CompoundPosition::First))),
-      ("built".into(), word(WordKind::Plain, false, Some(CompoundPosition::Last))),
-      ("word".into(), word(WordKind::Plain, false, Some(CompoundPosition::First))),
-      ("built".into(), word(WordKind::Plain, false, Some(CompoundPosition::Inner))),
-      ("as".into(), word(WordKind::Preposition { case_as_word: true }, false, Some(CompoundPosition::Last))),
+      ("configuration".into(), word(WordKind::Plain, Some(SegmentStart::Title), Some(CompoundPosition::First))),
+      ("as".into(), word(WordKind::Preposition { case_as_word: true }, None, Some(CompoundPosition::Inner))),
+      ("code".into(), word(WordKind::Plain, None, Some(CompoundPosition::Last))),
+      ("next".into(), word(WordKind::Plain, None, None)),
+      ("as".into(), word(WordKind::Preposition { case_as_word: true }, Some(SegmentStart::Punctuation(':')), Some(CompoundPosition::First))),
+      ("built".into(), word(WordKind::Plain, None, Some(CompoundPosition::Last))),
+      ("word".into(), word(WordKind::Plain, None, Some(CompoundPosition::First))),
+      ("built".into(), word(WordKind::Plain, None, Some(CompoundPosition::Inner))),
+      ("as".into(), word(WordKind::Preposition { case_as_word: true }, None, Some(CompoundPosition::Last))),
     ]);
   }
 
@@ -911,7 +877,7 @@ mod tests {
     let characters: Vec<char> = "\u{1f600} <i>Inside</i>: Next. Final".chars().collect();
     let tokens = tokenize_title(&characters, true);
     let words: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| (token.start, token.end, token.kind.casing_word_kind(), token.kind.segment_start())).collect();
-    assert_eq!(words, vec![(5, 11, Some(WordKind::Plain), true), (17, 21, Some(WordKind::Plain), true), (23, 28, Some(WordKind::Plain), true),]);
+    assert_eq!(words, vec![(5, 11, Some(WordKind::Plain), Some(SegmentStart::Title)), (17, 21, Some(WordKind::Plain), Some(SegmentStart::Punctuation(':'))), (23, 28, Some(WordKind::Plain), Some(SegmentStart::Punctuation('.'))),]);
   }
 
   #[test]
@@ -927,27 +893,40 @@ mod tests {
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
         let segment_starts: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| token.kind.segment_start()).collect();
-        assert_eq!(segment_starts, [true, true, false], "{source}");
+        assert_eq!(segment_starts, [Some(SegmentStart::Title), Some(SegmentStart::Punctuation(punctuation.chars().next().unwrap())), None], "{source}");
       }
     }
     for source in ["the?\" in practice", "the? \"in practice"] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
       let word_start = tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start();
-      assert!(word_start, "{source}");
+      assert_eq!(word_start, Some(SegmentStart::Punctuation('?')), "{source}");
     }
     let characters: Vec<_> = "https://example.org/a:b after".chars().collect();
     let tokens = tokenize_title(&characters, false);
     assert_eq!(tokens[0].kind, TokenKind::Website);
-    assert!(!tokens.iter().find(|token| token.text(&characters) == "after").unwrap().kind.segment_start());
+    assert_eq!(tokens.iter().find(|token| token.text(&characters) == "after").unwrap().kind.segment_start(), None);
     let characters: Vec<_> = "the.in practice".chars().collect();
     let tokens = tokenize_title(&characters, false);
     assert_eq!((tokens[0].text(&characters).as_str(), tokens[0].kind), ("the.in", TokenKind::Domain));
     for source in ["one,in practice", "one, in practice"] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
-      assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start(), "{source}");
+      assert_eq!(tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start(), None, "{source}");
     }
+  }
+
+  #[test]
+  /// Initial punctuation preserves the title boundary, while a leading number consumes it.
+  fn title_boundary_precedes_punctuation_and_is_consumed() {
+    let characters: Vec<_> = ": First 2nd. Next".chars().collect();
+    let tokens = tokenize_title(&characters, false);
+    assert_eq!(tokens.iter().find(|token| token.text(&characters) == "First").unwrap().kind.segment_start(), Some(SegmentStart::Title));
+    assert_eq!(tokens.iter().find(|token| token.text(&characters) == "Next").unwrap().kind.segment_start(), Some(SegmentStart::Punctuation('.')));
+
+    let characters: Vec<_> = "2 First".chars().collect();
+    let tokens = tokenize_title(&characters, false);
+    assert_eq!(tokens.iter().find(|token| token.text(&characters) == "First").unwrap().kind.segment_start(), None);
   }
 
   #[test]
@@ -958,7 +937,7 @@ mod tests {
         let source = format!("examples {abbreviation}{separator}in practice");
         let characters: Vec<_> = source.chars().collect();
         let tokens = tokenize_title(&characters, false);
-        assert!(!tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start(), "{source}");
+        assert_eq!(tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start(), None, "{source}");
       }
     }
   }
