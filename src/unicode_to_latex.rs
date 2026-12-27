@@ -313,8 +313,8 @@ fn needs_creator_bracing(text: &str) -> bool {
 
 /// Replace internal NUL markers after LaTeX fragments have been joined.
 ///
-/// Returns the sanitized string with markers removed. Before whitespace, a
-/// marker becomes `{}` so TeX keeps the space. Before an ASCII letter or digit,
+/// Removes carriage returns, replaces paragraph separators with line feeds, and removes markers.
+/// Before whitespace, a marker becomes `{}` so TeX keeps the space. Before an ASCII letter or digit,
 /// it becomes a space so that character cannot extend the preceding control
 /// word. Other markers are removed because the next character already ends the
 /// control word. A NUL marker is used instead of `{}` because an empty group
@@ -322,6 +322,10 @@ fn needs_creator_bracing(text: &str) -> bool {
 #[wasm_bindgen]
 pub fn replace_control_sequence_spacers(latex: &str) -> String {
   let latex = crate::sanitize(latex);
+  // Without markers there is nothing to replace, but the input still needs sanitizing.
+  if !latex.contains('\0') {
+    return latex;
+  }
   static BEFORE_WHITESPACE: OnceLock<Regex> = OnceLock::new();
   static BEFORE_ASCII_LETTER: OnceLock<Regex> = OnceLock::new();
   static REMAINING: OnceLock<Regex> = OnceLock::new();
@@ -1672,6 +1676,8 @@ mod tests {
     assert_eq!(replace_control_sequence_spacers("\\leqslant\01"), "\\leqslant 1");
     assert_eq!(replace_control_sequence_spacers("\\leqslant\0x"), "\\leqslant x");
     assert_eq!(replace_control_sequence_spacers("a\r\nb\rc"), "a\nbc");
+    assert_eq!(replace_control_sequence_spacers("café\r\u{2029}next"), "café\nnext");
+    assert_eq!(replace_control_sequence_spacers("\\cmd\0\r\u{2029}next"), "\\cmd{}\nnext");
   }
 
   /// Select automatic and explicit spacer flags by mode, including inside script runs.

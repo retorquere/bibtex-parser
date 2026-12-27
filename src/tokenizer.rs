@@ -31,7 +31,7 @@ fn markup(source: &str) -> Option<&str> {
 /// The suffix must contain at least one dot and digits on both sides. A longer word does not match.
 fn version(source: &str) -> Option<&str> {
   static VERSION: OnceLock<Regex> = OnceLock::new();
-  VERSION.get_or_init(|| Regex::new(r"^v?[0-9]+(?:\.[0-9]+)+\b").expect("version pattern is valid")).find(source).map(|matched| matched.as_str())
+  VERSION.get_or_init(|| Regex::new(r"^v?[0-9]+(?:\.[0-9]+)+[a-z]*\b").expect("version pattern is valid")).find(source).map(|matched| matched.as_str())
 }
 
 /// Return an ASCII integer and lowercase ordinal suffix, if the suffix ends at a word boundary.
@@ -522,6 +522,14 @@ fn is_unicode_letter(character: char) -> bool {
 /// Return whether `character` is whitespace used to separate tokens or define casing boundaries.
 pub(crate) fn is_case_whitespace(character: char) -> bool {
   matches!(character, ' ' | '\t' | '\n' | '\u{00a0}')
+}
+
+/// Return whether `character` belongs to a Unicode punctuation category.
+pub(crate) fn is_punctuation(character: char) -> bool {
+  matches!(
+    get_general_category(character),
+    GeneralCategory::ConnectorPunctuation | GeneralCategory::DashPunctuation | GeneralCategory::OpenPunctuation | GeneralCategory::ClosePunctuation | GeneralCategory::InitialPunctuation | GeneralCategory::FinalPunctuation | GeneralCategory::OtherPunctuation
+  )
 }
 
 /// Return a URL prefix with a dotted host whose labels each contain a Unicode letter.

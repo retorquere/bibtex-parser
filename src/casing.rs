@@ -20,9 +20,10 @@
 //! adds no protection markup. Final rendering changes protected markers to `<span
 //! class="nocase">` so later casers can leave the text alone.
 
-use crate::tokenizer::{CompoundPosition, SegmentStart, TitleToken, TokenKind, WordKind, hyphenated_run, is_case_whitespace, token_text, tokenize_title};
+use crate::tokenizer::{CompoundPosition, SegmentStart, TitleToken, TokenKind, WordKind, hyphenated_run, is_case_whitespace, is_punctuation, token_text, tokenize_title};
 use regex::Regex;
 use std::sync::LazyLock;
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// Choose when title rendering marks text that later casers must leave unchanged.
 ///
@@ -348,6 +349,16 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
   restore_markup(&visible_restored, &view.markup, &edits)
 }
 
+/// Return whether punctuation permits title casing to continue after it.
+fn permits_title_case_after(character: char) -> bool {
+  matches!(get_general_category(character), GeneralCategory::OpenPunctuation | GeneralCategory::InitialPunctuation | GeneralCategory::FinalPunctuation) || matches!(character, '-' | '–' | '/' | '"' | '`' | '\'') // '_' | ':'  ) 
+}
+
+/// Return whether `character` is a Unicode opening delimiter.
+fn is_opening_punctuation(character: char) -> bool {
+  get_general_category(character) == GeneralCategory::OpenPunctuation
+}
+
 /// Apply English title casing to visible text without changing markup or protected text.
 ///
 /// Initials of the title and segments following terminal punctuation and whitespace are capitalized,
@@ -368,6 +379,14 @@ pub(crate) fn title_case(text: &str) -> String {
   for token in &tokens {
     if !token.kind.is_word() {
       continue;
+    }
+    // Opening delimiters only allow capitalization at the title start or after whitespace.
+    if let Some(punctuation_index) = token.start.checked_sub(1) {
+      let preceding = view.characters[punctuation_index];
+      let opening_at_boundary = punctuation_index == 0 || view.characters[punctuation_index - 1].is_whitespace();
+      if is_punctuation(preceding) && (!permits_title_case_after(preceding) || (is_opening_punctuation(preceding) && !opening_at_boundary)) {
+        continue;
+      }
     }
     let original = token.text(&view.characters);
     // Keep prepositions inside a hyphenated run in their source case.
@@ -830,6 +849,14 @@ mod html_protection_tests {
   #[test]
   fn title_case_keeps_markup_after_uppercase_expansion() {
     assert_eq!(title_case("ß<i>eta"), "SS<i>eta");
+  }
+
+  /// Allow opening delimiters to start words only at title/segment boundaries.
+  #[test]
+  fn title_case_respects_opening_punctuation_boundaries() {
+    for (source, expected) in [("(word result", "(Word Result"), ("a (word result", "A (Word Result"), ("a(word result", "A(word Result"), ("a.(word result", "A.(word Result")] {
+      assert_eq!(title_case(source), expected, "{source}");
+    }
   }
 }
 

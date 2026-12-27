@@ -139,6 +139,22 @@ mod tex_mapping_key;
 include!("../shared/unicode_mapping.rs");
 const UNICODE_TABLES_COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unicode_tables.deflate"));
 static DECODED_UNICODE_MAPPINGS: LazyLock<HashMap<String, UnicodeMapping>> = LazyLock::new(decode_unicode_mappings);
+/// Mark the first UTF-8 byte of each text mapping of up to three characters.
+///
+/// The byte check can give false positives, but it must not miss a possible mapping.
+/// Build the table once from the same mappings used by `render_text`.
+static TEXT_MAPPING_PREFIXES: LazyLock<[bool; 256]> = LazyLock::new(|| {
+  let mut prefixes = [false; 256];
+  for (key, mapping) in DECODED_UNICODE_MAPPINGS.iter() {
+    if mapping.text.is_some()
+      && key.chars().count() <= 3
+      && let Some(&first) = key.as_bytes().first()
+    {
+      prefixes[first as usize] = true;
+    }
+  }
+  prefixes
+});
 
 /// Parser state for one TeX fragment.
 struct Parser {
@@ -1027,17 +1043,27 @@ impl LibraryRenderer {
   }
 }
 
-/// Merge adjacent equal formatting and case-protection spans until the result is stable.
-/// Whitespace between equal wrappers is retained inside the merged span.
+/// Merge adjacent spans with the same formatting or case protection.
+///
+/// Keep the whitespace between merged spans. Repeat until no more spans can be merged,
+/// because merging one kind of span can bring another pair together.
 pub(crate) fn collapse_markup(text: &str) -> String {
   let mut output = text.to_string();
-  // Merging protection can expose adjacent formatting, and vice versa, so repeat all wrappers.
   loop {
-    let collapsed = MARKUP_WRAPPERS.iter().zip(MARKUP_PAIR_PATTERNS.iter()).fold(output.clone(), |text, (_, pattern)| collapse_markup_pairs(&text, pattern));
-    if collapsed == output {
+    let mut changed = false;
+    for (index, (open, close)) in MARKUP_WRAPPERS.iter().enumerate() {
+      // Tags can merge only if a closing tag comes before a matching opening tag.
+      // Skip the regular expression when that is impossible. It still checks that only
+      // whitespace separates the tags.
+      if output.find(close).is_some_and(|start| output[start + close.len()..].contains(open)) {
+        let collapsed = collapse_markup_pairs(&output, &MARKUP_PAIR_PATTERNS[index]);
+        changed |= collapsed != output;
+        output = collapsed;
+      }
+    }
+    if !changed {
       break;
     }
-    output = collapsed;
   }
   output
 }
@@ -1084,6 +1110,14 @@ mod markup_collapse_tests {
   #[test]
   fn repeats_until_markup_is_stable() {
     assert_eq!(collapse_markup("<b><i>a</i></b><b><i>b</i></b>"), "<b><i>ab</i></b>");
+  }
+
+  /// Check that text stays unchanged when its tags cannot be merged.
+  #[test]
+  fn leaves_non_mergeable_markup_unchanged() {
+    for text in ["plain text", "<i>one</i>", "<i>one</i> text <i>two</i>", "</i><b>text</b><i>"] {
+      assert_eq!(collapse_markup(text), text);
+    }
   }
 }
 
@@ -1224,24 +1258,46 @@ impl LibraryRenderer {
   }
 }
 
-/// Convert mapped text sequences with the generated Unicode-to-LaTeX map.
+/// Replace text sequences using the generated text mappings.
 ///
-/// `text` is one parsed text node. Math mode and `verbatim` return it unchanged. Otherwise, use
-/// the longest mapping of up to three characters at each position, or copy one unmapped character.
+/// `text` is one parsed text node. Leave it unchanged in math mode or when `verbatim` is set.
+/// Otherwise, replace the longest match of up to three characters at each position. Copy
+/// characters that have no match.
 fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
   if verbatim || mode == RenderMode::Math {
     return text.to_string();
   }
 
-  let characters: Vec<char> = text.chars().collect();
-  let mut output = String::new();
+  // Looking up a key can remove braces around a command argument. That needs more than
+  // three characters, so it cannot change any key considered here.
+  let prefixes = &*TEXT_MAPPING_PREFIXES;
+  // No byte can start a mapping, so the whole text can be returned unchanged.
+  if !text.bytes().any(|byte| prefixes[byte as usize]) {
+    return text.to_string();
+  }
+
+  let mut output = String::with_capacity(text.len());
   let mut position = 0;
-  while position < characters.len() {
+  while position < text.len() {
+    let character = text[position..].chars().next().expect("position is a character boundary");
+    // If this byte cannot start a mapping, copy the character without a table lookup.
+    if !prefixes[text.as_bytes()[position] as usize] {
+      output.push(character);
+      position += character.len_utf8();
+      continue;
+    }
+
+    // Record character boundaries as byte offsets so each slice remains valid UTF-8.
+    let mut ends = [text.len(); 3];
+    let mut count = 0;
+    for (offset, character) in text[position..].char_indices().take(3) {
+      ends[count] = position + offset + character.len_utf8();
+      count += 1;
+    }
+    // Try the longest slice first so shorter matches do not hide longer ones.
     let mut replacement = None;
-    for width in (1..=3).rev() {
-      let end = (position + width).min(characters.len());
-      let key: String = characters[position..end].iter().collect();
-      if let Some(mapping) = unicode_mapping(&key)
+    for &end in ends[..count].iter().rev() {
+      if let Some(mapping) = unicode_mapping(&text[position..end])
         && let Some(mapped) = mapping.text.as_deref()
       {
         replacement = Some((end, mapped));
@@ -1252,11 +1308,56 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
       output.push_str(mapped);
       position = end;
     } else {
-      output.push(characters[position]);
-      position += 1;
+      output.push(character);
+      position += character.len_utf8();
     }
   }
   output
+}
+
+#[cfg(test)]
+mod render_text_tests {
+  use super::{DECODED_UNICODE_MAPPINGS, RenderMode, render_text, unicode_mapping};
+
+  /// Check the fast lookup against the original behavior for every short mapping.
+  #[test]
+  fn preserves_longest_matches_and_unicode_boundaries() {
+    /// Render text by checking each possible match length, for comparison with the fast lookup.
+    fn reference(text: &str) -> String {
+      let characters: Vec<char> = text.chars().collect();
+      let mut output = String::new();
+      let mut position = 0;
+      while position < characters.len() {
+        let mut replacement = None;
+        for width in (1..=3).rev() {
+          let end = (position + width).min(characters.len());
+          let key: String = characters[position..end].iter().collect();
+          if let Some(mapped) = unicode_mapping(&key).and_then(|mapping| mapping.text.as_deref()) {
+            replacement = Some((end, mapped));
+            break;
+          }
+        }
+        if let Some((end, mapped)) = replacement {
+          output.push_str(mapped);
+          position = end;
+        } else {
+          output.push(characters[position]);
+          position += 1;
+        }
+      }
+      output
+    }
+
+    for key in DECODED_UNICODE_MAPPINGS.keys().filter(|key| key.chars().count() <= 3) {
+      for text in [key.clone(), format!("é{key}---~🦀")] {
+        assert_eq!(render_text(&text, RenderMode::Text, false), reference(&text), "{text:?}");
+      }
+    }
+    let text = "--- -- '' `` << >> ~ café 🦀";
+    assert_eq!(render_text(text, RenderMode::Text, false), "— – ” “ « » \u{a0} café 🦀");
+    assert_eq!(render_text(text, RenderMode::Math, false), text);
+    assert_eq!(render_text(text, RenderMode::Text, true), text);
+  }
 }
 
 impl LibraryRenderer {
