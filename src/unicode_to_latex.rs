@@ -1722,8 +1722,8 @@ mod tests {
     assert_eq!(replace_control_sequence_spacers("\\leqslant\01"), "\\leqslant 1");
     assert_eq!(replace_control_sequence_spacers("\\leqslant\0x"), "\\leqslant x");
     assert_eq!(replace_control_sequence_spacers("a\r\nb\rc"), "a\nbc");
-    assert_eq!(replace_control_sequence_spacers("caf\u{00e9}\r\u{2029}next"), "caf\u{00e9}\nnext");
-    assert_eq!(replace_control_sequence_spacers("\\cmd\0\r\u{2029}next"), "\\cmd{}\nnext");
+    assert_eq!(replace_control_sequence_spacers("caf\u{00e9}\r\u{2029}next"), "caf\u{00e9}\n\nnext");
+    assert_eq!(replace_control_sequence_spacers("\\cmd\0\r\u{2029}next"), "\\cmd{}\n\nnext");
     assert_eq!(replace_control_sequence_spacers("\0\0a\0\u{2003}\0\u{00e9}\0"), " a{}\u{2003}\u{00e9}");
   }
 

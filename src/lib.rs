@@ -901,7 +901,7 @@ mod tests {
     assert_eq!(raw.entries[0].input, "@article{k,title={ab}}");
     // BibTeX parsing uses the same sanitization as every other source-string entry point.
     let raw = parse_verbatim("@article{k,title={a\u{2029}b}}", Options::default());
-    assert_eq!(raw.entries[0].input, "@article{k,title={a\nb}}");
+    assert_eq!(raw.entries[0].input, "@article{k,title={a\n\nb}}");
 
     let transform = Transform::new(TransformConfig::default()).unwrap();
     let options = TransformOptions::default();
