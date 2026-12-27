@@ -5,23 +5,26 @@ use std::{
   path::{Path, PathBuf},
 };
 
+#[path = "shared/canonical_order.rs"]
+mod canonical_order;
+#[path = "shared/combining_mode.rs"]
+mod combining_mode;
 #[path = "build/crossref.rs"]
 mod crossref_generator;
+#[path = "shared/tex_mapping_key.rs"]
+mod tex_mapping_key;
 #[path = "build/unicode_mapping_generator.rs"]
 mod unicode_mapping_generator;
 #[path = "shared/unicode_mapping.rs"]
 mod unicode_tables;
-#[path = "shared/tex_mapping_key.rs"]
-mod tex_mapping_key;
-#[path = "shared/combining_mode.rs"]
-mod combining_mode;
 #[path = "build/unicode_to_latex.rs"]
 mod unicode_to_latex_generator;
-#[path = "shared/canonical_order.rs"]
-mod canonical_order;
 use unicode_tables::UnicodeMapping;
 
-/// Regenerate parser data before embedding it alongside the Unicode tables.
+/// Regenerate build-time data and write the files that the crate embeds.
+///
+/// Cargo supplies the manifest and output directories. Missing required inputs,
+/// invalid source data, or failed writes stop the build with an error.
 fn main() {
   let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo provides CARGO_MANIFEST_DIR"));
 
@@ -69,7 +72,10 @@ struct ParserDataSource {
   default_english: Vec<String>,
 }
 
-/// Serialize validated parser data into a compact build artifact for one-time runtime decoding.
+/// Read generated cross-reference and English data, then write one compressed artifact.
+///
+/// The JSON files must exist and match their expected shapes. Read, decode,
+/// encode, and write failures stop the build with a message naming the failure.
 fn generate_parser_data(manifest: &Path) {
   let gen_dir = manifest.join("gen/crossref");
   let fields_path = gen_dir.join("fields.json");
@@ -88,7 +94,7 @@ fn generate_parser_data(manifest: &Path) {
   fs::write(output, compressed).expect("generated parser data is writable");
 }
 
-/// Upstream values are either shared between modes or explicitly mode-specific.
+/// A source mapping shared by both modes or supplied separately for each mode.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum SourceMapping {
@@ -96,17 +102,17 @@ enum SourceMapping {
   Modes { text: Option<String>, math: Option<String> },
 }
 
-/// Only the upstream control-sequence-to-combining-mark map is needed for rendering.
+/// The combining table's TeX-control-sequence to Unicode-mark map.
 #[derive(Deserialize)]
 struct Combining {
   tounicode: BTreeMap<String, String>,
 }
 
-/// Generate and compress a sorted list of normalized Unicode mappings.
+/// Normalize source keys and write the compressed runtime lookup table.
 ///
-/// Conflicting equivalent spellings fail the build; the exported JSON table remains unchanged.
-/// Sorted entries improve compression; the runtime constructs the lookup map once.
-/// Absent modes and empty strings retain their distinct meanings.
+/// The source JSON tables are not changed. Equivalent keys must have identical
+/// mode values or the build fails. Missing modes remain distinct from empty
+/// strings, and final entries are sorted for stable output.
 fn generate_unicode_mappings(tables: &[(&str, serde_json::Value)]) {
   let table = |name| tables.iter().find(|(key, _)| *key == name).expect("required Unicode table is generated").1.clone();
   let latex: BTreeMap<String, SourceMapping> = serde_json::from_value(table("latex2unicode")).expect("latex2unicode contains shared or mode-specific mappings");
@@ -122,8 +128,7 @@ fn generate_unicode_mappings(tables: &[(&str, serde_json::Value)]) {
     if let Some(existing) = mappings.get(&normalized) {
       let existing: &UnicodeMapping = existing;
       assert!(existing.text == text && existing.math == math, "conflicting Unicode mappings for normalized key {normalized:?}: {key:?}");
-    }
-    else {
+    } else {
       mappings.insert(normalized, UnicodeMapping { text, math, combining: None });
     }
   }

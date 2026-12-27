@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 
-/// Normalize a TeX mapping key by unbracing single control-sequence arguments.
+/// Remove braces around single control-sequence arguments in a TeX mapping key.
 ///
-/// Literal and multi-token groups remain intact, as do groups followed by significant
-/// whitespace. A separator prevents an unbraced control word from absorbing a following letter.
+/// Return a borrowed string when it needs no change. Keep literal groups, multi-token groups,
+/// and groups followed by whitespace intact. Add a separator when needed so an unbraced control
+/// word does not absorb the next letter.
 pub(crate) fn normalize_tex_mapping_key(source: &str) -> Cow<'_, str> {
   if !source.contains("{\\") {
     return Cow::Borrowed(source);

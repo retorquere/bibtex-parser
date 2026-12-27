@@ -1,43 +1,33 @@
-//! Apply title and sentence casing to rendered text while preserving markup and protected spans.
+//! Change the capitalization of rendered titles without changing their markup or protected text.
 //!
-//! Both casers extract minimal HTML tags, retaining their original text and positions. This gives
-//! tokenization continuous visible text even when markup occurs inside a word. They also locate
-//! protected elements in the input and map their contents to visible character ranges.
+//! The casers remove supported HTML tags while they process visible text. They remember each
+//! tag's position, so a tag inside a word does not split that word and can be restored afterward.
+//! Protected text is also tracked by its position in the visible text.
 //!
-//! When guessing is enabled and the visible title is neither all uppercase nor all lowercase,
-//! sentence casing removes protected ranges, retaining one space for each range containing
-//! whitespace. It tokenizes the result and counts eligible lowercase-shaped and other words.
-//! At least one lowercase-shaped word is required; if those words equal or outnumber the others,
-//! the original title is returned unchanged. Sentence casing locates quoted ranges after this
-//! decision, so quoted text participates in guessing even when quoted-text preservation is enabled.
+//! Sentence casing can first check whether a title already looks sentence-cased. It ignores
+//! protected text for this check, but keeps a space if that text contains whitespace. If at least
+//! one eligible word is lowercase-shaped and lowercase-shaped words are at least as common as
+//! other eligible words, the caser returns the original title unchanged. Quoted text is found
+//! after this check, so it still affects the check even when quoted text will later be preserved.
 //!
-//! The visible text is tokenized into words and other title elements. Whole-title and token
-//! properties determine which words to case and how, producing nonoverlapping edits. Each edit
-//! maps original character boundaries to replacement boundaries, accounting for Unicode casing
-//! that expands a character. After applying the edits, the casers restore protected source text
-//! and reinsert the original tags at their translated positions.
+//! The caser then tokenizes visible text and changes whole words. It records how each source
+//! character boundary moves, because some Unicode case changes produce more than one character.
+//! It uses those positions to restore protected text and the original tags.
 //!
-//! In the English-title pipeline, the renderer supplies `<x-case-pending>` around text whose
-//! capitalization must be kept, including eligible brace groups and inline math. The caser sees
-//! only these markers, not the source syntax. After casing, `sentence_case_title` restores the
-//! original text and replaces the pending tags with `<x-case-protected>` tags in strict mode,
-//! never in off mode, and in as-needed mode if the transformed text differs or a token or
-//! hyphenated run has lowercase-shaped letters without uppercase/titlecase letters. Otherwise,
-//! it removes the pending tags without replacing them. Other tokens are checked as literal text
-//! rather than by case shape.
-//!
-//! Final rendering converts `<x-case-protected>` to `<span class="nocase">`, signaling to
-//! consumers that apply casing after this library returns the title to leave that text unchanged.
+//! The renderer marks some source groups with `<x-case-pending>`. Sentence casing restores each
+//! marked group's original spelling. Strict mode adds protection markup around every group.
+//! As-needed mode adds it only if casing changed the group or its words need protection. Off mode
+//! adds no protection markup. Final rendering changes protected markers to `<span
+//! class="nocase">` so later casers can leave the text alone.
 
-use crate::tokenizer::{CompoundPosition, SegmentStart, TitleToken, TokenKind, WordKind, hyphenated_run, is_case_whitespace, tokenize_title, token_text};
+use crate::tokenizer::{CompoundPosition, SegmentStart, TitleToken, TokenKind, WordKind, hyphenated_run, is_case_whitespace, token_text, tokenize_title};
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// Case-protection settings for title rendering.
+/// Choose when title rendering marks text that later casers must leave unchanged.
 ///
-/// `as-needed` protects marked groups when sentence casing changes their text or their words have
-/// lowercase-shaped forms. `strict` protects every marked group and preserves its source spelling.
-/// `off` preserves marked-group spelling without adding protection markup.
+/// `AsNeeded` marks a group if casing changes it or its words need protection. `Strict` marks
+/// every group. `Off` keeps each group's original spelling but adds no protection markup.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum CaseProtection {
@@ -48,20 +38,17 @@ pub(crate) enum CaseProtection {
 }
 
 impl CaseProtection {
-  /// Whether title rendering may emit case-preserving spans.
+  /// Return whether this setting allows protection markup.
   pub(crate) fn enabled(self) -> bool {
     !matches!(self, Self::Off)
   }
 }
 
-/// Detect whether rendered title text contains a token that needs case protection.
+/// Return whether any visible word needs protection from later casing.
 ///
-/// Inline markup is replaced by word joiners before tokenization, so formatting tags don't split
-/// a word or create a casing boundary. Tokens are checked individually, except complete
-/// hyphenated runs, which are checked as one unit. A unit needs protection when its casing shape
-/// contains at least one lowercase-like letter (`x`) and no uppercase/titlecase letter (`X`);
-/// numbers and uncased characters do not affect that test. `Other` tokens use their literal text
-/// because their token shape is not a x/X letter-casing summary.
+/// Tags do not split words. A complete hyphenated word is checked as one unit. A word needs
+/// protection when it has a lowercase letter and no uppercase or titlecase letter. Numbers and
+/// uncased characters do not affect this check. Other tokens are checked by their literal text.
 pub(crate) fn needs_case_protection(text: &str) -> bool {
   let mut characters: Vec<char> = text.chars().collect();
   for tag in strip_markup(text).markup {
@@ -84,21 +71,21 @@ pub(crate) fn needs_case_protection(text: &str) -> bool {
   false
 }
 
-/// A removed tag and its positions in both the source and markup-free visible text.
+/// Store a removed tag and its source and visible-text positions.
 struct InlineMarkup {
   source_start: usize,
   position: usize,
   text: String,
 }
 
-/// The tokenizable text plus maps needed to restore source ranges and tags later.
+/// Store visible text and the positions needed to restore removed tags and source ranges.
 struct MarkupView {
   characters: Vec<char>,
   markup: Vec<InlineMarkup>,
   source_to_visible: Vec<usize>,
 }
 
-/// One token replacement and a map from each old character boundary to its new position.
+/// Store one token replacement and where each old character boundary moves.
 struct CasingEdit {
   start: usize,
   end: usize,
@@ -106,7 +93,7 @@ struct CasingEdit {
   boundaries: Vec<usize>,
 }
 
-/// Extract complete minimal HTML markup ranges as Unicode-scalar offsets.
+/// Return complete supported tag ranges as character offsets.
 fn markup_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
   use crate::html5parser::{ParseOptions, TokenKind};
 
@@ -129,10 +116,10 @@ fn markup_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
   ranges
 }
 
-/// Remove rendered tags without losing where they occurred between visible characters.
+/// Remove supported tags while recording where each tag occurred in visible text.
 ///
-/// `source_to_visible` maps every source character boundary, including boundaries inside a tag,
-/// to a visible-text character boundary. Tags at the same visible position retain source order.
+/// The map includes boundaries inside tags. If tags share a visible position, their source order
+/// is retained.
 fn strip_markup(text: &str) -> MarkupView {
   let source: Vec<char> = text.chars().collect();
   let mut characters = Vec::with_capacity(source.len());
@@ -152,8 +139,7 @@ fn strip_markup(text: &str) -> MarkupView {
       source_to_visible[position..=end].fill(characters.len());
       position = end;
       source_to_visible[position] = characters.len();
-    }
-    else {
+    } else {
       // Ordinary characters survive unchanged and advance the visible coordinate by one.
       source_to_visible[position] = characters.len();
       characters.push(source[position]);
@@ -164,17 +150,12 @@ fn strip_markup(text: &str) -> MarkupView {
   MarkupView { characters, markup, source_to_visible }
 }
 
-/// Keep track of where to put markup and protected text after changing a word's case.
+/// Map each source boundary to its position after a Unicode case change.
 ///
-/// The caser removes tags while processing whole words, then puts them back. Changing case can
-/// change the number of Unicode characters: lowercasing `İ` produces `i` plus a combining dot.
-/// For example, `İ<i>X</i>` becomes `i̇<i>x</i>`; the tag must go after the dot, not before it.
-/// The returned offsets also locate the start and end of protected text.
-///
-/// Each entry maps a boundary in the source word to a character offset in the replacement. For
-/// `İX` lowercased to `i` plus a combining dot and `x`, the source boundaries `[0, 1, 2]` map to
-/// `[0, 2, 3]`. Each input character is either copied or replaced by its Unicode lowercase or
-/// uppercase form; other replacements violate the caller contract.
+/// Some case changes expand a character. For example, lowercasing `İ` produces `i` and a
+/// combining dot. This map keeps tags and protected text at the correct positions after such a
+/// change. Each source character must be copied or replaced by its Unicode lowercase or uppercase
+/// form.
 fn replacement_boundaries(source: &[char], replacement: &str) -> Vec<usize> {
   let replacement: Vec<char> = replacement.chars().collect();
   let mut boundaries = vec![0; source.len() + 1];
@@ -185,14 +166,11 @@ fn replacement_boundaries(source: &[char], replacement: &str) -> Vec<usize> {
     // Check unchanged, lowercase, then uppercase forms in order; uppercase can expand, as with ß -> SS.
     let output_length = if replacement[output..].starts_with(std::slice::from_ref(character)) {
       1
-    }
-    else if replacement[output..].starts_with(&lowercase) {
+    } else if replacement[output..].starts_with(&lowercase) {
       lowercase.len()
-    }
-    else if replacement[output..].starts_with(&uppercase) {
+    } else if replacement[output..].starts_with(&uppercase) {
       uppercase.len()
-    }
-    else {
+    } else {
       unreachable!("replacement must copy each input character or use its Unicode lowercase/uppercase form")
     };
     output += output_length;
@@ -201,7 +179,7 @@ fn replacement_boundaries(source: &[char], replacement: &str) -> Vec<usize> {
   boundaries
 }
 
-/// Translate one visible-source boundary through prior edits and the map of any containing edit.
+/// Return a source boundary's new position after applying the edits.
 fn output_boundary(position: usize, edits: &[CasingEdit]) -> usize {
   let mut delta = 0isize;
   for edit in edits {
@@ -220,17 +198,20 @@ fn output_boundary(position: usize, edits: &[CasingEdit]) -> usize {
   (position as isize + delta) as usize
 }
 
-/// Restore original protected spans over cased text using token-edit boundary maps.
-/// Overlapping ranges are merged, then applied right-to-left so replacements cannot shift later offsets.
+/// Restore the original text in protected ranges after casing.
+///
+/// Merge overlapping ranges and replace them from right to left. This order keeps earlier
+/// positions valid while the output changes.
 fn restore_preserved_ranges(source: &[char], cased: &str, ranges: &[std::ops::Range<usize>], edits: &[CasingEdit]) -> String {
   let mut sorted = ranges.to_vec();
   sorted.sort_by_key(|range| (range.start, range.end));
   let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
   for range in sorted {
-    if let Some(previous) = merged.last_mut() && range.start <= previous.end {
+    if let Some(previous) = merged.last_mut()
+      && range.start <= previous.end
+    {
       previous.end = previous.end.max(range.end);
-    }
-    else {
+    } else {
       merged.push(range);
     }
   }
@@ -244,7 +225,7 @@ fn restore_preserved_ranges(source: &[char], cased: &str, ranges: &[std::ops::Ra
   output.into_iter().collect()
 }
 
-/// Reinsert tags after casing, preserving source order when several tags share one visible boundary.
+/// Reinsert tags at their updated positions, keeping source order for tags at the same position.
 fn restore_markup(text: &str, markup: &[InlineMarkup], edits: &[CasingEdit]) -> String {
   let characters: Vec<char> = text.chars().collect();
   let mut insertions: Vec<_> = markup.iter().map(|tag| (output_boundary(tag.position, edits), tag.source_start, &tag.text)).collect();
@@ -261,7 +242,7 @@ fn restore_markup(text: &str, markup: &[InlineMarkup], edits: &[CasingEdit]) -> 
   output
 }
 
-/// Apply token edits in source order; the tokenizer guarantees that their ranges do not overlap.
+/// Apply nonoverlapping token edits in source order.
 fn apply_casing_edits(characters: &[char], edits: &[CasingEdit]) -> String {
   let mut output = String::new();
   let mut cursor = 0;
@@ -274,27 +255,19 @@ fn apply_casing_edits(characters: &[char], edits: &[CasingEdit]) -> String {
   output
 }
 
-/// Sentence-case visible text without allowing tags to split words.
+/// Sentence-case visible text while keeping tags and protected text in place.
 ///
-/// Algorithm:
-/// 1. Remove tags, recording each one at its position in the visible text.
-/// 2. Measure all-caps/guess state and map protected or quoted source ranges into visible offsets.
-/// 3. Tokenize the continuous visible text; make casing edits to whole words, treating hyphenated
-///    runs as one unit.
-/// 4. Apply edits, map old character boundaries through replacements, and restore protected and
-///    quoted source ranges.
-/// 5. Reinsert each tag at its translated position.
-///
-/// Sentence segments begin at the title start or after a period followed by whitespace; other
-/// punctuation does not create a sentence boundary.
-///
-/// Tokenizer and sentence-case tests cover casing, markup placement, and protected ranges.
+/// Tags do not split words. The function changes whole words, treating each hyphenated word as
+/// one unit. It starts a sentence at the title's start or after a period and whitespace; other
+/// punctuation does not start a sentence. When `guess` is true, text that already looks
+/// sentence-cased is returned unchanged. When `preserve_quoted` is true, balanced quoted text
+/// keeps its original spelling. Protected ranges always keep their original text.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn sentence_case_with_options(text: &str, guess: bool, preserve_quoted: bool) -> String {
   sentence_case_with_options_inner(text, guess, preserve_quoted, false)
 }
 
-/// Sentence-case rendered text, optionally honoring root-group markers produced by the TeX renderer.
+/// Sentence-case rendered text, optionally treating renderer markers as protected groups.
 fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bool, internal_case_protection: bool) -> String {
   // Classify the title from visible characters only; markup must not affect all-caps detection.
   let view = strip_markup(text);
@@ -324,20 +297,14 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
     if let Some(run) = hyphenated_run(&tokens, &view.characters, index) {
       let run_tokens = &tokens[run.clone()];
       // Use the combined shape for casing; protected text is restored after all edits.
-      let grouped_shape = run_tokens.iter().map(|token| if token.kind == TokenKind::Other {
-        token_text(token, &view.characters)
-      }
-      else {
-        token.shape.clone()
-      }).collect::<String>();
+      let grouped_shape = run_tokens.iter().map(|token| if token.kind == TokenKind::Other { token_text(token, &view.characters) } else { token.shape.clone() }).collect::<String>();
       // Lowercase-leading compounds already look sentence-cased, so preserve the complete run.
       if !grouped_shape.starts_with('x') {
         let mut rendered = String::new();
         for token in run_tokens {
           if token.kind.is_word() {
             rendered.push_str(&sentence_word(token, &view.characters, all_caps, true));
-          }
-          else {
+          } else {
             rendered.push_str(&token_text(token, &view.characters));
           }
         }
@@ -381,7 +348,7 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
   restore_markup(&visible_restored, &view.markup, &edits)
 }
 
-/// Apply English title casing to visible text while preserving markup and protected spans.
+/// Apply English title casing to visible text without changing markup or protected text.
 ///
 /// Initials of the title and segments following terminal punctuation and whitespace are capitalized,
 /// including small words. Other recognized articles, conjunctions, and prepositions remain
@@ -404,7 +371,14 @@ pub(crate) fn title_case(text: &str) -> String {
     }
     let original = token.text(&view.characters);
     // Keep prepositions inside a hyphenated run in their source case.
-    if matches!(token.kind, TokenKind::Word { kind: WordKind::Preposition { .. }, compound_position: Some(CompoundPosition::Inner), .. }) {
+    if matches!(
+      token.kind,
+      TokenKind::Word {
+        kind: WordKind::Preposition { .. },
+        compound_position: Some(CompoundPosition::Inner),
+        ..
+      }
+    ) {
       continue;
     }
     let rendered = title_case_word(token, &original, token.kind.segment_start().is_some(), all_caps);
@@ -423,10 +397,10 @@ pub(crate) fn title_case(text: &str) -> String {
   restore_markup(&visible_restored, &view.markup, &edits)
 }
 
-/// Check whether a casing shape contains an uppercase character after a lowercase character.
+/// Return whether an uppercase marker follows a lowercase marker.
 ///
 /// # Arguments
-/// * `shape` — Token casing markers, where `x` is lowercase and `X` is uppercase.
+/// `shape` uses `x` for lowercase and `X` for uppercase.
 fn has_inner_capital(shape: &str) -> bool {
   let mut lowercase_seen = false;
   shape.chars().any(|character| {
@@ -436,11 +410,13 @@ fn has_inner_capital(shape: &str) -> bool {
   })
 }
 
-/// Apply whole-title casing, then resolve root-group markers against each group's transformed span.
+/// Sentence-case a title, then decide which marked groups need protection markup.
 ///
 /// The renderer marks eligible AST root groups before casing. Strict mode restores every marked
 /// span; as-needed restores a span when casing changed it or its original words need protection.
-/// Off mode restores the original spelling without adding protection markup.
+/// Off mode restores the original spelling without adding protection markup. `guess` controls
+/// whether already sentence-cased titles are left alone. `preserve_quoted` keeps balanced quoted
+/// text unchanged. `case_protection` selects which marked groups receive protection markup.
 pub(crate) fn sentence_case_title(text: &str, guess: bool, preserve_quoted: bool, case_protection: CaseProtection) -> String {
   let cased = sentence_case_with_options_inner(text, guess, preserve_quoted, true);
   let open = "<x-case-pending>";
@@ -476,19 +452,16 @@ pub(crate) fn sentence_case_title(text: &str, guess: bool, preserve_quoted: bool
       if case_protection == CaseProtection::Off {
         // Off keeps the source spelling without adding protection markup.
         output.push_str(original);
-      }
-      else {
+      } else {
         // Strict and as-needed preserve this group through later consumer casing.
         output.push_str("<x-case-protected>");
         output.push_str(original);
         output.push_str("</x-case-protected>");
       }
-    }
-    else if case_protection == CaseProtection::AsNeeded {
+    } else if case_protection == CaseProtection::AsNeeded {
       // No protection is needed, so retain the source group's spelling.
       output.push_str(original);
-    }
-    else {
+    } else {
       // Defensive fallback: current policies either preserve above or select the as-needed path.
       output.push_str(transformed);
     }
@@ -500,7 +473,7 @@ pub(crate) fn sentence_case_title(text: &str, guess: bool, preserve_quoted: bool
   output
 }
 
-/// Determine whether visible title text already follows sentence-case capitalization.
+/// Return whether visible title text already follows sentence-case capitalization.
 ///
 /// Markup is removed and nocase spans collapse to one space when their contents contain spacing.
 /// Hyphenated runs count as one word. Only leading/whitespace-preceded word tokens longer than one
@@ -516,7 +489,11 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
     let run = hyphenated_run(&tokens, &characters, index).unwrap_or(index..index + 1);
     let token = &tokens[index];
     let shape = tokens[run.clone()].iter().map(|part| if part.kind == TokenKind::Other { token_text(part, &characters) } else { part.shape.clone() }).collect::<String>();
-    let text_length = if run.len() == 1 { token.text_len(&characters) } else { characters[token.start..tokens[run.end - 1].end].iter().map(|character| character.len_utf16()).sum() };
+    let text_length = if run.len() == 1 {
+      token.text_len(&characters)
+    } else {
+      characters[token.start..tokens[run.end - 1].end].iter().map(|character| character.len_utf16()).sum()
+    };
     if !token.kind.is_word() || text_length <= 1 || matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. } | WordKind::Acronym | WordKind::Ordinal)) || (index != 0 && tokens[index - 1].kind != TokenKind::Whitespace) {
       // Guessing counts only leading words longer than one character, excluding special token classes.
       index = run.end;
@@ -525,8 +502,7 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
     if !shape.contains('X') && shape.contains('x') {
       // Lowercase-shaped words support sentence case; uppercase-shaped words count against it.
       sentence_case += 1;
-    }
-    else {
+    } else {
       other_case += 1;
     }
     index = run.end;
@@ -534,7 +510,7 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
   sentence_case > 0 && sentence_case >= other_case
 }
 
-/// Render one word token according to sentence position, subtype, and capitalization shape.
+/// Return a word's sentence-case spelling based on its position and type.
 ///
 /// `token` supplies the source range, shape, and capitalization state; `characters` supplies its
 /// original spelling, `all_caps` controls title-wide uppercase handling, and `in_hyphenated_run`
@@ -594,7 +570,7 @@ fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyp
   text.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// Case one title token, capitalizing segment initials and applying small-word exceptions.
+/// Return a title-cased spelling for one word.
 ///
 /// `token` provides the subtype and case shape; `text` is its original spelling. `segment_start`
 /// marks the first word of a segment. `all_caps` is true when the title has at least one
@@ -625,29 +601,27 @@ fn title_case_word(token: &TitleToken, text: &str, segment_start: bool, all_caps
   capitalize_word(text)
 }
 
-/// Case a tokenizer-classified preposition token, which may contain one word or a multiword phrase
-/// such as `according to`; capitalize its first component at a segment start or compound end.
-/// Tokens start and end with a component; intervening whitespace is preserved exactly.
+/// Case a preposition token, including phrases such as `according to`.
 ///
-/// `text` is the original token. `capitalize_first` marks whether its first component is capitalized.
+/// Capitalize its first component at a segment start or compound end. Keep spaces as they appear
+/// in `text`.
 fn title_case_preposition(text: &str, capitalize_first: bool) -> String {
   static COMPONENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\x20\t\n\u{00a0}]+").expect("preposition component pattern is valid"));
-  COMPONENT.replace_all(text, |captures: &regex::Captures<'_>| {
-    let matched = captures.get(0).expect("component regex always has a full match");
-    let component = matched.as_str();
-    let first = matched.start() == 0;
-    if capitalize_first && first {
-      capitalize_initial(component)
-    }
-    else {
-      component.chars().flat_map(char::to_lowercase).collect()
-    }
-  }).into_owned()
+  COMPONENT
+    .replace_all(text, |captures: &regex::Captures<'_>| {
+      let matched = captures.get(0).expect("component regex always has a full match");
+      let component = matched.as_str();
+      let first = matched.start() == 0;
+      if capitalize_first && first { capitalize_initial(component) } else { component.chars().flat_map(char::to_lowercase).collect() }
+    })
+    .into_owned()
 }
 
 static GREEK: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\p{Greek}$").expect("Greek script pattern is valid"));
 
-/// Uppercase the first cased character without changing the rest or case-sensitive Greek symbols.
+/// Uppercase the first cased character and leave the rest unchanged.
+///
+/// Keep Greek characters unchanged because they can be case-sensitive symbols.
 fn capitalize_initial(text: &str) -> String {
   let mut output = String::new();
   let mut characters = text.chars();
@@ -656,8 +630,7 @@ fn capitalize_initial(text: &str) -> String {
       // Greek initials can be mathematical symbols whose case must remain unchanged.
       if GREEK.is_match(character.encode_utf8(&mut [0; 4])) {
         output.push(character);
-      }
-      else {
+      } else {
         output.extend(character.to_uppercase());
       }
       break;
@@ -668,7 +641,9 @@ fn capitalize_initial(text: &str) -> String {
   output
 }
 
-/// Uppercase the first cased character and lowercase subsequent ones, preserving Greek letters.
+/// Uppercase the first cased character and lowercase the rest.
+///
+/// Keep Greek characters unchanged because they can be case-sensitive symbols.
 fn capitalize_word(text: &str) -> String {
   let mut capitalized = false;
   let mut output = String::new();
@@ -677,19 +652,17 @@ fn capitalize_word(text: &str) -> String {
     if !character.is_ascii() && GREEK.is_match(character.encode_utf8(&mut [0; 4])) {
       output.push(character);
       capitalized |= character.is_lowercase() || character.is_uppercase();
-    }
-    else if !capitalized && (character.is_lowercase() || character.is_uppercase()) {
+    } else if !capitalized && (character.is_lowercase() || character.is_uppercase()) {
       output.extend(character.to_uppercase());
       capitalized = true;
-    }
-    else {
+    } else {
       output.extend(character.to_lowercase());
     }
   }
   output
 }
 
-/// Retain the first character and lowercase the rest of a word.
+/// Keep the first character and lowercase the rest of the text.
 fn lowercase_after_first(text: &str) -> String {
   let mut characters = text.chars();
   let Some(first) = characters.next() else {
@@ -698,7 +671,7 @@ fn lowercase_after_first(text: &str) -> String {
   first.to_string().chars().chain(characters.flat_map(char::to_lowercase)).collect()
 }
 
-/// Lowercase title-cased components after hyphens when a connected word begins a sentence.
+/// Lowercase title-cased components after the first part of a hyphenated word.
 fn lower_connected_inner_words(text: &str) -> String {
   let mut output = String::new();
   let mut start = 0;
@@ -721,12 +694,10 @@ fn lower_connected_inner_words(text: &str) -> String {
       // The connected word begins the sentence, so preserve its first component.
       result.push_str(word);
       first = false;
-    }
-    else if title_cased_word(word) {
+    } else if title_cased_word(word) {
       // Lower components with one uppercase initial and an otherwise lowercase remainder.
       result.extend(word.chars().flat_map(char::to_lowercase));
-    }
-    else {
+    } else {
       // Preserve components that are already lowercase, acronym-shaped, or mixed-case.
       result.push_str(word);
     }
@@ -741,13 +712,13 @@ fn lower_connected_inner_words(text: &str) -> String {
   result
 }
 
-/// Return whether a segment has one uppercase first letter and only lowercase letters after it.
+/// Return whether text starts with an uppercase letter followed only by lowercase letters.
 fn title_cased_word(text: &str) -> bool {
   let mut characters = text.chars();
   characters.next().is_some_and(char::is_uppercase) && characters.all(char::is_lowercase)
 }
 
-/// Omit protected visible-character ranges during guessing, retaining one separator for whitespace.
+/// Remove protected ranges for sentence-case guessing, keeping a separator when needed.
 fn visible_case_text(characters: &[char], protected: &[std::ops::Range<usize>]) -> String {
   let mut index = 0;
   let mut visible = String::new();
@@ -763,10 +734,10 @@ fn visible_case_text(characters: &[char], protected: &[std::ops::Range<usize>]) 
   visible
 }
 
-/// Find balanced protected element contents as half-open Unicode-scalar source ranges.
+/// Return the source ranges inside balanced protected elements.
 ///
-/// The HTML parser supplies Unicode-scalar offsets; nested protected elements are merged so callers
-/// can process the ranges once in source order. Unclosed elements do not protect following text.
+/// The parser reports character offsets. Merge nested ranges. An unclosed element does not protect
+/// the text that follows it.
 fn nocase_ranges(text: &str, internal_case_protection: bool) -> Vec<std::ops::Range<usize>> {
   if !text.contains('<') {
     return Vec::new();
@@ -779,10 +750,11 @@ fn nocase_ranges(text: &str, internal_case_protection: bool) -> Vec<std::ops::Ra
     pending.extend(tag.children());
     let nocase = matches!(tag.name.as_str(), "nc" | "nocase")
       || (internal_case_protection && tag.name == "x-case-pending")
-      || (tag.name == "span" && tag.attributes.iter().any(|attr| {
-        attr.name.value.eq_ignore_ascii_case("class")
-          && attr.value.as_ref().is_some_and(|value| htmlize::unescape_attribute(&value.value).split_ascii_whitespace().any(|class| class == "nocase"))
-      }));
+      || (tag.name == "span"
+        && tag
+          .attributes
+          .iter()
+          .any(|attr| attr.name.value.eq_ignore_ascii_case("class") && attr.value.as_ref().is_some_and(|value| htmlize::unescape_attribute(&value.value).split_ascii_whitespace().any(|class| class == "nocase"))));
     if !nocase {
       continue;
     }
@@ -793,7 +765,9 @@ fn nocase_ranges(text: &str, internal_case_protection: bool) -> Vec<std::ops::Ra
   ranges.sort_by_key(|range| (range.start, range.end));
   let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
   for range in ranges {
-    if let Some(previous) = merged.last_mut() && range.start < previous.end {
+    if let Some(previous) = merged.last_mut()
+      && range.start < previous.end
+    {
       previous.end = previous.end.max(range.end);
     } else {
       merged.push(range);
@@ -806,7 +780,7 @@ fn nocase_ranges(text: &str, internal_case_protection: bool) -> Vec<std::ops::Ra
 mod html_protection_tests {
   use super::{needs_case_protection, nocase_ranges, sentence_case_with_options, strip_markup, title_case};
 
-  /// Locate protected Unicode text between the matching opening and closing tag boundaries.
+  /// Find protected text between its matching opening and closing tags.
   #[test]
   fn protection_uses_matching_html_ranges() {
     let text = "é <span data-x='>' class='no&#99;ase'>One <b>MiXeD</b></span> TAIL";
@@ -822,7 +796,7 @@ mod html_protection_tests {
     assert_eq!(chars[ranges[0].clone()].iter().collect::<String>(), "One <nc>MiXeD</nc> Tail");
   }
 
-  /// Use tokenizer ranges for markup while leaving invalid tag prefixes visible.
+  /// Remove recognized tags but keep invalid tag-like text visible.
   #[test]
   fn casing_markup_uses_html_tokens() {
     let text = "é <\\value <b title='>'>One</b> </1> tail";
@@ -831,7 +805,7 @@ mod html_protection_tests {
     assert_eq!(view.markup.iter().map(|tag| tag.text.as_str()).collect::<Vec<_>>(), ["<b title='>'>", "</b>"]);
   }
 
-  /// Ignore element depth for casing while preserving explicitly protected content.
+  /// Case text regardless of HTML nesting, except explicitly protected content.
   #[test]
   fn casing_ignores_markup_depth() {
     assert_eq!(title_case("A <unsupported>the story</unsupported> continues"), "A <Unsupported>the Story</Unsupported> Continues");
@@ -840,7 +814,7 @@ mod html_protection_tests {
     assert_eq!(sentence_case_with_options("A <i>THE Story</i> and <nc>MiXeD Words</nc>", false, false), "A <i>the story</i> and <nc>MiXeD Words</nc>");
   }
 
-  /// Treat unsupported HTML as text, while retaining minimal markup inside it.
+  /// Treat unsupported HTML as text and retain supported tags.
   #[test]
   fn casing_only_interprets_minimal_markup() {
     let text = r#"A <a Href="HELLO">Mixed <i>Title</i></a> End"#;
@@ -852,14 +826,14 @@ mod html_protection_tests {
     assert!(needs_case_protection(r#"<a href="foo">ABC</a>"#));
   }
 
-  /// Keep markup after the complete uppercase expansion of the preceding character.
+  /// Place a tag after all characters produced by an uppercase expansion.
   #[test]
   fn title_case_keeps_markup_after_uppercase_expansion() {
     assert_eq!(title_case("ß<i>eta"), "SS<i>eta");
   }
 }
 
-/// Find balanced, line-local quoted ranges, excluding HTML-tokenizer markup.
+/// Return balanced quoted ranges that do not cross a line break.
 fn quoted_ranges(characters: &[char], markup: &[InlineMarkup]) -> Vec<std::ops::Range<usize>> {
   let mut ranges = Vec::new();
   let mut index = 0;

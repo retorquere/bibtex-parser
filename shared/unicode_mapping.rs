@@ -1,7 +1,8 @@
-/// One owned value in the build-generated Unicode lookup table.
+/// One owned value in the Unicode lookup table generated during the build.
 ///
-/// The payload is a sorted Postcard list of `(String, UnicodeMapping)` pairs compressed
-/// with raw DEFLATE. `None` means unavailable, while `Some("")` is a valid replacement.
+/// The encoded table is a sorted list of keys and mappings, serialized with Postcard and
+/// compressed with raw DEFLATE. Each field is optional: `None` means no mapping exists, while
+/// `Some("")` means the character maps to an empty string.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct UnicodeMapping {
   pub(crate) text: Option<String>,

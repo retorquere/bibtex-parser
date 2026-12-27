@@ -1,7 +1,7 @@
-//! BibTeX processing has two stages: scan directives into raw field strings, then reparse
-//! those strings by field mode. The raw scanner owns entry recovery and string concatenation;
-//! `tex` owns TeX syntax and rendering, while `casing` and `tokenizer` handle title casing.
-//! Synchronous and WASM asynchronous entry points share the same parsing and normalization paths.
+//! The parser first reads BibTeX directives into raw field strings. It then parses each field
+//! according to its mode. The scanner handles entries, recovery, and string joins. The `tex`
+//! module reads and renders TeX. The `casing` and `tokenizer` modules handle title casing.
+//! Synchronous and asynchronous entry points use the same parsing and normalization steps.
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -10,23 +10,23 @@ use std::{
   num::NonZeroUsize,
   sync::LazyLock,
 };
-use unicode_normalization::{UnicodeNormalization};
+use unicode_normalization::UnicodeNormalization;
 
-mod casing;
-mod tex;
-mod prepositions;
-mod tokenizer;
-mod html_to_latex;
 #[path = "../shared/canonical_order.rs"]
 mod canonical_order;
+mod casing;
 #[path = "../shared/combining_mode.rs"]
 mod combining_mode;
 /// Source-spanned HTML fragment tokenizer, parser and serializer.
 pub mod html5parser;
+mod html_to_latex;
+mod prepositions;
+mod tex;
+mod tokenizer;
 mod unicode_to_latex;
 
+pub use html_to_latex::{LatexOutput, TransformOptions};
 pub use unicode_to_latex::{CharMap, ConversionMode, MapOptions, Markup, TeX, replace_control_sequence_spacers};
-pub use html_to_latex::{TransformOptions, LatexOutput};
 
 /// Persistent configuration for Unicode and markup conversion.
 #[derive(Clone)]
@@ -47,7 +47,9 @@ pub struct TransformConfig {
 }
 
 impl Default for TransformConfig {
-  /// Use BibLaTeX formatting with default mappings, no inferred case protection, and no math continuation.
+  /// Use default mappings and BibLaTeX formatting.
+  ///
+  /// Do not infer case protection or continue math across unmapped characters.
   fn default() -> Self {
     Self {
       mode: ConversionMode::BibLaTeX,
@@ -68,19 +70,27 @@ pub struct Transform {
 }
 
 impl Transform {
-  /// Build the selected mapping tables and return invalid mapping configuration as errors.
+  /// Build the text and creator converters from this configuration.
   ///
-  /// Creator conversion ignores configured math_alpha_num outside explicit math spans.
+  /// Return an error if the mapping configuration is invalid. Creator conversion does not
+  /// extend math across unmapped characters outside explicit math spans.
   pub fn new(config: TransformConfig) -> Result<Self, String> {
     let text = unicode_to_latex::Transform::new(config.clone())?;
     // BibTeX creator names require their own grouping policy; other styles retain their mode.
     let creator_mode = if config.mode == ConversionMode::BibTeX { ConversionMode::BibTeXCreator } else { config.mode };
     // Creator names always keep unmapped text out of math, regardless of the configured extension.
-    let creator = unicode_to_latex::Transform::new(TransformConfig { mode: creator_mode, math_alpha_num: false, ..config.clone() })?;
+    let creator = unicode_to_latex::Transform::new(TransformConfig {
+      mode: creator_mode,
+      math_alpha_num: false,
+      ..config.clone()
+    })?;
     Ok(Self { text, creator, config })
   }
 
-  /// Convert to NFC LaTeX and return supplied and required packages plus stopgap alternatives.
+  /// Convert text or markup to LaTeX and report the packages needed by the result.
+  ///
+  /// Return an error for invalid markup or quote settings. The returned LaTeX uses NFC
+  /// normalization and includes caller-supplied packages and any stopgap alternatives.
   pub fn tolatex(&self, source: &str, mut options: TransformOptions) -> Result<LatexOutput, String> {
     let source = sanitize(source);
     // Use the creator transformer to suppress math_alpha_num even for styles without a distinct creator mode.
@@ -103,7 +113,10 @@ impl Transform {
         ..unicode_to_latex::TranslateOptions::default()
       });
       let latex = translation.tolatex(&source);
-      LatexOutput { latex, packages: translation.packages.into_iter().collect() }
+      LatexOutput {
+        latex,
+        packages: translation.packages.into_iter().collect(),
+      }
     } else {
       let source = html_to_latex::replace_quotes(&source, &self.config.quotes)?;
       html_to_latex::convert(&source, &self.config, &options, transform)?
@@ -187,8 +200,9 @@ pub struct JabRefMetadata {
   pub database_type: Option<String>,
 }
 
-/// Decode JabRef metadata records: backslash quotes the next character, separators split records,
-/// and LF/CRLF line breaks are discarded. Empty records are omitted from the returned list.
+/// Split JabRef metadata at separators and remove line breaks.
+///
+/// A backslash makes the next character literal. Empty records are not returned.
 fn decode_jabref(input: &str, separator: char) -> Vec<String> {
   let mut records = vec![String::new()];
   let mut chars = input.chars().peekable();
@@ -209,7 +223,9 @@ fn decode_jabref(input: &str, separator: char) -> Vec<String> {
   records
 }
 
-/// Follow child indices from the root; an empty path or any invalid index returns `None`.
+/// Find the group at a path of child indexes.
+///
+/// Return `None` if the path is empty or any index is out of range.
 fn jabref_group_at_path_mut<'a>(groups: &'a mut [JabRefGroup], path: &[usize]) -> Option<&'a mut JabRefGroup> {
   let (index, remainder) = path.split_first()?;
   let group = groups.get_mut(*index)?;
@@ -295,12 +311,10 @@ fn parse_jabref_metadata(comments: Vec<String>) -> (Vec<String>, JabRefMetadata)
         let path = vec![root_index];
         if levels.len() < level {
           levels.push(path);
-        }
-        else {
+        } else {
           levels[level - 1] = path;
         }
-      }
-      else if let Some(parent_path) = levels.get(level - 2).cloned() {
+      } else if let Some(parent_path) = levels.get(level - 2).cloned() {
         let Some(parent) = jabref_group_at_path_mut(&mut metadata.root, &parent_path) else {
           // Do not attach an orphan at the wrong level when an earlier path is invalid.
           continue;
@@ -322,8 +336,7 @@ fn parse_jabref_metadata(comments: Vec<String>) -> (Vec<String>, JabRefMetadata)
         path.push(child_index);
         if levels.len() < level {
           levels.push(path);
-        }
-        else {
+        } else {
           levels[level - 1] = path;
         }
       }
@@ -355,7 +368,10 @@ static PARSER_DATA: LazyLock<ParserData> = LazyLock::new(|| {
   data
 });
 
-/// Match JavaScript truthiness for fields: empty text is false, but even empty lists are true.
+/// Tell whether a field value counts as present for cross-reference inheritance.
+///
+/// Empty text and options maps count as absent. Lists and other structured values count as
+/// present, even when they contain no items.
 fn crossref_inherit(value: &FieldValue) -> bool {
   match value {
     FieldValue::Text(value) => !value.is_empty(),
@@ -616,7 +632,9 @@ struct Parser {
 }
 
 impl Parser {
-  /// Prepare parser state, merging predefined strings into the built-in lookup table.
+  /// Create a parser and combine built-in strings with caller-provided strings.
+  ///
+  /// Caller-provided values replace built-in values with the same case-insensitive key.
   fn new(input: &str, options: Options) -> Self {
     let Options { max_entries, strings, .. } = options;
     let mut defaults = default_strings();
@@ -631,17 +649,17 @@ impl Parser {
     }
   }
 
-  /// Copy a character range from the source buffer.
+  /// Copy the source characters in the half-open range `start..end`.
   fn text(&self, start: usize, end: usize) -> String {
     self.chars[start..end].iter().collect()
   }
 
-  /// Return a short source excerpt for parser diagnostics.
+  /// Return up to 20 characters at the current position for an error message.
   fn remaining(&self) -> String {
     self.text(self.pos.min(self.chars.len()), (self.pos + 20).min(self.chars.len()))
   }
 
-  /// Format the current source position with a 1-based line and UTF-16 column.
+  /// Format the current position as a one-based line and UTF-16 column.
   fn location(&self) -> String {
     let before = self.text(0, self.pos.min(self.chars.len()));
     let line = before.chars().filter(|ch| *ch == '\n').count() + 1;
@@ -649,7 +667,7 @@ impl Parser {
     format!("line {line}, column {column}")
   }
 
-  /// Add source position and directive context to a parser error.
+  /// Add the current location and, when known, directive name to an error message.
   fn error(&self, message: impl AsRef<str>) -> String {
     let mut error = format!("{} at {}", message.as_ref(), self.location());
     if !self.parsing.is_empty() {
@@ -664,14 +682,12 @@ impl Parser {
     while let Some(ch) = self.chars.get(self.pos).copied() {
       if matches!(ch, ' ' | '\t' | '\n') {
         self.pos += 1;
-      }
-      else if ch == '%' {
+      } else if ch == '%' {
         // A percent sign starts a comment only while parsing between tokens.
         while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
           self.pos += 1;
         }
-      }
-      else {
+      } else {
         break;
       }
     }
@@ -684,8 +700,7 @@ impl Parser {
     if self.chars.get(self.pos..self.pos + token.len()) == Some(token.as_slice()) {
       self.pos += token.len();
       true
-    }
-    else {
+    } else {
       false
     }
   }
@@ -702,7 +717,9 @@ impl Parser {
     self.chars.get(self.pos..self.pos + token.len()) == Some(token.as_slice())
   }
 
-  /// Read a BibTeX identifier containing letters, digits, or the permitted syntax characters.
+  /// Read an identifier using BibTeX's letters, digits, and allowed syntax characters.
+  ///
+  /// Return an error if the input ends before the identifier reaches a delimiter.
   fn key(&mut self, allow: &str) -> Result<String, String> {
     let start = self.pos;
     loop {
@@ -711,15 +728,14 @@ impl Parser {
       };
       if ch.is_alphabetic() || ch.is_ascii_digit() || matches!(ch, '+' | '\'' | '&' | ';' | '_' | ':' | '\\' | '.' | '/' | '-') || allow.contains(ch) {
         self.pos += 1;
-      }
-      else {
+      } else {
         break;
       }
     }
     Ok(self.text(start, self.pos))
   }
 
-  /// Read a citation key up to whitespace or a reserved BibTeX syntax character.
+  /// Read a citation key up to whitespace or a reserved BibTeX character.
   ///
   /// Reaching end-of-input before a delimiter is a runaway key, as for other identifiers.
   fn citation_key(&mut self) -> Result<String, String> {
@@ -736,23 +752,26 @@ impl Parser {
     Ok(self.text(start, self.pos))
   }
 
-  /// Read the entry delimiter and return its matching closing character.
+  /// Read `{` or `(` and return its matching closing character.
+  ///
+  /// Return an error if neither opening delimiter is present.
   fn guard(&mut self) -> Result<char, String> {
     // BibTeX permits either brace or parenthesis entry delimiters.
     if self.consume("{") {
       self.skip_whitespace();
       Ok('}')
-    }
-    else if self.consume("(") {
+    } else if self.consume("(") {
       self.skip_whitespace();
       Ok(')')
-    }
-    else {
+    } else {
       Err(self.error(format!("Token mismatch, expected '{{' or '(', found {:?}...", self.remaining())))
     }
   }
 
-  /// Read a balanced braced value, respecting escaped braces and paired math delimiters.
+  /// Read a braced value, balancing braces and tracking paired dollar signs.
+  ///
+  /// Escaped characters and literal TeX control sequences do not affect those boundaries.
+  /// Return an error for an unclosed brace or math section.
   fn braced(&mut self) -> Result<String, String> {
     self.expect("{")?;
     let start = self.pos;
@@ -783,7 +802,10 @@ impl Parser {
     Err(self.error(format!("Unterminated brace-value {:?}", self.text(start, (start + 20).min(self.chars.len())))))
   }
 
-  /// Read a quoted value; quotes inside braces do not terminate the value.
+  /// Read a quoted value; a quote inside a brace group does not end it.
+  ///
+  /// Escaped characters and literal TeX control sequences do not act as delimiters. Return an
+  /// error if no closing quote is found.
   fn quoted(&mut self) -> Result<String, String> {
     self.expect("\"")?;
     let start = self.pos;
@@ -811,31 +833,28 @@ impl Parser {
     Err(self.error(format!("Unterminated quote-value {:?}", self.text(start, (start + 20).min(self.chars.len())))))
   }
 
-  /// Read a braced, quoted, numeric, or string-referenced value and resolve `#` concatenation.
-  /// Unresolved references retain protected source text and emit one diagnostic per name.
+  /// Read and resolve a braced, quoted, numeric, or string-referenced value.
+  ///
+  /// Join values separated by `#`. Keep unresolved names in braces and report each name once.
   fn value(&mut self) -> Result<String, String> {
     // Braced and quoted values retain their contents; bare integers are literals and other bare
     // identifiers resolve through the declared or predefined string tables.
     let mut result = if self.consume("{") {
       self.pos -= 1;
       self.braced()?
-    }
-    else if self.consume("\"") {
+    } else if self.consume("\"") {
       self.pos -= 1;
       self.quoted()?
-    }
-    else {
+    } else {
       let bare = self.key("")?;
       if !bare.is_empty() && bare.chars().all(|ch| ch.is_ascii_digit()) {
         bare
-      }
-      else {
+      } else {
         let upper = bare.to_uppercase();
         // Nonempty user declarations take precedence over built-in abbreviations.
         if let Some(value) = self.library.strings.get(&upper).filter(|value| !value.is_empty()).or_else(|| self.defaults.get(&upper)).filter(|value| !value.is_empty()) {
           value.clone()
-        }
-        else {
+        } else {
           // Preserve unresolved names in braces and record one error per distinct name.
           let message = format!("unresolved @string reference {bare:?}");
           if !self.library.errors.iter().any(|error| error.error == message) {
@@ -851,7 +870,9 @@ impl Parser {
     Ok(result)
   }
 
-  /// Parse one key/value pair, storing string declarations separately from entry fields.
+  /// Read one key/value pair into a string declaration or the current entry.
+  ///
+  /// Lowercase entry field names. Keep duplicate fields under numbered suffixes.
   fn field(&mut self, key: Option<String>) -> Result<(), String> {
     let key = match key {
       Some(key) => key,
@@ -869,8 +890,7 @@ impl Parser {
     if self.parsing == "string" {
       let key = key.to_uppercase();
       self.library.strings.insert(key, value);
-    }
-    else if let Some(entry) = self.library.entries.last_mut() {
+    } else if let Some(entry) = self.library.entries.last_mut() {
       // Preserve duplicate fields by appending an incrementing duplicate suffix.
       let base = key.to_lowercase();
       let mut name = base.clone();
@@ -884,7 +904,7 @@ impl Parser {
     Ok(())
   }
 
-  /// Parse an entry body, including keyless records and trailing commas used by some exporters.
+  /// Read an entry key and its fields, including keyless fields and a trailing comma.
   fn entry(&mut self, end: char) -> Result<(), String> {
     if self.next_is(&end.to_string()) {
       return Ok(());
@@ -892,22 +912,19 @@ impl Parser {
     // Detect keyless fields with the existing field-identifier rules before reading a citation key.
     let (key, keyless_field) = if self.consume(",") {
       (String::new(), false)
-    }
-    else {
+    } else {
       let start = self.pos;
       let candidate = self.key("[]*\"")?;
       if self.next_is("=") {
         (candidate, true)
-      }
-      else {
+      } else {
         self.pos = start;
         (self.citation_key()?, false)
       }
     };
     if keyless_field {
       self.field(Some(key))?;
-    }
-    else if let Some(entry) = self.library.entries.last_mut() {
+    } else if let Some(entry) = self.library.entries.last_mut() {
       entry.key = key;
     }
     self.consume(",");
@@ -925,7 +942,7 @@ impl Parser {
     Ok(())
   }
 
-  /// Read either a braced comment or the unbraced comment text through end of line.
+  /// Read a braced comment or the rest of the line as an unbraced comment.
   fn comment(&mut self) -> Result<(), String> {
     while matches!(self.chars.get(self.pos), Some(' ' | '\t')) {
       self.pos += 1;
@@ -934,8 +951,7 @@ impl Parser {
     if self.chars.get(self.pos) == Some(&'{') {
       let comment = self.braced()?;
       self.library.comments.push(comment);
-    }
-    else {
+    } else {
       let start = self.pos;
       while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
         self.pos += 1;
@@ -945,7 +961,9 @@ impl Parser {
     Ok(())
   }
 
-  /// Find and parse the next directive, recovering at the next `@` after malformed input.
+  /// Find and read the next directive.
+  ///
+  /// If a directive is malformed, record its error and resume at the next `@` character.
   fn parse_next(&mut self) {
     self.skip_whitespace();
     while self.pos < self.chars.len() && self.chars[self.pos] != '@' {
@@ -953,8 +971,7 @@ impl Parser {
         while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
           self.pos += 1;
         }
-      }
-      else {
+      } else {
         self.pos += 1;
       }
     }
@@ -1011,13 +1028,15 @@ impl Parser {
     }
   }
 
-  /// Parse directives until input ends or the requested entry limit is reached.
+  /// Read directives until the input ends or the entry limit is reached.
   fn parse(self) -> Library {
     futures_util::FutureExt::now_or_never(self.parse_with_yield(|| std::future::ready(()))).expect("synchronous parsing does not suspend")
   }
 
-  /// Share directive parsing between sync and async callers without yielding inside a value.
-  /// The interval counts parse attempts, including comments and failures, rather than entries.
+  /// Read directives and periodically yield to the caller.
+  ///
+  /// Yield every 1,000 parse attempts, including comments and failed directives. Do not yield
+  /// while reading one directive.
   async fn parse_with_yield<F, Fut>(mut self, mut yield_now: F) -> Library
   where
     F: FnMut() -> Fut,
@@ -1040,7 +1059,7 @@ impl Parser {
   }
 }
 
-/// Return BibTeX's built-in month and journal abbreviations.
+/// Return the built-in month and journal strings, keyed by uppercase name.
 fn default_strings() -> HashMap<String, String> {
   [
     ("JAN", "01"),
@@ -1092,12 +1111,12 @@ fn default_strings() -> HashMap<String, String> {
   .collect()
 }
 
-/// Return the language identifiers treated as English by default.
+/// Return the language identifiers that the parser treats as English by default.
 fn default_english() -> Vec<String> {
   PARSER_DATA.default_english.clone()
 }
 
-/// Return the fields whose single outer brace group is removed during normalization.
+/// Return the default field names that may lose one outer brace group during parsing.
 fn default_remove_outer_braces() -> Vec<String> {
   [
     "doi",
@@ -1180,7 +1199,7 @@ const LIST_FIELDS: &[&str] = &[
 
 static SEQUENCE_VERBATIM_FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:keywords\+duplicate-|citeulike-linkout-|bdsk-url-)[0-9]+\z").expect("numbered verbatim field pattern is valid"));
 
-/// Split a value only where the separator is outside braces and is not escaped.
+/// Split a value at unescaped separators outside brace groups.
 fn split_top_level(input: &str, separator: char) -> Vec<String> {
   let mut parts = Vec::new();
   let mut part = String::new();
@@ -1203,8 +1222,7 @@ fn split_top_level(input: &str, separator: char) -> Vec<String> {
     if ch == separator && depth == 0 {
       parts.push(part.trim().to_string());
       part.clear();
-    }
-    else {
+    } else {
       part.push(ch);
     }
   }
@@ -1212,7 +1230,7 @@ fn split_top_level(input: &str, separator: char) -> Vec<String> {
   parts
 }
 
-/// Split a name list on top-level, whitespace-delimited `and` tokens.
+/// Split a name list at top-level `and` tokens surrounded by ASCII whitespace.
 fn split_names(input: &str) -> Vec<String> {
   let chars: Vec<char> = input.chars().collect();
   let mut result = Vec::new();
@@ -1229,14 +1247,11 @@ fn split_names(input: &str) -> Vec<String> {
     }
     if ch == '\\' {
       escaped = true;
-    }
-    else if ch == '{' {
+    } else if ch == '{' {
       depth += 1;
-    }
-    else if ch == '}' {
+    } else if ch == '}' {
       depth = depth.saturating_sub(1);
-    }
-    else if depth == 0 && index + 3 <= chars.len() {
+    } else if depth == 0 && index + 3 <= chars.len() {
       let token: String = chars[index..index + 3].iter().collect();
       // Do not split inside a group or on a substring such as `Anderson`.
       // Require `and` to be a complete token at the current top-level depth.
@@ -1256,17 +1271,16 @@ fn split_names(input: &str) -> Vec<String> {
   result.into_iter().filter(|name| !name.is_empty()).collect()
 }
 
-/// Splits BibLaTeX comma-separated list fields separately from `and`-separated name lists.
+/// Split list fields on commas where required, and other name lists on `and`.
 fn split_literal_list(field: &str, input: &str) -> Vec<String> {
   if matches!(field, "entryset" | "related" | "relatedoptions" | "xdata") {
     split_top_level(input, ',').into_iter().filter(|item| !item.is_empty()).collect()
-  }
-  else {
+  } else {
     split_names(input)
   }
 }
 
-/// Split first-last names on whitespace outside TeX groups.
+/// Split a name into words at ASCII whitespace outside brace groups.
 fn split_name_words(input: &str) -> Vec<String> {
   let mut words = Vec::new();
   let mut word = String::new();
@@ -1275,25 +1289,20 @@ fn split_name_words(input: &str) -> Vec<String> {
     if escaped {
       word.push(character);
       escaped = false;
-    }
-    else if character == '\\' {
+    } else if character == '\\' {
       word.push(character);
       escaped = true;
-    }
-    else if character == '{' {
+    } else if character == '{' {
       depth += 1;
       word.push(character);
-    }
-    else if character == '}' {
+    } else if character == '}' {
       depth = depth.saturating_sub(1);
       word.push(character);
-    }
-    else if character.is_ascii_whitespace() && depth == 0 {
+    } else if character.is_ascii_whitespace() && depth == 0 {
       if !word.is_empty() {
         words.push(std::mem::take(&mut word));
       }
-    }
-    else {
+    } else {
       word.push(character);
     }
   }
@@ -1303,15 +1312,15 @@ fn split_name_words(input: &str) -> Vec<String> {
   words
 }
 
-/// Remove one complete outer name group while leaving partial or nested source intact.
+/// Remove one outer brace pair from a name part when it encloses the whole part.
 fn clean_name_part(value: &str) -> String {
   let value = value.trim();
   if value.starts_with('{') && value.ends_with('}') && value.len() >= 2 { value[1..value.len() - 1].trim().to_string() } else { value.to_string() }
 }
 
-/// Parse one name using the extended-name, comma-separated, or first-last convention.
+/// Parse one name using extended-name, comma-separated, or first-last syntax.
 ///
-/// Raw mode uses the same structural rules but leaves each name component unrendered.
+/// In raw mode, keep each component as written instead of rendering its TeX.
 fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer, raw: bool) -> Name {
   let render = |text: &str, renderer: &mut tex::LibraryRenderer| {
     if raw { text.to_string() } else { renderer.render(text, tex::RenderContext::field(tex::RenderMode::Text, false, false)) }
@@ -1393,12 +1402,7 @@ fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer,
     return name;
   }
 
-  let words: Vec<String> = split_name_words(raw_input)
-    .iter()
-    .map(|word| render(word, renderer).trim().to_string())
-    .filter(|word| !word.is_empty())
-    .map(|word| clean_name_part(&word))
-    .collect();
+  let words: Vec<String> = split_name_words(raw_input).iter().map(|word| render(word, renderer).trim().to_string()).filter(|word| !word.is_empty()).map(|word| clean_name_part(&word)).collect();
   if words.len() <= 1 {
     return Name { last_name: words.first().cloned(), ..Name::default() };
   }
@@ -1424,8 +1428,7 @@ fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer,
           last_name: Some(words[postfix..].join(" ")),
           ..Name::default()
         }
-      }
-      else {
+      } else {
         Name {
           first_name: Some(words[..words.len() - 1].join(" ")),
           last_name: words.last().cloned(),
@@ -1436,7 +1439,7 @@ fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer,
   }
 }
 
-/// Accept ASCII alphabetic extended-name keys with at most one nonempty hyphenated suffix.
+/// Check whether a key uses letters, with at most one hyphen joining two letter groups.
 fn is_extended_name_key(key: &str) -> bool {
   let is_letters = |segment: &str| !segment.is_empty() && segment.chars().all(|character| character.is_ascii_alphabetic());
   match key.split_once('-') {
@@ -1445,7 +1448,7 @@ fn is_extended_name_key(key: &str) -> bool {
   }
 }
 
-/// Choose a field parser mode by applying explicit overrides before built-in defaults.
+/// Choose the parser mode for a field.
 ///
 /// A matching `verbatimFields` entry wins immediately. Otherwise an explicit `fieldMode` disables
 /// ordinary default lists, even when its value is unrecognized and leaves the mode as `literal`.
@@ -1477,7 +1480,7 @@ fn field_mode(field: &str, options: &Options) -> String {
   mode.to_string()
 }
 
-/// Extracts the base field and Biber annotation name from a `+an` field name.
+/// Split a Biber annotation field name into its base field and annotation name.
 fn annotation_parts(field: &str) -> Option<(String, String)> {
   if let Some(field) = field.strip_suffix("+an") {
     return Some((field.to_owned(), "default".to_owned()));
@@ -1485,7 +1488,7 @@ fn annotation_parts(field: &str) -> Option<(String, String)> {
   field.split_once("+an:").map(|(field, name)| (field.to_owned(), name.to_owned()))
 }
 
-/// Parses raw Biber annotation key/value clauses with explicit scopes and indexes.
+/// Parse Biber annotation clauses and retain each clause's scope and index.
 fn parse_annotation(input: &str) -> Vec<Annotation> {
   let mut output = Vec::new();
   for annotation in split_annotation(input, ';') {
@@ -1507,26 +1510,24 @@ fn parse_annotation(input: &str) -> Vec<Annotation> {
       if let Some(index) = NonZeroUsize::new(index) {
         output.push(Annotation::Item { index, value: parsed });
       }
-    }
-    else {
+    } else {
       output.push(Annotation::Field { value: parsed });
     }
   }
   output
 }
 
-/// Parses one quoted scalar or an unquoted comma-separated annotation list.
+/// Parse quoted content as one value, or unquoted content as a comma-separated list.
 fn parse_annotation_content(value: &str) -> AnnotationContent {
   let values = split_annotation(value, ',');
   if values.len() == 1 && value.trim().starts_with('"') {
     AnnotationContent::Text(parse_annotation_literal(values[0]))
-  }
-  else {
+  } else {
     AnnotationContent::List(values.into_iter().map(parse_annotation_literal).collect())
   }
 }
 
-/// Splits clauses or values without treating escaped quotes inside strings as delimiters.
+/// Split clauses or values without splitting inside quoted text.
 fn split_annotation(input: &str, separator: char) -> Vec<&str> {
   let mut parts = Vec::new();
   let mut start = 0;
@@ -1543,8 +1544,7 @@ fn split_annotation(input: &str, separator: char) -> Vec<&str> {
     }
     if character == '"' {
       quoted = !quoted;
-    }
-    else if character == separator && !quoted {
+    } else if character == separator && !quoted {
       parts.push(&input[start..index]);
       start = index + character.len_utf8();
     }
@@ -1553,7 +1553,9 @@ fn split_annotation(input: &str, separator: char) -> Vec<&str> {
   parts
 }
 
-/// Removes JSON-style quotes and unescapes quotes while preserving other raw backslash sequences.
+/// Remove matching quotes and decode escaped quotes.
+///
+/// Keep other backslashes and their following characters unchanged.
 fn parse_annotation_literal(value: &str) -> String {
   let value = value.trim();
   let Some(contents) = value.strip_prefix('"').and_then(|value| value.strip_suffix('"')) else {
@@ -1571,15 +1573,14 @@ fn parse_annotation_literal(value: &str) -> String {
         }
         None => decoded.push('\\'),
       }
-    }
-    else {
+    } else {
       decoded.push(character);
     }
   }
   decoded
 }
 
-/// Finalizes rendered text in an ordered sequence of annotation clauses.
+/// Finalize the rendered text in each annotation clause.
 fn finalize_annotation_value(annotations: &mut [Annotation], collapse_markup: bool) {
   for annotation in annotations {
     let value = match annotation {
@@ -1589,7 +1590,7 @@ fn finalize_annotation_value(annotations: &mut [Annotation], collapse_markup: bo
   }
 }
 
-/// Finalizes markup in a scalar or list-valued annotation.
+/// Finalize markup in a single annotation value or each item in its list.
 fn finalize_annotation_content(content: &mut AnnotationContent, collapse_markup: bool) {
   match content {
     AnnotationContent::Text(text) => *text = tex::finalize_markup(text, collapse_markup),
@@ -1601,10 +1602,9 @@ fn finalize_annotation_content(content: &mut AnnotationContent, collapse_markup:
   }
 }
 
-/// Remove a single outer brace layer from fields listed in `removeOuterBraces`.
+/// Remove one outer brace pair when it encloses the complete balanced value.
 ///
-/// The value must consist of one balanced outer group; repeated braces and braces within the value
-/// remain intact unless they are the direct wrapper around the complete field.
+/// Return the input unchanged if it has no such pair.
 fn remove_outer_braces(value: &str) -> String {
   if !value.starts_with('{') || !value.ends_with('}') || value.len() < 2 {
     return value.to_string();
@@ -1628,8 +1628,10 @@ fn remove_outer_braces(value: &str) -> String {
   if depth == 0 { inner.to_string() } else { value.to_string() }
 }
 
-/// Honor a custom brace-removal list; otherwise derive title/verbatim fields and keywords.
-/// Explicitly supplying the unchanged default list is indistinguishable from omitting the option.
+/// Return fields that should lose one outer brace pair.
+///
+/// Use the configured list when it differs from the defaults. Otherwise derive the list from
+/// field modes and include keyword fields.
 fn remove_outer_braces_fields(options: &Options) -> Vec<String> {
   if options.remove_outer_braces != default_remove_outer_braces() {
     return options.remove_outer_braces.clone();
@@ -1644,7 +1646,9 @@ fn remove_outer_braces_fields(options: &Options) -> Vec<String> {
   fields
 }
 
-/// Render an `@string` value unless raw mode is active, sharing new control sequences with subsequent fields.
+/// Render a string declaration unless raw mode is active.
+///
+/// Rendering can define TeX control sequences that later fields use.
 fn render_string_value(value: &str, options: &Options, renderer: &mut tex::LibraryRenderer) -> String {
   // Render string values as TeX and share control sequence definitions with later entries; raw mode keeps
   // the parsed source without invoking the renderer.
@@ -1725,8 +1729,10 @@ fn apply_crossref_inheritance(entries: &mut [ParsedEntry], enabled: bool) {
   }
 }
 
-/// Fill a missing or falsey child field from a truthy parent value and record its provenance.
-/// Existing meaningful child values, including empty list objects, must never be overwritten.
+/// Copy a present parent field into a missing or empty child field.
+///
+/// Record the parent key and field as the source. Never replace a child value that counts as
+/// present for inheritance.
 fn inherit_crossref_field(entries: &mut [ParsedEntry], child_index: usize, parent_index: usize, child_field: &str, parent_field: &str) {
   let Some(parent_value) = entries[parent_index].fields.get(parent_field).cloned() else {
     return;
@@ -1744,23 +1750,23 @@ fn inherit_crossref_field(entries: &mut [ParsedEntry], child_index: usize, paren
   );
 }
 
-/// Convert verbatim entries to typed field values and assign each field's parsing mode.
+/// Parse raw fields into typed values using the default options.
 pub fn reparse(verbatim: Library) -> ParsedLibrary {
   reparse_with_options(verbatim, &Options::default())
 }
 
-/// Reparse with field-mode overrides and brace removal applied before values become typed data.
+/// Parse raw fields into typed values using the supplied options.
 ///
-/// Errors from raw parsing remain in source order; diagnostics for unsupported TeX constructs are
-/// appended during rendering.
+/// Apply field modes and brace removal before parsing values. Keep raw parse errors first, then
+/// append errors found while rendering.
 pub fn reparse_with_options(verbatim: Library, options: &Options) -> ParsedLibrary {
   futures_util::FutureExt::now_or_never(reparse_with_yield(verbatim, options, || std::future::ready(()))).expect("synchronous reparsing does not suspend")
 }
 
-/// Extract JabRef metadata and normalize fields before cross-reference inheritance, then append
-/// shared render diagnostics. Unlike directive scanning, cooperative yields here count completed
-/// entries; a single field is always rendered atomically. Synchronous callers supply an
-/// immediately ready yield future.
+/// Parse entries, render their fields, and apply cross-reference inheritance.
+///
+/// Extract JabRef metadata before inheritance. Yield after each 1,000 completed entries, never
+/// partway through one field. Append rendering errors after raw parse errors.
 async fn reparse_with_yield<F, Fut>(verbatim: Library, options: &Options, mut yield_now: F) -> ParsedLibrary
 where
   F: FnMut() -> Fut,
@@ -1854,8 +1860,7 @@ where
       if !options.raw && matches!(field.as_str(), "year" | "month") {
         if let Some(integer) = parse_integer_string(&value) {
           value = integer;
-        }
-        else if field == "month" {
+        } else if field == "month" {
           value = normalize_month(&value);
         }
       }
@@ -1880,12 +1885,10 @@ where
         if current_mode == "namelist" {
           let names: Vec<_> = split_names(&value).iter().map(|name| parse_name(name, &entry.key, &mut renderer, true)).collect();
           fields.insert(field, FieldValue::Names(names));
-        }
-        else if current_mode == "literallist" {
+        } else if current_mode == "literallist" {
           let items = split_literal_list(&field, &value);
           fields.insert(field, FieldValue::List(items));
-        }
-        else {
+        } else {
           fields.insert(field, FieldValue::Text(value));
         }
         continue;
@@ -1987,8 +1990,9 @@ where
   }
 }
 
-/// Normalize a trimmed, optionally negative ASCII integer without a fixed-width numeric conversion.
-/// Invalid syntax returns `None`; leading zeroes and negative zero collapse to canonical text.
+/// Normalize an optionally negative ASCII integer without limiting its size.
+///
+/// Return `None` for invalid syntax. Remove leading zeroes and convert negative zero to `0`.
 fn parse_integer_string(value: &str) -> Option<String> {
   let value = value.trim();
   let (negative, digits) = value.strip_prefix('-').map_or((false, value), |digits| (true, digits));
@@ -1998,16 +2002,16 @@ fn parse_integer_string(value: &str) -> Option<String> {
   let digits = digits.trim_start_matches('0');
   if digits.is_empty() {
     Some("0".to_string())
-  }
-  else if negative {
+  } else if negative {
     Some(format!("-{digits}"))
-  }
-  else {
+  } else {
     Some(digits.to_string())
   }
 }
 
-/// Convert English month names to unpadded numbers; otherwise return the trimmed input unchanged.
+/// Convert an English month name to its unpadded number.
+///
+/// Return other input trimmed but unchanged.
 fn normalize_month(value: &str) -> String {
   let value = value.trim();
   let month = match value.to_ascii_lowercase().as_str() {
@@ -2028,24 +2032,22 @@ fn normalize_month(value: &str) -> String {
   month.to_string()
 }
 
-/// Sanitize text by removing carriage returns before parsing or rendering it.
+/// Remove carriage returns and replace paragraph separators with line feeds.
 pub(crate) fn sanitize(input: &str) -> String {
-  input
-    .replace('\r', "")
-    .replace('\u{2029}', "\n")
+  input.replace('\r', "").replace('\u{2029}', "\n")
 }
 
-/// Parse BibTeX syntax without interpreting LaTeX or field values.
+/// Parse BibTeX directives without rendering TeX or interpreting field modes.
 pub fn parse_verbatim(input: &str, options: Options) -> Library {
   Parser::new(input, options).parse()
 }
 
-/// Parse BibTeX and reparse its fields into typed values, rendering LaTeX content.
+/// Parse BibTeX and render its fields into typed values.
 pub fn parse(input: &str, options: Options) -> ParsedLibrary {
   reparse_with_options(parse_verbatim(input, options.clone()), &options)
 }
 
-/// Apply English title casing to text while preserving inline markup and no-case spans.
+/// Apply English title casing while keeping markup and protected text in place.
 ///
 /// Articles, coordinating conjunctions, and prepositions recognized by the tokenizer remain
 /// lowercase except at the start of a segment following terminal punctuation and whitespace.
@@ -2056,7 +2058,7 @@ pub fn to_title_case(input: &str) -> String {
   casing::title_case(&sanitize(input))
 }
 
-/// Parse and render LaTeX text as if it were a literal field value, converting TeX to Unicode.
+/// Render LaTeX text as a literal field value and convert TeX symbols to Unicode.
 ///
 /// This function processes a string containing LaTeX markup (such as `{\\'e}`, `\textsuperscript{th}`,
 /// or `{\\"a}`) and returns the rendered result with LaTeX converted to Unicode characters and
@@ -2192,11 +2194,7 @@ mod wasm_bindings {
     if options.contains_key("subSentenceCapitalization") {
       return Err(JsValue::from_str("subSentenceCapitalization is no longer supported"));
     }
-    Ok(super::casing::sentence_case_with_options(
-      &input,
-      options.get("guess").copied().unwrap_or(false),
-      options.get("preserveQuoted").copied().unwrap_or(true),
-    ))
+    Ok(super::casing::sentence_case_with_options(&input, options.get("guess").copied().unwrap_or(false), options.get("preserveQuoted").copied().unwrap_or(true)))
   }
 
   /// Apply English title casing while preserving inline markup and no-case spans.
@@ -2768,7 +2766,10 @@ mod tests {
     assert_eq!(super::tex::collapse_markup(internal), internal);
     assert_eq!(super::tex::finalize_markup(internal, true), expected);
     assert_eq!(super::tex::finalize_markup(internal, false), expected);
-    assert_eq!(super::tex::collapse_markup("<x-case-protected><x-smallcaps>A</x-smallcaps></x-case-protected> <x-case-protected><x-smallcaps>B</x-smallcaps></x-case-protected>"), "<x-case-protected><x-smallcaps>A B</x-smallcaps></x-case-protected>");
+    assert_eq!(
+      super::tex::collapse_markup("<x-case-protected><x-smallcaps>A</x-smallcaps></x-case-protected> <x-case-protected><x-smallcaps>B</x-smallcaps></x-case-protected>"),
+      "<x-case-protected><x-smallcaps>A B</x-smallcaps></x-case-protected>"
+    );
     assert_eq!(
       super::casing::sentence_case_with_options("A <x-case-protected>nASA <x-smallcaps>NAME</x-smallcaps> TAIL</x-case-protected> Title", false, false,),
       "A <x-case-protected>nASA <x-smallcaps>NAME</x-smallcaps> TAIL</x-case-protected> title"
@@ -2777,14 +2778,8 @@ mod tests {
       super::casing::sentence_case_with_options("A <span class=\"nocase\">nASA <span style=\"font-variant:small-caps;\">NAME</span> TAIL</span> Title", false, false,),
       "A <span class=\"nocase\">nASA <span style=\"font-variant:small-caps;\">NAME</span> TAIL</span> title"
     );
-    assert_eq!(
-      super::casing::sentence_case_with_options("A <nc>nASA <nc>NAME</nc> TAIL</nc> Title", false, false,),
-      "A <nc>nASA <nc>NAME</nc> TAIL</nc> title"
-    );
-    assert_eq!(
-      super::casing::sentence_case_with_options("A <nc>First Second Third</nc> many Study", true, false,),
-      "A <nc>First Second Third</nc> many Study"
-    );
+    assert_eq!(super::casing::sentence_case_with_options("A <nc>nASA <nc>NAME</nc> TAIL</nc> Title", false, false,), "A <nc>nASA <nc>NAME</nc> TAIL</nc> title");
+    assert_eq!(super::casing::sentence_case_with_options("A <nc>First Second Third</nc> many Study", true, false,), "A <nc>First Second Third</nc> many Study");
     assert_eq!(
       super::casing::sentence_case_with_options("A <span class=\"nocase\">First Second Third</span> many Study", true, false,),
       "A <span class=\"nocase\">First Second Third</span> many Study"
@@ -2819,12 +2814,7 @@ mod tests {
       "<x-case-pending>Astrophysical</x-case-pending> <x-case-pending>→</x-case-pending> <x-case-pending>Reactions</x-case-pending>"
     );
     assert_eq!(
-      super::casing::sentence_case_title(
-        "<x-case-pending>Astrophysical</x-case-pending> <x-case-pending>→</x-case-pending> <x-case-pending>Reactions</x-case-pending>",
-        false,
-        true,
-        super::casing::CaseProtection::Strict,
-      ),
+      super::casing::sentence_case_title("<x-case-pending>Astrophysical</x-case-pending> <x-case-pending>→</x-case-pending> <x-case-pending>Reactions</x-case-pending>", false, true, super::casing::CaseProtection::Strict,),
       "<x-case-protected>Astrophysical</x-case-protected> <x-case-protected>→</x-case-protected> <x-case-protected>Reactions</x-case-protected>"
     );
     assert_eq!(
@@ -2871,14 +2861,8 @@ mod tests {
   #[test]
   /// Preserve a literal less-than sign from math in a sentence-cased title.
   fn math_prefix_preserves_literal_less_than() {
-    let parsed = parse(
-      r"@online{x, title={{$<\backslash$}input {{Wiki}} .:. {{goLaTeX}} - {{Mein LaTeX}}-{{Forum}}}}",
-      Options::default(),
-    );
-    assert_eq!(
-      parsed.entries[0].fields["title"],
-      FieldValue::Text("<\\input Wiki .:. goLaTeX - Mein LaTeX-Forum".into()),
-    );
+    let parsed = parse(r"@online{x, title={{$<\backslash$}input {{Wiki}} .:. {{goLaTeX}} - {{Mein LaTeX}}-{{Forum}}}}", Options::default());
+    assert_eq!(parsed.entries[0].fields["title"], FieldValue::Text("<\\input Wiki .:. goLaTeX - Mein LaTeX-Forum".into()),);
   }
 
   #[test]
@@ -2923,10 +2907,7 @@ mod tests {
     ] {
       assert_eq!(super::casing::sentence_case_with_options(source, false, false), expected, "{source}");
     }
-    assert_eq!(
-      super::to_title_case("a <span id='x' class='other nocase'>mixed words</span> and more"),
-      "A <span id='x' class='other nocase'>mixed words</span> and More"
-    );
+    assert_eq!(super::to_title_case("a <span id='x' class='other nocase'>mixed words</span> and more"), "A <span id='x' class='other nocase'>mixed words</span> and More");
     assert_eq!(
       super::casing::sentence_case_with_options("A <span id='x' class='other nocase'>First Second Third</span> many Study", true, false),
       "A <span id='x' class='other nocase'>First Second Third</span> many Study"
@@ -3173,13 +3154,7 @@ mod tests {
   #[test]
   /// Convert Cyrillic control sequences with braced, unbraced, and multi-token arguments.
   fn parses_cyrchar_mappings() {
-    for (source, expected) in [
-      (r"\cyrchar\CYRA\cyrchar\cyrn", "Ан"),
-      (r"{\cyrchar\CYRA}", "А"),
-      (r"\cyrchar{\CYRA}", "А"),
-      (r"\cyrchar{\'\CYRG}", "Г\u{301}"),
-      (r"\cyrchar{\'{\CYRG}}", "Г\u{301}"),
-    ] {
+    for (source, expected) in [(r"\cyrchar\CYRA\cyrchar\cyrn", "Ан"), (r"{\cyrchar\CYRA}", "А"), (r"\cyrchar{\CYRA}", "А"), (r"\cyrchar{\'\CYRG}", "Г\u{301}"), (r"\cyrchar{\'{\CYRG}}", "Г\u{301}")] {
       let parsed = fixture(&format!(r"@article{{a,title={{{source}}}}}"));
       assert_eq!(parsed.entries[0].fields["title"], FieldValue::Text(expected.into()), "{source}");
     }
@@ -3312,7 +3287,7 @@ mod tests {
       annotations,
       vec![
         super::Annotation::Field {
-          value: super::AnnotationContent::List(vec!["whole".into()]),
+          value: super::AnnotationContent::List(vec!["whole".into()])
         },
         super::Annotation::Item {
           index: std::num::NonZeroUsize::new(1).unwrap(),
@@ -3348,7 +3323,7 @@ mod tests {
       annotations,
       vec![
         super::Annotation::Field {
-          value: super::AnnotationContent::Text("say, \"hi\"; \\\\textit".into(),),
+          value: super::AnnotationContent::Text("say, \"hi\"; \\\\textit".into(),)
         },
         super::Annotation::Item {
           index: std::num::NonZeroUsize::new(1).unwrap(),

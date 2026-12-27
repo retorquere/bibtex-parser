@@ -1,13 +1,14 @@
 use std::{collections::BTreeSet, error::Error, fs, path::Path};
 
-use rusqlite::{params, Connection};
-use serde_json::{json, Map, Value};
+use rusqlite::{Connection, params};
+use serde_json::{Map, Value, json};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Generate Unicode mappings in a crate's output directory, tracking their build inputs.
+/// Generate Unicode tables and tell Cargo which inputs should trigger a rebuild.
 ///
-/// Cargo reruns the build script when either the configuration or generator changes.
+/// Reads `data/unicode2latex.ssv` from `repository`, writes JSON tables to
+/// `output`, and returns those tables. Invalid input or file errors are returned.
 pub fn load(repository: &Path, output: &Path) -> Result<Vec<(&'static str, Value)>> {
   let config_path = repository.join("data/unicode2latex.ssv");
   let generator_path = repository.join("build/unicode_mapping_generator.rs");
@@ -16,7 +17,10 @@ pub fn load(repository: &Path, output: &Path) -> Result<Vec<(&'static str, Value
   generate_to(repository, output)
 }
 
-/// Generate Unicode mappings into the requested directory without Cargo build-script directives.
+/// Generate Unicode tables from the repository and write them to `output`.
+///
+/// Unlike [`load`], this function does not print Cargo rebuild directives.
+/// Invalid UTF-8, configuration data, or file operations return an error.
 pub fn generate_to(repository: &Path, output: &Path) -> Result<Vec<(&'static str, Value)>> {
   let config_path = repository.join("data/unicode2latex.ssv");
   let config = fs::read(&config_path)?;
@@ -25,10 +29,10 @@ pub fn generate_to(repository: &Path, output: &Path) -> Result<Vec<(&'static str
   Ok(tables)
 }
 
-/// Build all mappings from a UTF-8 configuration without writing files.
+/// Parse UTF-8 configuration text and build all Unicode mapping tables in memory.
 ///
-/// The separate stopgap table records each base fallback's TeX and the packages
-/// with non-stopgap Unicode-to-TeX alternatives for the same source key.
+/// Returns an error for invalid records, unsupported combining sequences, or
+/// database and table-generation failures. This function does not write files.
 fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
   // ---------------- Setup DB ----------------
   // Open the requested SQLite database connection.
@@ -321,7 +325,10 @@ fn generate(config: &str) -> Result<Vec<(&'static str, Value)>> {
   Ok(tables)
 }
 
-/// Write validated JSON tables to Cargo's build output directory.
+/// Serialize each generated table as JSON in `root`.
+///
+/// Unchanged files are left untouched. Directory creation, serialization, and
+/// write failures are returned to the caller.
 pub fn write_tables(root: &Path, tables: &[(&str, Value)]) -> Result<()> {
   fs::create_dir_all(&root)?;
   for (name, table) in tables {

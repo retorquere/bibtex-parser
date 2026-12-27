@@ -1,7 +1,7 @@
-//! A source-spanned port of `html5parser`'s tokenizer, parser and serializer.
+//! Tokenize, parse, and serialize HTML fragments while keeping source positions.
 //!
-//! Source offsets include UTF-8 bytes for slicing and Unicode scalar indices for title casing.
-//! This is a lightweight fragment parser, not a browser HTML tree builder.
+//! Byte offsets let callers slice the original UTF-8 input. Character offsets count Unicode
+//! scalar values. This parser handles fragments and recovery; it does not build a browser DOM.
 //!
 //! Copyright (c) 2020 acrazing
 //!
@@ -25,18 +25,10 @@
 
 use std::{error::Error, fmt};
 
-/// Tag names interpreted as markup in minimal HTML mode, including internal casing markers.
-pub(crate) const MINIMAL_MARKUP_TAGS: &[&str] = &[
-  "pre", "script",
-  "span", "nc", "nocase",
-  "sc", "x-smallcaps",
-  "i", "em", "emphasis", "italic",
-  "b", "strong",
-  "sup", "sub",
-  "x-case-protected", "x-case-pending",
-];
+/// Tag names that minimal HTML mode treats as markup, including casing markers.
+pub(crate) const MINIMAL_MARKUP_TAGS: &[&str] = &["pre", "script", "span", "nc", "nocase", "sc", "x-smallcaps", "i", "em", "emphasis", "italic", "b", "strong", "sup", "sub", "x-case-protected", "x-case-pending"];
 
-/// A token category in the flat HTML token stream.
+/// The role of one item in the flat token stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
   /// Text outside tag syntax.
@@ -59,16 +51,16 @@ pub enum TokenKind {
   AttrValueDq,
 }
 
-/// A token and its half-open UTF-8 byte range.
+/// One token and its half-open source ranges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
-  /// Start byte offset.
+  /// Start byte offset, inclusive.
   pub byte_start: usize,
-  /// End byte offset.
+  /// End byte offset, exclusive.
   pub byte_end: usize,
-  /// Start offset in Unicode scalar values.
+  /// Start offset in Unicode scalar values, inclusive.
   pub char_start: usize,
-  /// End offset in Unicode scalar values.
+  /// End offset in Unicode scalar values, exclusive.
   pub char_end: usize,
   /// Token text; tag names are ASCII-lowercased.
   pub value: String,
@@ -76,81 +68,79 @@ pub struct Token {
   pub kind: TokenKind,
 }
 
-/// Parsing options for fragment tokenization and recovery.
+/// Options for fragment parsing and recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseOptions {
-  /// Parse only the converter's minimal HTML tags; other markup remains literal text.
+  /// Parse only the allowlisted tags; keep all other markup in text nodes.
   pub minimal_html: bool,
 }
 
 impl Default for ParseOptions {
-  /// Use the original parser's default options.
+  /// Use full fragment parsing, not minimal HTML mode.
   fn default() -> Self {
-    Self {
-      minimal_html: false,
-    }
+    Self { minimal_html: false }
   }
 }
 
-/// A parser error and its UTF-8 byte offset.
+/// A parsing error with its location in the UTF-8 input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
-  /// Byte offset at which parsing failed.
+  /// Byte offset where the unexpected token starts.
   pub offset: usize,
-  /// Explanation of the unexpected token.
+  /// What token the parser did not expect.
   pub message: String,
 }
 
 impl fmt::Display for ParseError {
-  /// Display the error and its source offset.
+  /// Format the message followed by its byte offset.
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "{} at byte offset {}", self.message, self.offset)
   }
 }
 impl Error for ParseError {}
 
-/// A text node with half-open byte and Unicode-scalar ranges in the source.
+/// Text copied from the input, with half-open source ranges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Text {
-  /// Start byte offset.
+  /// Start byte offset, inclusive.
   pub byte_start: usize,
-  /// End byte offset.
+  /// End byte offset, exclusive.
   pub byte_end: usize,
-  /// Start offset in Unicode scalar values.
+  /// Start offset in Unicode scalar values, inclusive.
   pub char_start: usize,
-  /// End offset in Unicode scalar values.
+  /// End offset in Unicode scalar values, exclusive.
   pub char_end: usize,
-  /// Raw text.
+  /// Text as it appears in the sanitized input.
   pub value: String,
 }
 
-/// An attribute value and the quote used in the original source.
+/// An attribute value and its original quote style.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttributeValue {
-  /// Start offset, including a quote if present.
+  /// Start byte offset, including the opening quote if present.
   pub byte_start: usize,
-  /// End offset, including a quote if present.
+  /// End byte offset, exclusive and including the closing quote if present.
   pub byte_end: usize,
-  /// Value without enclosing quotes.
+  /// Value without its enclosing quotes.
   pub value: String,
-  /// Original quote, or `None` for an unquoted value.
+  /// Original quote character, or `None` for an unquoted value.
   pub quote: Option<char>,
 }
 
-/// An attribute in source order.
+/// One attribute, in the order it appeared in the opening tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute {
-  /// Start offset.
+  /// Start byte offset in the source.
   pub byte_start: usize,
-  /// End offset.
+  /// End byte offset, exclusive.
   pub byte_end: usize,
-  /// ASCII-lowercased attribute name and its original source range.
+  /// Lowercase name and the byte and character ranges of its original spelling.
   pub name: Text,
   /// Value, if assigned.
   pub value: Option<AttributeValue>,
 }
 
-/// The three possible states of an opening tag's body.
+/// The possible states of an opening tag's body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
   /// The opening tag ended and accepts children.
@@ -161,18 +151,18 @@ pub enum Body {
   Incomplete,
 }
 
-/// An HTML tag or special declaration.
+/// An HTML tag, comment, or declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
-  /// Start offset, including `<`.
+  /// Start byte offset, including `<`.
   pub byte_start: usize,
-  /// End offset.
+  /// End byte offset, exclusive.
   pub byte_end: usize,
-  /// Opening tag and its half-open byte range, including `<` and `>` when present.
+  /// Opening tag and its source ranges, including `<` and `>` when present.
   pub open: Text,
-  /// ASCII-lowercase name.
+  /// Lowercase tag name for comparisons.
   pub name: String,
-  /// Original name.
+  /// Tag name as it appeared in the source.
   pub raw_name: String,
   /// Attributes in source order.
   pub attributes: Vec<Attribute>,
@@ -184,7 +174,9 @@ pub struct Tag {
 }
 
 impl Tag {
-  /// Return child nodes, or an empty slice for void or incomplete opening tags.
+  /// Return the children, or an empty slice if this tag has none.
+  ///
+  /// Void tags and unfinished opening tags have no children.
   pub fn children(&self) -> &[Node] {
     match &self.body {
       Body::Children(children) => children,
@@ -245,19 +237,21 @@ struct Tokenizer {
   tokens: Vec<Token>,
 }
 
-/// Decode a source slice; clamp EOF recovery positions to the source boundary.
+/// Copy a byte range from `source`, clamping both ends to valid source positions.
+///
+/// The range must still start and end on UTF-8 character boundaries.
 fn slice(source: &[u8], start: usize, end: usize) -> String {
   let start = start.min(source.len());
   let end = end.min(source.len()).max(start);
   std::str::from_utf8(&source[start..end]).expect("token boundaries must be valid UTF-8").to_owned()
 }
 
-/// Test HTML's ASCII whitespace characters.
+/// Return whether `ch` is one of HTML's ASCII whitespace bytes.
 fn whitespace(ch: u8) -> bool {
   matches!(ch, 9 | 10 | 12 | 13 | 32)
 }
 
-/// A quote-aware tag scan's terminating position in the caller's coordinate system.
+/// The result of scanning a possible tag, with a position in the caller's coordinate system.
 enum TagBoundary {
   /// Unquoted closing angle bracket.
   End(usize),
@@ -267,7 +261,10 @@ enum TagBoundary {
   Unterminated(Option<usize>),
 }
 
-/// Find the end of unsupported markup or the next unquoted nested opener.
+/// Scan until an unquoted `>` or `<`, or until input ends.
+///
+/// Positions are passed through unchanged. If input ends inside a quote, the result records the
+/// first `<` seen inside that quote so the caller can recover at that point.
 fn tag_boundary(chars: impl Iterator<Item = (usize, char)>) -> TagBoundary {
   let mut quote = None;
   let mut nested = None;
@@ -275,7 +272,9 @@ fn tag_boundary(chars: impl Iterator<Item = (usize, char)>) -> TagBoundary {
     match (quote, character) {
       (Some(delimiter), character) if delimiter == character => quote = None,
       // Remember a nested opener in a quote so malformed markup can recover there at EOF.
-      (Some(_), '<') => { nested.get_or_insert(position); }
+      (Some(_), '<') => {
+        nested.get_or_insert(position);
+      }
       (Some(_), _) => {}
       (None, '\'' | '"') => quote = Some(character),
       // Outside quotes, `>` completes this candidate while `<` starts the next one.
@@ -288,7 +287,10 @@ fn tag_boundary(chars: impl Iterator<Item = (usize, char)>) -> TagBoundary {
 }
 
 impl Tokenizer {
-  /// Create an isolated tokenizer so concurrent parses do not share state.
+  /// Create a tokenizer for `input` with the given options.
+  ///
+  /// The tokenizer owns its input bytes and tracks a byte-to-character offset map, so separate
+  /// parses do not share state.
   fn new(input: &str, options: ParseOptions) -> Self {
     let mut char_offsets = vec![0; input.len() + 1];
     let mut count = 0;
@@ -312,7 +314,10 @@ impl Tokenizer {
     }
   }
 
-  /// Check whether the candidate at `index` names a minimal tag, ignoring ASCII case.
+  /// Return whether the `<` at the current index starts an allowlisted tag.
+  ///
+  /// Name matching ignores ASCII case. A name must end at a tag delimiter; closing tags may have
+  /// only whitespace before `>`. Missing input after a valid prefix is accepted for EOF recovery.
   fn minimal_tag(&self) -> bool {
     let mut start = self.index + 1;
     let closing = self.source.get(start) == Some(&b'/');
@@ -340,7 +345,10 @@ impl Tokenizer {
     true
   }
 
-  /// Skip an unsupported markup candidate without hiding later tags after a malformed opener.
+  /// Advance over unsupported markup while leaving a later nested opener available to parse.
+  ///
+  /// Complete comments are skipped as one literal span. An unfinished quoted candidate may
+  /// recover at an opening angle bracket found inside its quote.
   fn skip_minimal_literal(&mut self) {
     let start = self.index;
     // A complete comment is literal as a whole, including any apparent tags inside it.
@@ -359,7 +367,7 @@ impl Tokenizer {
     };
   }
 
-  /// Select a text mode for the opening tag.
+  /// Return the text mode used inside an opening tag with this name.
   fn text_mode(&self, name: &str) -> TextMode {
     match name {
       "title" | "textarea" => TextMode::RcData,
@@ -370,7 +378,10 @@ impl Tokenizer {
     }
   }
 
-  /// Emit a token and apply the source parser's state transitions.
+  /// Add a token for the current byte range and update tokenizer state.
+  ///
+  /// `end` is exclusive. Tag names are lowercased in token values, but their source ranges still
+  /// point to the original input. Tag endings also switch out of or into text modes.
   fn emit(&mut self, kind: TokenKind, state: State, end: usize) {
     let mut value = slice(&self.source, self.byte_start, end);
     if matches!(kind, TokenKind::OpenTag | TokenKind::CloseTag) {
@@ -418,18 +429,20 @@ impl Tokenizer {
     }
   }
 
-  /// Emit through the current input position.
+  /// Emit a token from `byte_start` up to, but not including, the current index.
   fn emit_here(&mut self, kind: TokenKind, state: State) {
     self.emit(kind, state, self.index);
   }
 
-  /// Restore a failed raw-text end-tag candidate to literal text.
+  /// Rewind a failed text-mode closing-tag candidate so it remains part of the text.
   fn reset_text_closing_tag(&mut self) {
     self.byte_start -= 2;
     self.state = State::Literal;
   }
 
-  /// Process one source byte; some transitions emit multiple tokens at the same offset.
+  /// Process the byte at the current index, changing state or emitting tokens.
+  ///
+  /// Some transitions emit two adjacent token parts before the caller advances the index.
   fn step(&mut self) {
     use State::*;
     use TokenKind as K;
@@ -607,7 +620,9 @@ impl Tokenizer {
     }
   }
 
-  /// Process the attribute-separating state, including reprocessing after a slash.
+  /// Process one byte after a tag name or attribute, including a slash boundary.
+  ///
+  /// This may emit whitespace or an equals sign, or enter a quoted or unquoted value.
   fn after_open_tag(&mut self, ch: u8) {
     use State::*;
     use TokenKind as K;
@@ -628,7 +643,10 @@ impl Tokenizer {
     }
   }
 
-  /// Complete tokenization, preserving the original EOF recovery rules.
+  /// Tokenize the remaining input and apply the parser's EOF recovery rules.
+  ///
+  /// Incomplete attributes and tags remain typed tokens; no error is returned for unfinished
+  /// input.
   fn run(mut self) -> Vec<Token> {
     while self.index < self.source.len() {
       self.step();
@@ -667,19 +685,24 @@ impl Tokenizer {
   }
 }
 
-/// Tokenize a fragment, using byte and Unicode-scalar offsets.
+/// Tokenize a sanitized fragment with the default parsing options.
+///
+/// Each token has byte and Unicode-scalar ranges into the sanitized input.
 #[cfg(test)]
 pub(crate) fn tokenize(input: &str) -> Vec<Token> {
   tokenize_with_options(input, ParseOptions::default())
 }
 
-/// Tokenize a fragment with the same minimal-HTML option as the parser.
+/// Tokenize a fragment after removing carriage returns, using `options`.
+///
+/// The returned token ranges refer to the text after carriage returns are removed. This function
+/// does not return an error; unfinished markup is represented by tokens at end of input.
 pub(crate) fn tokenize_with_options(input: &str, options: ParseOptions) -> Vec<Token> {
   let input = crate::sanitize(input);
   Tokenizer::new(&input, options).run()
 }
 
-/// Whether the source parser treats this name as a void element.
+/// Return whether the parser treats `name` as a void element.
 fn self_closing(name: &str) -> bool {
   matches!(
     name,
@@ -687,12 +710,12 @@ fn self_closing(name: &str) -> bool {
   )
 }
 
-/// Whether a directly nested tag implicitly closes its parent of the same name.
+/// Return whether a directly nested tag of this name closes its same-name parent.
 fn no_nesting(name: &str) -> bool {
   matches!(name, "li" | "option" | "select" | "textarea")
 }
 
-/// Copy a token's source range and value into a text node.
+/// Copy a token's ranges and value into a text node.
 fn text(token: &Token) -> Text {
   Text {
     byte_start: token.byte_start,
@@ -703,7 +726,7 @@ fn text(token: &Token) -> Text {
   }
 }
 
-/// Create an attribute from its first token.
+/// Start an attribute from its first token, with no value yet.
 fn attribute(token: &Token) -> Attribute {
   let mut name = text(token);
   name.value.make_ascii_lowercase();
@@ -715,7 +738,10 @@ fn attribute(token: &Token) -> Attribute {
   }
 }
 
-/// Construct an attribute value from its initial token.
+/// Build an attribute value from its first value token.
+///
+/// Quoted tokens lose their surrounding quotes in `value`; an unfinished opening quote at EOF
+/// has no closing quote to remove.
 fn attribute_value(token: &Token) -> AttributeValue {
   let quote = match token.kind {
     TokenKind::AttrValueNq => None,
@@ -770,7 +796,9 @@ struct Parser {
 }
 
 impl Parser {
-  /// Create a parser for an already tokenized fragment.
+  /// Create a parser for `input` and its token stream.
+  ///
+  /// The input and tokens must describe the same sanitized text.
   fn new(input: &str, tokens: Vec<Token>) -> Self {
     Self {
       source: input.as_bytes().to_vec(),
@@ -784,7 +812,9 @@ impl Parser {
     }
   }
 
-  /// Return a mutable tag stored in the arena.
+  /// Return the arena tag at `id`.
+  ///
+  /// The parser stack stores only tag ids, so a text node here indicates an internal bug.
   fn tag_mut(&mut self, id: usize) -> &mut ArenaTag {
     match &mut self.nodes[id] {
       ArenaNode::Tag(tag) => tag,
@@ -792,7 +822,10 @@ impl Parser {
     }
   }
 
-  /// Push a node into the current body, applying same-name implicit closing.
+  /// Add a node to its parent or to the root list and return its arena id.
+  ///
+  /// For selected elements, a directly nested element with the same name closes its parent at the
+  /// new element's start.
   fn push(&mut self, node: ArenaNode, end: usize) -> usize {
     if let (Some(&parent), ArenaNode::Tag(child)) = (self.stack.last(), &node) {
       if let ArenaNode::Tag(current) = &self.nodes[parent] {
@@ -816,7 +849,7 @@ impl Parser {
     id
   }
 
-  /// Append a literal to the current text node, or create one.
+  /// Append literal text to the current text node, or add a new text node.
   fn literal(&mut self, token: &Token) {
     if let Some(id) = self.current_text {
       if let ArenaNode::Text(node) = &mut self.nodes[id] {
@@ -830,7 +863,10 @@ impl Parser {
     }
   }
 
-  /// Parse an opening tag and its attributes, retaining malformed EOF state.
+  /// Read an opening tag and its attributes from the remaining tokens.
+  ///
+  /// A complete opener becomes either a child-bearing or self-closing tag. If input ends first,
+  /// keep the captured opening source and mark the tag incomplete.
   fn open_tag(&mut self, token: &Token) {
     self.current_text = None;
     let start = token.byte_start - 1;
@@ -958,7 +994,10 @@ impl Parser {
     }
   }
 
-  /// Parse comment and processing-instruction tokens as special tag nodes.
+  /// Read a comment, declaration, or processing instruction into a special tag node.
+  ///
+  /// Keep an unfinished special tag incomplete, and record a closing range only when its
+  /// terminator is present.
   fn special_tag(&mut self, id: usize) {
     self.tag_mut(id).tag.open.value.insert(0, '<');
     // EOF immediately after a declaration opener leaves an incomplete node.
@@ -1005,7 +1044,10 @@ impl Parser {
     tag.byte_end = end;
   }
 
-  /// Close the nearest matching ancestor, leaving intervening nodes unclosed.
+  /// Close the nearest open tag whose name matches this closing token.
+  ///
+  /// Intervening tags remain unclosed. An unmatched closing tag is ignored; a closing token that
+  /// lacks `>` is kept as literal text instead.
   fn close_tag(&mut self, token: &Token) {
     // The tokenizer emits a closing-tag token at EOF even without the final `>`.
     // Keep it as literal text instead of closing an AST node or dropping its source.
@@ -1047,7 +1089,7 @@ impl Parser {
     }
   }
 
-  /// Resolve arena indices to owned nodes.
+  /// Copy the node at `id` and resolve its child ids into owned nodes.
   fn finish_node(&self, id: usize) -> Node {
     match &self.nodes[id] {
       ArenaNode::Text(node) => Node::Text(node.clone()),
@@ -1061,7 +1103,10 @@ impl Parser {
     }
   }
 
-  /// Parse the complete token stream into source-spanned nodes.
+  /// Read every token and return the source-spanned root nodes.
+  ///
+  /// Unexpected attribute-level tokens outside an opening tag return an error at that token's
+  /// starting byte.
   fn run(mut self) -> Result<Vec<Node>, ParseError> {
     while self.index < self.tokens.len() {
       let token = self.tokens[self.index].clone();
@@ -1078,10 +1123,7 @@ impl Parser {
         }
       }
       let consumed = &self.tokens[self.index];
-      let end = consumed.byte_end + usize::from(
-        matches!(consumed.kind, TokenKind::OpenTagEnd | TokenKind::CloseTag)
-          && self.source.get(consumed.byte_end) == Some(&b'>'),
-      );
+      let end = consumed.byte_end + usize::from(matches!(consumed.kind, TokenKind::OpenTagEnd | TokenKind::CloseTag) && self.source.get(consumed.byte_end) == Some(&b'>'));
       // Open ancestors contain all consumed source, including ignored closing tags.
       for index in 0..self.stack.len() {
         let id = self.stack[index];
@@ -1094,19 +1136,28 @@ impl Parser {
   }
 }
 
-/// Parse an HTML fragment with the original parser's default options.
+/// Parse a fragment using the default options.
+///
+/// Returns source-spanned root nodes, or an error if the token stream contains an unexpected
+/// token. The parser removes carriage returns before recording ranges.
 pub fn parse(input: &str) -> Result<Vec<Node>, ParseError> {
   parse_with_options(input, ParseOptions::default())
 }
 
-/// Parse an HTML fragment with explicit minimal-HTML options.
+/// Parse a fragment using `options`.
+///
+/// In minimal HTML mode, only allowlisted tags become tag nodes; other markup remains text.
+/// Returns an error for an unexpected token. The parser removes carriage returns first, so ranges
+/// refer to the resulting text.
 pub fn parse_with_options(input: &str, options: ParseOptions) -> Result<Vec<Node>, ParseError> {
   let input = crate::sanitize(input);
   Parser::new(&input, tokenize_with_options(&input, options)).run()
 }
 
-/// Serialize nodes as HTML. Incomplete opening tags preserve their original source.
-/// This does not escape or sanitize node values.
+/// Serialize nodes as HTML without escaping or sanitizing their values.
+///
+/// Complete tags are rebuilt from their names, attributes, and children. Incomplete opening tags
+/// keep their captured source text.
 pub fn stringify(nodes: &[Node]) -> String {
   let mut output = String::new();
   for node in nodes {
@@ -1118,7 +1169,10 @@ pub fn stringify(nodes: &[Node]) -> String {
   output
 }
 
-/// Serialize one tag, normalizing opening-tag whitespace like the source serializer.
+/// Serialize one tag, preserving source spelling where its ranges still map to the opener.
+///
+/// Incomplete openers are copied as-is. Other opening tags use normalized spacing between
+/// attributes; child tags get a closing tag only if parsing found a complete close.
 fn stringify_tag(tag: &Tag, output: &mut String) {
   if matches!(tag.body, Body::Incomplete) {
     // Re-emitting the captured opener preserves malformed source exactly.
@@ -1178,11 +1232,11 @@ fn stringify_tag(tag: &Tag, output: &mut String) {
   }
 }
 
-/// Visit nodes depth-first, invoking `enter` before and `leave` after each node.
+/// Visit each node depth-first, calling `enter` before its children and `leave` after them.
 ///
-/// The parent is absent for root nodes; the index is relative to the parent body.
+/// Root nodes have no parent. Each callback receives the node's index in its parent's child list.
 pub fn walk(nodes: &[Node], enter: &mut impl FnMut(&Node, Option<&Node>, usize), leave: &mut impl FnMut(&Node, Option<&Node>, usize)) {
-  /// Visit one sibling list with a shared parent.
+  /// Visit one sibling list and pass its shared parent to each callback.
   fn visit(nodes: &[Node], parent: Option<&Node>, enter: &mut impl FnMut(&Node, Option<&Node>, usize), leave: &mut impl FnMut(&Node, Option<&Node>, usize)) {
     for (index, node) in nodes.iter().enumerate() {
       enter(node, parent, index);
@@ -1318,13 +1372,16 @@ mod tests {
     let div = tag(&ast[0]);
     assert!(div.close.is_none());
     assert_eq!(stringify(&ast), source);
-    assert_eq!(children(div), &[Node::Text(Text {
-      byte_start: 5,
-      byte_end: source.len(),
-      char_start: 5,
-      char_end: source.chars().count(),
-      value: "text</div".into(),
-    })]);
+    assert_eq!(
+      children(div),
+      &[Node::Text(Text {
+        byte_start: 5,
+        byte_end: source.len(),
+        char_start: 5,
+        char_end: source.chars().count(),
+        value: "text</div".into(),
+      })]
+    );
   }
 
   #[test]
@@ -1493,7 +1550,7 @@ mod tests {
   }
 
   #[test]
-  /// Port the upstream literal, tag, declaration and comment tokenizer cases.
+  /// Check token output for text, tags, declarations, and comments.
   fn tokenizer_spec_basic_cases() {
     use TokenKind::*;
     for (input, expected) in [
@@ -1624,7 +1681,7 @@ mod tests {
   }
 
   #[test]
-  /// Port upstream raw-text tokenizer cases for all configured text elements.
+  /// Check how text modes treat apparent tags inside their content.
   fn tokenizer_spec_text_elements() {
     use TokenKind::*;
     for name in ["title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script"] {
@@ -1643,7 +1700,7 @@ mod tests {
   }
 
   #[test]
-  /// Port upstream parse scenarios for attributes, comments and legacy void elements.
+  /// Check attribute parsing, comment handling, and void elements.
   fn parser_spec_scenarios() {
     let ast = parse("<div a1 b2=c3 d4 = e5 f6='g7' h8=\"i9\" />").unwrap();
     let div = tag(&ast[0]);
@@ -1679,7 +1736,7 @@ mod tests {
   }
 
   #[test]
-  /// Port the nested-tag and case-preserving parse scenarios with exact source positions.
+  /// Check nested tags, source spelling, and exact source ranges.
   fn parser_spec_nested_positions() {
     let source = "<DIV id=\"1\">hello<h1>head</h1><img src=x><div>nested</div></DIV>";
     let ast = parse(source).unwrap();

@@ -1,6 +1,9 @@
 use unicode_normalization::{UnicodeNormalization, char::canonical_combining_class};
 
-/// Decompose to NFD, then sort each mark run by CCC and code point for deterministic ties.
+/// Decompose text to NFD and sort each run of combining marks.
+///
+/// Sort by combining class, then by code point when classes match. Characters with no
+/// combining class stay in place and separate the runs.
 pub(crate) fn ordered_nfd(text: &str) -> String {
   let mut decomposed: Vec<char> = text.nfd().collect();
   let mut index = 0;
@@ -24,7 +27,7 @@ pub(crate) fn ordered_nfd(text: &str) -> String {
 mod tests {
   use super::ordered_nfd;
 
-  /// Sort by CCC first and use code point order to resolve equal-CCC marks.
+  /// Sort marks by combining class, then by code point for equal classes.
   #[test]
   fn mark_order_is_deterministic_for_equal_classes() {
     assert_eq!(ordered_nfd("a\u{0301}\u{0300}"), "a\u{0300}\u{0301}");

@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, error::Error, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// A serializable Unicode-to-TeX value.
+/// TeX output and flags for one Unicode character or sequence.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeX {
   pub text: Option<String>,
@@ -18,27 +18,27 @@ pub struct TeX {
   pub alt: Option<Vec<String>>,
 }
 
-/// A serializable character map with deterministic key order.
+/// Unicode keys mapped to TeX values, in sorted key order.
 pub type CharacterMap = BTreeMap<String, TeX>;
 
-/// Package names mapped to their character overrides.
+/// Package names mapped to the character overrides they provide.
 pub type PackageMaps = BTreeMap<String, CharacterMap>;
 
-/// A selected stopgap's TeX and package-specific alternatives.
+/// A base fallback and packages that can provide a better mapping.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StopgapMapping {
-  /// Base TeX used to verify that this fallback survived mapping selection.
+  /// Base TeX used to check whether this fallback remains selected.
   pub tex: String,
-  /// Distinct package candidates, not requirements of the fallback TeX.
+  /// Packages offering alternatives; these are not needed for the fallback TeX.
   pub packages: Vec<String>,
 }
 
-/// Stopgap metadata for each output mode of a Unicode key.
+/// Fallback metadata for the text and math forms of a Unicode key.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stopgap {
-  /// Text-mode fallback, if one is defined.
+  /// Text fallback, when one is defined.
   pub text: Option<StopgapMapping>,
-  /// Math-mode fallback, if one is defined.
+  /// Math fallback, when one is defined.
   pub math: Option<StopgapMapping>,
 }
 
@@ -54,10 +54,11 @@ pub struct UnicodeTables {
   pub stopgaps: BTreeMap<String, Stopgap>,
 }
 
-/// Serialize Unicode-to-LaTeX mappings and stopgap candidates into compressed binary format.
+/// Build and compress the Unicode-to-LaTeX tables in `output`.
 ///
-/// Stopgap keys use the same deterministic NFD ordering as character maps;
-/// conflicting normalized entries fail the build. Postcard is compressed with DEFLATE.
+/// Character keys and stopgap keys use the same ordered NFD form. If two
+/// equivalent keys have different values, generation returns an error.
+/// Serialization and file-write failures are also returned.
 pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
   let mut unicode_tables = UnicodeTables {
     minimal: Default::default(),
@@ -125,7 +126,10 @@ pub fn generate(tables: &[(&str, Value)], output: &Path) -> Result<()> {
   Ok(())
 }
 
-/// Extract character mappings from a JSON object.
+/// Read a JSON object as a normalized Unicode-to-TeX map.
+///
+/// Equivalent normalized keys must have the same TeX value; otherwise return
+/// an error. The input must be a JSON object.
 fn extract_character_map(map: &Value) -> Result<CharacterMap> {
   let mut entries = BTreeMap::new();
   for (unicode, entry) in map.as_object().unwrap() {
@@ -152,7 +156,9 @@ fn extract_character_map(map: &Value) -> Result<CharacterMap> {
   Ok(entries)
 }
 
-/// Extract package-specific character maps.
+/// Read package names and their character maps from a JSON object.
+///
+/// Return an error if any character map contains conflicting normalized keys.
 fn extract_package_maps(packages: &Value) -> Result<PackageMaps> {
   let mut maps = BTreeMap::new();
   for (package, map) in packages.as_object().unwrap() {

@@ -1,13 +1,13 @@
 use regex::{Regex, RegexBuilder};
 use std::sync::LazyLock;
 
-/// Title-casing exceptions, with multiword phrases before single-word alternatives so phrase
-/// matches take precedence over their first word.
+/// Matches words and phrases that title casing normally keeps lowercase.
 ///
-/// A match requires tokenizer whitespace or end-of-input; `or:` is a special case accepted only before tokenizer whitespace.
-/// Delimiters are excluded from the preposition capture.
-/// ASCII case is ignored except for one-letter alternatives, which are lowercase-only so uppercase
-/// initials are not classified as prepositions. The accented character in `vis-à-vis` remains exact.
+/// Longer phrases come first so they match before their first word alone. A match ends at
+/// tokenizer whitespace or the end of the input. The captured preposition excludes that
+/// delimiter. `or:` is accepted only before whitespace. Matching ignores ASCII letter case,
+/// except for single-letter words, which match only in lowercase so initials remain uppercase.
+/// The accented `à` in `vis-à-vis` must match exactly.
 pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
   let ws = r"(?u:[\x20\t\n\u{00a0}]+)";
   let pattern = r"(?x)
@@ -66,9 +66,7 @@ pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
     | to | up | vs | (?-i:[a-hj-uw-z])
   ))([\x20\t\n\u{00a0}]|$)
   )
-".replace("{ws}", ws);
-  RegexBuilder::new(&pattern)
-    .case_insensitive(true)
-    .build()
-    .unwrap()
+"
+  .replace("{ws}", ws);
+  RegexBuilder::new(&pattern).case_insensitive(true).build().unwrap()
 });

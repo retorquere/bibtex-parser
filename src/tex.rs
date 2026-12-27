@@ -1,7 +1,8 @@
-//! Parse field fragments into a source-spanned TeX AST, then render them according to field mode.
-//! Parsing owns groups, environments, control sequence arguments, and literal control sequence boundaries. Rendering
-//! owns Unicode conversion, supported markup, and unsupported-control sequence policy. The casing module
-//! runs afterward, using temporary root-group markers to restore author-supplied case protection.
+//! Parse TeX field text into nodes, then render those nodes for the field type.
+//!
+//! Parsing records groups, environments, arguments, and source positions. Rendering converts
+//! supported commands and applies the policy for unsupported commands. A later casing pass uses
+//! temporary markers to keep author-protected text in its original case.
 
 use crate::casing::{CaseProtection, needs_case_protection};
 use regex::Regex;
@@ -10,17 +11,17 @@ use std::{
   sync::LazyLock,
 };
 
-/// Locate the literal contents of `\verb` or `\path` starting at a backslash.
+/// Find the contents of a `\verb` or `\path` command.
 ///
-/// The character immediately after the name must be non-alphanumeric. It closes its own
-/// literal, except that braces nest in `\path{...}` and a backslash protects the following
-/// character from affecting that nesting. For other delimiters, the first closing delimiter wins;
-/// backslashes do not escape delimiters, and `*` is a delimiter.
-/// The returned character-index range excludes both delimiters; `range.end + 1` is the
-/// first character after the control sequence. Missing delimiters return `None` without consuming input.
+/// `chars` is the source split into Unicode characters, and `start` points to the command's
+/// backslash. The character after the command name is its delimiter and must not be a letter or
+/// digit. Braced `\path` content may contain nested braces; a backslash protects the next
+/// character from brace counting. Other delimiters close at their first match. The returned range
+/// indexes `chars` and excludes the delimiters. Return `None` for an unknown command or missing
+/// delimiter.
 ///
-/// Both BibTeX value scanning and TeX AST construction use this rule so literal braces,
-/// quotes, dollars, and comments cannot be interpreted before the TeX parser sees them.
+/// The BibTeX scanner and this parser share this rule so literal braces, quotes, dollars, and
+/// comments inside these commands are not treated as syntax.
 pub(crate) fn verbatim_range(chars: &[char], start: usize) -> Option<std::ops::Range<usize>> {
   let source = chars.get(start..)?;
   let path = source.starts_with(&['\\', 'p', 'a', 't', 'h']);
@@ -51,14 +52,13 @@ pub(crate) fn verbatim_range(chars: &[char], start: usize) -> Option<std::ops::R
       position += 1;
     }
     (depth == 0).then_some(position)?
-  }
-  else {
+  } else {
     content_start + chars[content_start..].iter().position(|character| *character == delimiter)?
   };
   Some(content_start..content_end)
 }
 
-/// A source position with a UTF-16 offset and 1-based line and column coordinates.
+/// A source location using UTF-16 offsets and one-based line and column numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourcePosition {
   /// UTF-16 code-unit offset from the beginning of the source.
@@ -69,7 +69,7 @@ pub(crate) struct SourcePosition {
   pub(crate) column: usize,
 }
 
-/// The half-open source range occupied by a TeX AST node.
+/// A source range from its included start position to its excluded end position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceSpan {
   /// Inclusive start position.
@@ -78,7 +78,7 @@ pub(crate) struct SourceSpan {
   pub(crate) end: SourcePosition,
 }
 
-/// A TeX parse result whose span covers the complete source fragment.
+/// The parsed nodes and full source range for one TeX fragment.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ast {
@@ -88,7 +88,7 @@ pub(crate) struct Ast {
   pub(crate) span: SourceSpan,
 }
 
-/// A structural node in the TeX fragment parser's syntax tree.
+/// One piece of parsed TeX text, markup, or structure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Node {
   /// Ordinary source characters kept together until a syntax boundary.
@@ -140,19 +140,21 @@ include!("../shared/unicode_mapping.rs");
 const UNICODE_TABLES_COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unicode_tables.deflate"));
 static DECODED_UNICODE_MAPPINGS: LazyLock<HashMap<String, UnicodeMapping>> = LazyLock::new(decode_unicode_mappings);
 
-/// Recursive-descent parser state for one TeX fragment.
+/// Parser state for one TeX fragment.
 struct Parser {
   chars: Vec<char>,
   positions: Vec<SourcePosition>,
   position: usize,
-  /// Active environment names; inner parsers return parent terminators without consuming them.
+  /// Open environments. A nested parser leaves its parent's closing command unread.
   environment_ends: Vec<String>,
   control_sequence_definitions: HashMap<String, Vec<Node>>,
 }
 
 impl Parser {
-  /// Initialize a scalar-indexed parser with reusable control sequences and UTF-16 source-boundary metadata.
-  /// Offsets start at zero; lines and columns start at one, and columns count UTF-16 code units.
+  /// Prepare to parse `source` with the supplied custom command definitions.
+  ///
+  /// Parsing indexes Unicode characters. Each character boundary also stores a UTF-16 offset
+  /// and one-based line and column, so returned spans use the positions expected by callers.
   fn new_with_control_sequence_definitions(source: &str, control_sequence_definitions: HashMap<String, Vec<Node>>) -> Self {
     let chars: Vec<char> = source.chars().collect();
     let mut positions = Vec::with_capacity(chars.len() + 1);
@@ -164,8 +166,7 @@ impl Parser {
       if *ch == '\n' {
         line += 1;
         column = 1;
-      }
-      else {
+      } else {
         column += ch.len_utf16();
       }
       positions.push(SourcePosition { offset, line, column });
@@ -179,18 +180,22 @@ impl Parser {
     }
   }
 
-  /// Convert character-indexed parser bounds into a UTF-16 source range.
+  /// Return the source range between two character indexes.
+  ///
+  /// The parser records a position for each character boundary. `start` is included and `end`
+  /// is excluded.
   fn span(&self, start: usize, end: usize) -> SourceSpan {
     SourceSpan { start: self.positions[start], end: self.positions[end] }
   }
 
-  /// Translate a UTF-16 source offset back to the parser's character index.
-  /// Panics if the offset is not one of the recorded scalar boundaries.
+  /// Find the character index for a recorded UTF-16 source offset.
+  ///
+  /// Panics if `offset` is not a character boundary in the source.
   fn char_index(&self, offset: usize) -> usize {
     self.positions.binary_search_by_key(&offset, |position| position.offset).expect("source positions are recorded at every character boundary")
   }
 
-  /// Return a node's span when comment metadata needs to inspect its predecessor.
+  /// Get the source range stored on a node.
   fn node_span(&self, node: &Node) -> SourceSpan {
     match node {
       Node::String(_, span) | Node::Whitespace(_, span) | Node::Parbreak(span) | Node::Group(_, span) | Node::Expansion(_, span) | Node::InlineMath(_, span) | Node::Verb(_, span) => *span,
@@ -198,9 +203,11 @@ impl Parser {
     }
   }
 
-  /// Parse nodes until EOF or a terminator owned by this recursive context is reached.
-  /// Group and math closes consume their delimiters; environment recovery can hand an outer
-  /// terminator back to its owner. The boolean reports a matched close, not merely EOF.
+  /// Parse nodes until the input ends or this group, math section, or environment closes.
+  ///
+  /// Closing braces and math delimiters are consumed by their owner. A nested environment leaves
+  /// an outer environment's closing command unread. The returned boolean is true only when this
+  /// call consumed its matching close.
   fn sequence(&mut self, grouped: bool, math: Option<MathDelimiter>, environment_end: Option<&str>) -> (Vec<Node>, bool) {
     let mut nodes = Vec::new();
     let mut text = String::new();
@@ -275,8 +282,7 @@ impl Parser {
           let (content, matched) = self.sequence(true, math, environment_end);
           if matched {
             nodes.push(Node::Group(content, self.span(start, self.position)));
-          }
-          else {
+          } else {
             // A missing close must not hide the opener or discard the content parsed so far.
             nodes.push(Node::String("{".to_string(), self.span(start, start + 1)));
             nodes.extend(content);
@@ -292,8 +298,7 @@ impl Parser {
               let environment = arguments.first().map(|argument| serialize_argument(argument)).unwrap_or_default().trim().to_string();
               if environment.is_empty() {
                 nodes.push(Node::ControlSequence { name, arguments, span });
-              }
-              else {
+              } else {
                 // A nested parser may return a parent's end token for its owner to consume.
                 self.environment_ends.push(environment.clone());
                 let (content, matched) = self.sequence(false, math, Some(&environment));
@@ -304,8 +309,7 @@ impl Parser {
                     content,
                     span: self.span(start, self.position),
                   });
-                }
-                else {
+                } else {
                   // An unclosed environment falls back to its opening control sequence and body,
                   // rather than inventing a closing delimiter or losing source content.
                   nodes.push(Node::ControlSequence { name, arguments, span });
@@ -434,8 +438,7 @@ impl Parser {
               nodes.pop();
             }
             nodes.push(Node::Parbreak(self.span(parbreak_start, self.position)));
-          }
-          else {
+          } else {
             Self::push_whitespace(&mut nodes, self.chars[start..self.position].iter().collect(), self.span(start, self.position));
           }
         }
@@ -462,22 +465,22 @@ impl Parser {
 
   /// Merge adjacent whitespace only when source spans touch; gaps must retain distinct nodes.
   fn push_whitespace(nodes: &mut Vec<Node>, content: String, span: SourceSpan) {
-    if let Some(Node::Whitespace(previous, previous_span)) = nodes.last_mut() && previous_span.end.offset == span.start.offset {
+    if let Some(Node::Whitespace(previous, previous_span)) = nodes.last_mut()
+      && previous_span.end.offset == span.start.offset
+    {
       previous.push_str(&content);
       previous_span.end = span.end;
-    }
-    else {
+    } else {
       nodes.push(Node::Whitespace(content, span));
     }
   }
 
-  /// Parse a control sequence name and consume its arguments, handling aliases and custom definitions.
+  /// Parse a command name and its arguments.
   ///
-  /// Unlisted custom control sequences do not consume following groups. Zero-argument control words
-  /// discard one trailing delimiter whitespace node, while math-mode `_` and `^` take one
-  /// argument. `\a` is a `tabbing` control word which requires an immediately adjacent accent character; a bare
-  /// `\a` is probably an accidental use of \a outside `tabbing` so we just discard it. `url` and `href` replace
-  /// their first parsed argument with its raw printed text.
+  /// Known commands consume their listed number of arguments; unknown commands leave following
+  /// groups alone. Math `_` and `^` each take one argument. A zero-argument control word consumes
+  /// its delimiter space. The special `\a` form is kept only when an accent character follows it.
+  /// For `url` and `href`, the destination is stored as literal source text.
   fn parse_control_sequence(&mut self, math: Option<MathDelimiter>, environment_end: Option<&str>) -> Node {
     let control_sequence_start = self.position;
     self.position += 1;
@@ -493,8 +496,7 @@ impl Parser {
       while self.position < self.chars.len() && self.chars[self.position].is_alphabetic() {
         self.position += 1;
       }
-    }
-    else {
+    } else {
       self.position += 1;
     }
     let mut name: String = self.chars[start..self.position].iter().collect();
@@ -560,7 +562,7 @@ impl Parser {
     Node::ControlSequence { name, arguments, span: control_sequence_span }
   }
 
-  /// Consume one optional square-bracket argument, respecting braces and escaped delimiters.
+  /// Skip one square-bracket argument, if present.
   ///
   /// `\newcommand` arity and default arguments are syntax around the replacement body. Skip those
   /// bracketed sections so they are not included in rendered field text.
@@ -588,8 +590,10 @@ impl Parser {
     false
   }
 
-  /// Skip horizontal space or one line ending and its indentation before a control sequence argument.
-  /// A second consecutive line ending is left in place as paragraph structure.
+  /// Skip spaces before a command argument without crossing a paragraph break.
+  ///
+  /// This consumes spaces or tabs, or one line ending and its indentation. It leaves two
+  /// consecutive line endings untouched.
   fn skip_argument_space(&mut self) {
     if self.position >= self.chars.len() {
       return;
@@ -615,12 +619,11 @@ impl Parser {
     }
   }
 
-  /// Parse a braced control sequence argument, nested control sequence, or single-token argument.
+  /// Parse one command argument.
   ///
-  /// Braced arguments remain `Group` nodes so rendering can preserve their structure and use
-  /// root groups for title case protection. Malformed groups retain a literal opening brace
-  /// followed by the content parsed so far; ignored empty control sequences contribute no argument node.
-  /// Return `None` when EOF or the current group's closing brace means no argument token is present.
+  /// A braced argument remains a `Group`. If its closing brace is missing, keep the opening brace
+  /// as text and return the content parsed so far. Return `None` at end of input or before the
+  /// enclosing group's closing brace.
   fn argument(&mut self, math: Option<MathDelimiter>, environment_end: Option<&str>) -> Option<Vec<Node>> {
     if self.position >= self.chars.len() || self.chars[self.position] == '}' {
       // The enclosing sequence owns a closing brace; leave it unconsumed for group recovery.
@@ -635,17 +638,14 @@ impl Parser {
       if !matched {
         content.insert(0, Node::String("{".to_string(), self.span(start, start + 1)));
         Some(content)
-      }
-      else {
+      } else {
         Some(vec![Node::Group(content, self.span(start, self.position))])
       }
     // An unbraced argument may itself be a control sequence; otherwise it consumes one character.
-    }
-    else if self.chars[self.position] == '\\' {
+    } else if self.chars[self.position] == '\\' {
       let node = self.parse_control_sequence(math, environment_end);
       Some(if matches!(&node, Node::Expansion(children, _) if children.is_empty()) { Vec::new() } else { vec![node] })
-    }
-    else {
+    } else {
       let start = self.position;
       let ch = self.chars[self.position];
       self.position += 1;
@@ -653,9 +653,10 @@ impl Parser {
     }
   }
 
-  /// Parse a delimited literal token and retain its source range including delimiters.
-  /// Matched control sequences share the BibTeX scanner's delimiter rules. If that lookup fails,
-  /// retain the permissive TeX-only fallback: consume through the delimiter or EOF.
+  /// Parse a `\verb` or `\path` command and return its literal contents.
+  ///
+  /// Use the shared delimiter rules when they match. Otherwise, consume through the next copy of
+  /// the delimiter or end of input. The node's source range includes the command and delimiters.
   fn verbatim(&mut self, start: usize) -> Node {
     if let Some(range) = verbatim_range(&self.chars, start) {
       let contents = self.chars[range.clone()].iter().collect();
@@ -701,10 +702,10 @@ impl Parser {
     true
   }
 
-  /// Expand nested custom control sequences with a recursion limit for self-referential definitions.
+  /// Expand a stored custom command body.
   ///
-  /// Invocation arguments and `#1`-style placeholders are not substituted; the stored body is
-  /// expanded recursively as written.
+  /// Nested stored commands are expanded up to 32 levels. Invocation arguments and `#1`-style
+  /// placeholders are not substituted. At the depth limit, keep the command as a node.
   fn expand_control_sequence(&self, name: &str, depth: usize, arguments: &[Vec<Node>], span: SourceSpan) -> Vec<Node> {
     if depth >= 32 {
       // Preserve the recursive call instead of overflowing on a self-referential definition.
@@ -782,7 +783,9 @@ impl Parser {
   }
 }
 
-/// Return the argument arity for markup control sequences and combining control sequences.
+/// Return how many arguments the parser reads for a known command.
+///
+/// Accents use the generated mapping table. `_` and `^` take an argument only in math.
 fn narguments(name: &str, in_math: bool) -> usize {
   // Accent arity comes from the generated combining table rather than a second accent list.
   if unicode_mapping(&format!("\\{name}")).is_some_and(|mapping| mapping.combining.is_some()) {
@@ -801,7 +804,9 @@ fn narguments(name: &str, in_math: bool) -> usize {
   }
 }
 
-/// Build a TeX syntax tree from a field fragment without loading or parsing Unicode JSON at runtime.
+/// Parse a TeX fragment for tests and return its nodes with the full source range.
+///
+/// This helper uses no custom command definitions.
 #[cfg(test)]
 pub(crate) fn parse(source: &str) -> Ast {
   let mut parser = Parser::new_with_control_sequence_definitions(source, HashMap::new());
@@ -810,29 +815,28 @@ pub(crate) fn parse(source: &str) -> Ast {
   Ast { content, span }
 }
 
-/// Shared renderer configuration and accumulated results for one library normalization.
+/// Renderer settings and results shared across one library parse.
 ///
-/// The renderer carries URL and unsupported-control sequence policies, shares control sequence definitions across
-/// values, deduplicates diagnostics across fields, and applies its configured case policy wherever
-/// the field context enables title protection.
+/// It shares custom commands and deduplicates errors across fields. Each field supplies its own
+/// rendering context, including whether title case protection applies.
 #[derive(Default)]
 pub(crate) struct LibraryRenderer {
   /// First error for each unsupported construct, in the order it was encountered.
   pub(crate) errors: Vec<super::ParseError>,
-  /// Stable kind/name identifiers used to suppress duplicate control sequence and environment errors.
+  /// Command and environment keys already reported as errors.
   unhandled: HashSet<String>,
   /// Output policy for unsupported nodes.
   pub(crate) unsupported: Option<super::UnsupportedHandler>,
   /// Whether URL control sequences return case-protected destinations instead of links.
   pub(crate) plain_urls: bool,
-  /// Configured policy for title content; recursive visits never modify it.
+  /// Configured case policy for title text.
   case_protection: CaseProtection,
   /// Control sequence definitions shared across preambles, strings, and fields in one library parse.
   control_sequence_definitions: HashMap<String, Vec<Node>>,
 }
 
 impl LibraryRenderer {
-  /// Create a library-scoped renderer with its output and case-protection policies.
+  /// Create a renderer with the policies used for one library.
   pub(crate) fn new(unsupported: Option<super::UnsupportedHandler>, plain_urls: bool, case_protection: CaseProtection) -> Self {
     Self {
       unsupported,
@@ -842,7 +846,9 @@ impl LibraryRenderer {
     }
   }
 
-  /// Parse and render one field using the renderer's configured case-protection policy.
+  /// Parse and render one field, preserving custom commands for later fields.
+  ///
+  /// `context` selects the field's output mode and title rules. Returns the rendered text.
   pub(crate) fn render(&mut self, source: &str, context: RenderContext) -> String {
     let mut parser = Parser::new_with_control_sequence_definitions(source, std::mem::take(&mut self.control_sequence_definitions));
     let (content, _) = parser.sequence(false, None, None);
@@ -850,9 +856,10 @@ impl LibraryRenderer {
     self.render_nodes(&content, context)
   }
 
-  /// Choose fallback output independently of diagnostic collection in `report`.
-  /// No policy preserves reconstructed source; explicit policies emit a script wrapper,
-  /// a bare control sequence name, or nothing. `Throw` uses the same rendering branch as `TeX` here.
+  /// Choose the output for an unsupported command.
+  ///
+  /// With no policy, keep the reconstructed source. `TeX` and `Throw` use a script wrapper,
+  /// `Text` keeps only the command name, and `Ignore` returns an empty string.
   fn render_unsupported(&self, control_sequence: &str, source: &str) -> String {
     match self.unsupported {
       Some(super::UnsupportedHandler::TeX | super::UnsupportedHandler::Throw) => {
@@ -864,11 +871,10 @@ impl LibraryRenderer {
     }
   }
 
-  /// Record an unsupported construct once while preserving its reconstructed TeX source.
+  /// Add one error for an unsupported command or environment.
   ///
-  /// `kind` selects the diagnostic format, `name` forms the deduplication key, and
-  /// `source` is retained as the error input. Control sequence and environment errors are deduplicated;
-  /// callers currently report only those two construct kinds.
+  /// `kind` selects the error wording, `name` is used to suppress duplicates, and `source` is
+  /// stored in the error. A repeated kind and name adds no second error.
   fn report(&mut self, kind: &str, name: &str, source: String) {
     let id = format!("{kind}.{name}");
     if self.unhandled.insert(id) {
@@ -878,14 +884,14 @@ impl LibraryRenderer {
   }
 }
 
-/// Select text, rich-text, or math behavior while rendering a TeX fragment.
+/// Select the output rules for text, rich text, or math.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RenderMode {
-  /// Render ordinary scalar text and TeX markup.
+  /// Render text and supported TeX formatting.
   Text,
-  /// Preserve paragraph and list structure as HTML.
+  /// Keep paragraph and list structure as HTML.
   RichText,
-  /// Use math mappings and math-specific spacing and scripts.
+  /// Use math mappings and math script rules.
   Math,
 }
 
@@ -900,27 +906,27 @@ impl RenderMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// Rendering inputs inherited by one field and adjusted for nested nodes.
+/// Rendering settings inherited by a field and its nested nodes.
 pub(crate) struct RenderContext {
-  /// text, rich-text, or math behavior.
+  /// Select text, rich-text, or math output.
   mode: RenderMode,
-  /// Enables title-specific case protection independently of the render mode.
+  /// Enable case protection for title text.
   title_case_protection: bool,
-  /// Whether eligible title groups should be marked for the later sentence-case pass.
+  /// Mark eligible title groups for the later casing pass.
   mark_case_groups: bool,
-  /// Prevents nested nodes from receiving duplicate case-protection wrappers.
+  /// Avoid adding protection already supplied by an enclosing node.
   protected_ancestor: bool,
-  /// Allows root title-group handling in the field or a root environment body.
+  /// Allow title rules for groups at the field or environment root.
   root_scope: bool,
-  /// Preserves literal source characters instead of converting text ligatures.
+  /// Keep source characters instead of converting text ligatures.
   verbatim: bool,
 }
 
 impl RenderContext {
-  /// Create a field-root context with explicit rendering and title-protection behavior.
+  /// Create settings for the start of a field.
   ///
-  /// Markers are only emitted for title content when `mark_case_groups` is true; recursive
-  /// rendering adjusts scope, mode, and verbatim handling as it enters nested nodes.
+  /// `mark_case_groups` defers title protection to the later casing pass. Nested rendering updates
+  /// these settings as it enters groups and other nodes.
   pub(crate) fn field(mode: RenderMode, title_case_protection: bool, mark_case_groups: bool) -> Self {
     Self {
       mode,
@@ -933,11 +939,10 @@ impl RenderContext {
   }
 }
 
-/// Parse, visit, and trim a TeX fragment using its field rendering mode.
+/// Render and trim a TeX fragment for tests.
 ///
-/// This test-only convenience function discards unsupported-construct diagnostics; production
-/// normalization retains the renderer so errors reach `ParsedLibrary.errors`.
-/// `source` is the raw field value and `mode` is a field mode such as `title` or `richtext`.
+/// `source` is the field text; `mode` can be `title` or `richtext`. This helper does not return
+/// errors for unsupported commands.
 #[cfg(test)]
 pub(crate) fn render(source: &str, mode: &str) -> String {
   let mut renderer = LibraryRenderer::default();
@@ -945,10 +950,10 @@ pub(crate) fn render(source: &str, mode: &str) -> String {
 }
 
 impl LibraryRenderer {
-  /// Render one field to internal markup with an explicit case-protection mode.
+  /// Render one field with the selected case-protection policy.
   ///
-  /// `AsNeeded` is the default; callers can disable protection or require it for every marked group
-  /// without changing the rest of the render pipeline. HTML conversion is deferred to delivery.
+  /// `source` is the field text and `mode` selects its rendering rules. The result is trimmed
+  /// internal markup; HTML conversion happens later.
   #[cfg(test)]
   pub(crate) fn render_with_case_protection(&mut self, source: &str, mode: &str, case_protection: CaseProtection) -> String {
     self.case_protection = case_protection;
@@ -1005,16 +1010,14 @@ impl LibraryRenderer {
 
       if mode == RenderMode::RichText && is_parbreak {
         paragraph_boundary = true;
-      }
-      else if !matches!(node, Node::Comment { .. }) && !rendered.is_empty() {
+      } else if !matches!(node, Node::Comment { .. }) && !rendered.is_empty() {
         paragraph_boundary = false;
       }
 
       let mut rendered = markup.wrap(rendered);
       if context.mark_case_groups && protect_group {
         rendered = format!("<x-case-pending>{rendered}</x-case-pending>");
-      }
-      else if protect_group && self.case_protection.enabled() && needs_case_protection(&rendered) {
+      } else if protect_group && self.case_protection.enabled() && needs_case_protection(&rendered) {
         rendered = format!("<x-case-protected>{rendered}</x-case-protected>");
       }
 
@@ -1069,7 +1072,7 @@ fn collapse_markup_pairs(text: &str, pattern: &Regex) -> String {
 mod markup_collapse_tests {
   use super::collapse_markup;
 
-  /// Preserve all Unicode whitespace while merging matching wrappers.
+  /// Check that matching wrappers merge and all whitespace stays in the result.
   #[test]
   fn collapses_matching_wrappers_and_retains_whitespace() {
     assert_eq!(collapse_markup("<i>one</i> \n\u{00a0}<i>two</i>"), "<i>one \n\u{00a0}two</i>");
@@ -1077,31 +1080,31 @@ mod markup_collapse_tests {
     assert_eq!(collapse_markup("<i>one</i> x <i>two</i>"), "<i>one</i> x <i>two</i>");
   }
 
-  /// Repeat wrapper passes when collapsing one kind exposes another merge opportunity.
+  /// Check that repeated passes merge wrappers exposed by earlier merges.
   #[test]
   fn repeats_until_markup_is_stable() {
     assert_eq!(collapse_markup("<b><i>a</i></b><b><i>b</i></b>"), "<b><i>ab</i></b>");
   }
 }
 
-/// Formatting state activated by TeX declaration control sequences for later siblings in one node list.
+/// Formatting settings that apply to later siblings in one node list.
 #[derive(Default)]
 struct Markup {
-  /// Whether subsequent siblings render inside italic markup.
+  /// Wrap later siblings in emphasis markup.
   emph: bool,
-  /// Whether subsequent siblings render inside bold markup.
+  /// Wrap later siblings in bold markup.
   bold: bool,
-  /// Whether subsequent siblings render inside small-caps markup.
+  /// Wrap later siblings in small-caps markup.
   small_caps: bool,
-  /// Whether subsequent siblings render inside code markup.
+  /// Wrap later siblings in code markup.
   code: bool,
 }
 
 impl Markup {
-  /// Activate a supported declaration control sequence and report whether it should be omitted.
+  /// Enable a supported formatting declaration.
   ///
-  /// `name` is the parsed control sequence name. In text modes, `em`/`it`/`sl`, `bf`, `sc`, and `tt`
-  /// enable formatting for later siblings; other control sequences continue to normal dispatch.
+  /// `name` is the command without its backslash. Return `true` when the command is handled here;
+  /// return `false` when normal command rendering should handle it.
   fn activate(&mut self, name: &str) -> bool {
     let flag = match name {
       "em" | "it" | "sl" => &mut self.emph,
@@ -1114,7 +1117,7 @@ impl Markup {
     true
   }
 
-  /// Wrap one rendered sibling in active markup, from emphasis through code.
+  /// Wrap rendered text in each active formatting tag.
   ///
   /// Empty output stays empty so comments and formatting declarations do not create empty tags.
   fn wrap(&self, mut text: String) -> String {
@@ -1138,10 +1141,10 @@ impl Markup {
 }
 
 impl LibraryRenderer {
-  /// Render one AST node using its context and library renderer.
+  /// Render one parsed node.
   ///
-  /// The context controls text/math/rich-text behavior, verbatim conversion, and title protection;
-  /// the renderer receives unsupported-control sequence diagnostics and supplies their fallback policy.
+  /// `context` selects text, math, or rich-text rules and carries title protection. Unsupported
+  /// commands are reported by the renderer and use its configured fallback.
   fn render_node(&mut self, node: &Node, context: RenderContext) -> String {
     let mode = context.mode;
     match node {
@@ -1183,11 +1186,9 @@ impl LibraryRenderer {
         // and transformed text; ordinary rendering emits no-case markup only when needed.
         if context.mark_case_groups && context.title_case_protection && !context.protected_ancestor {
           format!("<x-case-pending>{rendered}</x-case-pending>")
-        }
-        else if context.title_case_protection && !context.protected_ancestor && self.case_protection.enabled() && needs_case_protection(&rendered) {
+        } else if context.title_case_protection && !context.protected_ancestor && self.case_protection.enabled() && needs_case_protection(&rendered) {
           format!("<x-case-protected>{rendered}</x-case-protected>")
-        }
-        else {
+        } else {
           rendered
         }
       }
@@ -1213,11 +1214,9 @@ impl LibraryRenderer {
             .any(|(index, argument)| !(matches!(name.as_str(), "url" | "href") && index == 0) && matches!(argument.as_slice(), [Node::Group(children, _)] if !children.is_empty() && !matches!(children[0], Node::ControlSequence { .. })));
         if context.mark_case_groups && protect_argument {
           format!("<x-case-pending>{rendered}</x-case-pending>")
-        }
-        else if protect_argument && self.case_protection.enabled() && needs_case_protection(&rendered) {
+        } else if protect_argument && self.case_protection.enabled() && needs_case_protection(&rendered) {
           format!("<x-case-protected>{rendered}</x-case-protected>")
-        }
-        else {
+        } else {
           rendered
         }
       }
@@ -1225,11 +1224,10 @@ impl LibraryRenderer {
   }
 }
 
-/// Convert plain-text ligatures with the generated Unicode-to-LaTeX text map.
+/// Convert mapped text sequences with the generated Unicode-to-LaTeX map.
 ///
-/// `text` is one parsed string node. `Math` mode and `verbatim == true` preserve its bytes;
-/// otherwise the longest matching mapping of up to three Unicode characters is emitted first.
-/// The lookup checks at most three adjacent Unicode characters before copying one unchanged.
+/// `text` is one parsed text node. Math mode and `verbatim` return it unchanged. Otherwise, use
+/// the longest mapping of up to three characters at each position, or copy one unmapped character.
 fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
   if verbatim || mode == RenderMode::Math {
     return text.to_string();
@@ -1253,8 +1251,7 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
     if let Some((end, mapped)) = replacement {
       output.push_str(mapped);
       position = end;
-    }
-    else {
+    } else {
       output.push(characters[position]);
       position += 1;
     }
@@ -1263,11 +1260,10 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
 }
 
 impl LibraryRenderer {
-  /// Render one parsed control sequence argument, returning empty text when it is absent.
+  /// Render one parsed command argument.
   ///
-  /// `arguments` and `index` select the argument; the renderer and context are forwarded to its
-  /// child renderer. Title-protection policy is inherited, but arguments are not root scope; the
-  /// owning control sequence inspects retained groups when applying root-level protection.
+  /// `arguments` and `index` select the value. The child keeps its rendering context but is not
+  /// treated as a field-root group. Return an empty string when the argument is missing.
   fn render_argument(&mut self, arguments: &[Vec<Node>], index: usize, context: RenderContext) -> String {
     arguments
       .get(index)
@@ -1285,9 +1281,10 @@ impl LibraryRenderer {
   }
 }
 
-/// Reconstruct a URL argument as raw TeX, unwrapping one argument group.
+/// Serialize a URL argument without rendering its TeX commands.
 ///
-/// Control sequences and formatting inside the destination remain literal instead of being rendered.
+/// `arguments` and `index` select the value. One enclosing group is removed; a missing argument
+/// returns an empty string.
 fn serialize_verbatim_argument(arguments: &[Vec<Node>], index: usize) -> String {
   let Some(argument) = arguments.get(index) else {
     return String::new();
@@ -1296,12 +1293,11 @@ fn serialize_verbatim_argument(arguments: &[Vec<Node>], index: usize) -> String 
 }
 
 impl LibraryRenderer {
-  /// Render a control sequence using structural cases before exact generated Unicode mappings.
+  /// Render a parsed TeX command.
   ///
-  /// `name` is the TeX control sequence without its escape token; `arguments` are parser-consumed child
-  /// lists. The context selects text/math/rich-text behavior, and the renderer collects unsupported
-  /// control sequences. Explicit visitor cases handle layout and markup; remaining control sequences use exact mode
-  /// mappings, combining marks, then the configured unsupported fallback.
+  /// `name` omits the backslash; `arguments` contains the parsed values. `context` selects the
+  /// output rules. Known layout and formatting commands use built-in handling. Other commands use
+  /// Unicode mappings or the configured unsupported-command policy.
   fn render_control_sequence(&mut self, name: &str, arguments: &[Vec<Node>], context: RenderContext) -> String {
     let mode = context.mode;
     let case_protection = self.case_protection;
@@ -1315,11 +1311,9 @@ impl LibraryRenderer {
         // All-caps markup is explicit author intent, so title casing must preserve its contents.
         return if context.title_case_protection && context.mark_case_groups {
           format!("<x-case-pending>{content}</x-case-pending>")
-        }
-        else if context.title_case_protection && case_protection.enabled() {
+        } else if context.title_case_protection && case_protection.enabled() {
           format!("<x-case-protected>{content}</x-case-protected>")
-        }
-        else {
+        } else {
           content
         };
       }
@@ -1395,8 +1389,7 @@ impl LibraryRenderer {
         let protected_root_argument = context.title_case_protection && context.root_scope && !context.protected_ancestor && matches!(arguments.first().map(Vec::as_slice), Some([Node::Group(children, _)]) if !children.is_empty() && !matches!(children[0], Node::ControlSequence { .. }));
         if protected_root_argument && context.mark_case_groups {
           content = format!("<x-case-pending>{content}</x-case-pending>");
-        }
-        else if protected_root_argument && self.case_protection.enabled() && needs_case_protection(&content) {
+        } else if protected_root_argument && self.case_protection.enabled() && needs_case_protection(&content) {
           content = format!("<x-case-protected>{content}</x-case-protected>");
         }
         return if content.is_empty() { String::new() } else { format!("“{content}”") };
@@ -1483,11 +1476,11 @@ impl LibraryRenderer {
   }
 }
 
-/// Apply a combining accent when its argument has a supported single-node shape.
+/// Apply a combining mark to a supported command argument.
 ///
-/// Some legacy input represents the base as an unknown one-letter control word. Its letter is
-/// accepted only here, after checking for a Unicode mapping; unsupported control sequences elsewhere continue
-/// through the normal unsupported handler.
+/// `arguments` supplies the accent base, `mark` is the combining character, and `mode` selects the
+/// text or math mapping. Return `None` when the argument has an unsupported shape. A legacy
+/// one-letter command is accepted only as this accent's base.
 fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> Option<String> {
   // Missing or empty arguments produce a spacing accent; ambiguous multi-node arguments are
   // rejected rather than flattened into guessed text.
@@ -1521,11 +1514,9 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
       if let Some(mapping) = unicode_mapping(&latex) {
         if mode == RenderMode::Math { mapping.math.as_deref().or(mapping.text.as_deref())?.to_string() } else { mapping.text.as_deref()?.to_string() }
       // Legacy one-letter base control words are accepted only in this accent-argument position.
-      }
-      else if arguments.is_empty() && name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
+      } else if arguments.is_empty() && name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
         name.clone()
-      }
-      else {
+      } else {
         return None;
       }
     }
@@ -1535,14 +1526,11 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
 }
 
 impl LibraryRenderer {
-  /// Render supported environment nodes or report unsupported ones without visiting their bodies.
+  /// Render a supported environment or handle it as unsupported.
   ///
-  /// `name` and `content` identify the parsed environment; context mode controls rich-text wrappers;
-  /// the renderer collects unsupported environments. Title flags are forwarded to supported
-  /// descendants. Leading/trailing whitespace, paragraph breaks, and `\\par` are trimmed before
-  /// known content is rendered. Unknown environments are reported as one construct and preserved as
-  /// TeX, so nested body control sequences do not create extra state. At field root, a supported
-  /// environment's body retains root scope for title case protection.
+  /// `name` and `content` identify the environment; `context` selects its output rules. Supported
+  /// environments trim layout at their edges and render their body. Unknown environments are
+  /// reported and preserved as one TeX block without rendering nested commands.
   fn render_environment(&mut self, name: &str, content: &[Node], context: RenderContext) -> String {
     let mode = context.mode;
     let trims_environment_edge = |node: &Node| match node {
@@ -1589,26 +1577,25 @@ impl LibraryRenderer {
 }
 
 impl LibraryRenderer {
-  /// Render a superscript or subscript argument as Unicode when every character has a mapping.
+  /// Render a script argument as Unicode when every character has a mapping.
   ///
-  /// `arguments` and `index` select the parsed value; `script_prefix` is `^` or `_`; context is
-  /// carried into child rendering and the renderer collects unsupported control sequences. If a character
-  /// has no script mapping, the whole argument falls back to an HTML `sup`/`sub` wrapper.
+  /// `arguments` and `index` select the value. `script_prefix` is `^` or `_`. If any character
+  /// lacks a mapping, wrap the whole value in an HTML `sup` or `sub` tag.
   fn render_script_argument(&mut self, arguments: &[Vec<Node>], index: usize, script_prefix: &str, context: RenderContext) -> String {
     let value = self.render_argument(arguments, index, context);
     if let Some(script) = script_text(&value, script_prefix) {
       script
-    }
-    else {
+    } else {
       let tag = if script_prefix == "^" { "sup" } else { "sub" };
       format!("<{tag}>{value}</{tag}>")
     }
   }
 }
 
-/// Convert a string to Unicode script characters, returning `None` on the first unmapped character.
+/// Convert every character in a string to its superscript or subscript form.
 ///
-/// `value` is rendered argument text and `script_prefix` selects the generated `^{x}` or `_{x}` key.
+/// `script_prefix` is `^` for superscript or `_` for subscript. Return `None` if any character
+/// has no mapping.
 fn script_text(value: &str, script_prefix: &str) -> Option<String> {
   value
     .chars()
@@ -1619,9 +1606,9 @@ fn script_text(value: &str, script_prefix: &str) -> Option<String> {
     .collect()
 }
 
-/// Deserialize a mapping list and construct its lookup map.
+/// Decode the serialized Unicode map into a key-to-value map.
 ///
-/// Invalid, truncated, or trailing data returns an error rather than a partial lookup table.
+/// Return an error for invalid or truncated data, extra bytes, or duplicate keys.
 fn deserialize_unicode_mappings(encoded: &[u8]) -> Result<HashMap<String, UnicodeMapping>, &'static str> {
   let (entries, trailing): (Vec<(String, UnicodeMapping)>, _) = postcard::take_from_bytes(encoded).map_err(|_| "invalid Postcard Unicode table")?;
   if !trailing.is_empty() {
@@ -1637,13 +1624,18 @@ fn deserialize_unicode_mappings(encoded: &[u8]) -> Result<HashMap<String, Unicod
   Ok(mappings)
 }
 
-/// Decompress and validate the embedded map once; invalid build artifacts are fatal.
+/// Load and check the embedded Unicode map once.
+///
+/// Invalid compressed or serialized data causes a panic because the embedded file is a build
+/// artifact.
 fn decode_unicode_mappings() -> HashMap<String, UnicodeMapping> {
   let encoded = miniz_oxide::inflate::decompress_to_vec(UNICODE_TABLES_COMPRESSED).expect("embedded Unicode table decompresses");
   deserialize_unicode_mappings(&encoded).expect("embedded Unicode table contains valid mappings")
 }
 
-/// Normalize a TeX spelling and look it up in the build-generated Unicode map.
+/// Find the Unicode mapping for a TeX spelling.
+///
+/// The lookup normalizes the spelling first. Return `None` when the map has no matching key.
 fn unicode_mapping(latex: &str) -> Option<&'static UnicodeMapping> {
   let key = tex_mapping_key::normalize_tex_mapping_key(latex);
   DECODED_UNICODE_MAPPINGS.get(key.as_ref())
@@ -1653,7 +1645,7 @@ fn unicode_mapping(latex: &str) -> Option<&'static UnicodeMapping> {
 mod unicode_table_tests {
   use super::{DECODED_UNICODE_MAPPINGS, UnicodeMapping, deserialize_unicode_mappings, tex_mapping_key::normalize_tex_mapping_key, unicode_mapping};
 
-  /// Verify every source spelling resolves to its generated mapping after key normalization.
+  /// Check that each generated map entry matches its source row.
   #[test]
   fn embedded_rows_match_all_source_mappings() {
     let latex: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/latex2unicode.json"))).unwrap();
@@ -1681,7 +1673,7 @@ mod unicode_table_tests {
     assert!(keys.is_empty());
   }
 
-  /// Normalize equivalent control-token arguments without losing required group boundaries.
+  /// Check that equivalent TeX spellings resolve to the same mapping key.
   #[test]
   fn unicode_mapping_keys_normalize_control_arguments() {
     for (input, expected) in [
@@ -1701,7 +1693,7 @@ mod unicode_table_tests {
     assert_eq!(unicode_mapping(r"\mathbb\Gamma").and_then(|mapping| mapping.math.as_deref()), Some("ℾ"));
   }
 
-  /// Reject keys absent from the bundled map.
+  /// Check that unknown TeX spellings do not resolve to a mapping.
   #[test]
   fn unicode_map_rejects_unknown_keys() {
     for key in [r"\not_a_unicode_mapping", "", "a mapping that does not exist"] {
@@ -1709,7 +1701,7 @@ mod unicode_table_tests {
     }
   }
 
-  /// Preserve empty values and reject malformed serialized maps instead of accepting partial data.
+  /// Check that valid mapping data loads and malformed or duplicate data fails.
   #[test]
   fn unicode_map_validates_serialized_entries() {
     let entries = vec![("key", UnicodeMapping { text: Some(String::new()), math: None, combining: None })];
@@ -1723,21 +1715,20 @@ mod unicode_table_tests {
     let mut trailing = encoded;
     trailing.push(0);
     assert!(deserialize_unicode_mappings(&trailing).is_err());
-    let duplicates = vec![
-      ("key", UnicodeMapping { text: None, math: None, combining: None }),
-      ("key", UnicodeMapping { text: None, math: None, combining: None }),
-    ];
+    let duplicates = vec![("key", UnicodeMapping { text: None, math: None, combining: None }), ("key", UnicodeMapping { text: None, math: None, combining: None })];
     assert!(deserialize_unicode_mappings(&postcard::to_allocvec(&duplicates).unwrap()).is_err());
   }
 }
 
-/// Reconstruct a control sequence and its braced arguments for exact Unicode-table lookup.
+/// Serialize a command and its arguments for Unicode-map lookup.
 fn serialize_control_sequence(name: &str, arguments: &[Vec<Node>]) -> String {
   serialize_control_sequence_with_mode(name, arguments, false)
 }
 
-/// Reconstruct a control sequence, converting internal math-script names back to their TeX operators.
-/// Lookup mode braces ungrouped arguments; raw-print mode leaves them bare and normalizes layout.
+/// Serialize a command, optionally keeping its arguments in source form.
+///
+/// Lookup mode braces ungrouped arguments. Raw-print mode leaves them unbraced and turns layout
+/// nodes into spaces.
 fn serialize_control_sequence_with_mode(name: &str, arguments: &[Vec<Node>], print_raw: bool) -> String {
   let mut source = match name {
     "math^" => "^".to_string(),
@@ -1748,11 +1739,9 @@ fn serialize_control_sequence_with_mode(name: &str, arguments: &[Vec<Node>], pri
     // Reuse retained source groups; adding another wrapper would change exact mapping keys.
     if matches!(argument.as_slice(), [Node::Group(_, _)]) {
       source.push_str(&serialize_nodes_with_mode(argument, print_raw));
-    }
-    else if print_raw {
+    } else if print_raw {
       source.push_str(&serialize_nodes_with_mode(argument, true));
-    }
-    else {
+    } else {
       source.push('{');
       source.push_str(&serialize_nodes_with_mode(argument, print_raw));
       source.push('}');
@@ -1761,7 +1750,7 @@ fn serialize_control_sequence_with_mode(name: &str, arguments: &[Vec<Node>], pri
   source
 }
 
-/// Serialize argument contents, stripping exactly one enclosing AST group when it is the sole node.
+/// Serialize an argument, removing one outer group when it is the only node.
 fn serialize_argument(argument: &[Node]) -> String {
   match argument {
     [Node::Group(children, _)] => serialize_nodes(children),
@@ -1769,18 +1758,20 @@ fn serialize_argument(argument: &[Node]) -> String {
   }
 }
 
-/// Reconstruct source from a node sequence, preserving group and control sequence boundaries.
+/// Serialize nodes while keeping groups and command boundaries.
 fn serialize_nodes(nodes: &[Node]) -> String {
   serialize_nodes_with_mode(nodes, false)
 }
 
-/// Reconstruct TeX with each whitespace or paragraph node normalized to a single space.
+/// Serialize nodes with whitespace and paragraph breaks changed to one space.
 fn serialize_print_raw_nodes(nodes: &[Node]) -> String {
   serialize_nodes_with_mode(nodes, true)
 }
 
-/// Reconstruct canonical TeX, optionally normalizing layout nodes to spaces for raw field output.
-/// This is not lossless source recovery: expansions use their bodies and math delimiters become `$`.
+/// Serialize nodes, optionally changing layout to spaces.
+///
+/// This is not exact source recovery: expanded commands use their bodies, and all math uses `$`
+/// delimiters.
 fn serialize_nodes_with_mode(nodes: &[Node], print_raw: bool) -> String {
   nodes
     .iter()
@@ -1789,16 +1780,14 @@ fn serialize_nodes_with_mode(nodes: &[Node], print_raw: bool) -> String {
       Node::Whitespace(text, _) => {
         if print_raw {
           " ".to_string()
-        }
-        else {
+        } else {
           text.clone()
         }
       }
       Node::Parbreak(_) => {
         if print_raw {
           " ".to_string()
-        }
-        else {
+        } else {
           "\n\n".to_string()
         }
       }

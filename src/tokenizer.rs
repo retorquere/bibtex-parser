@@ -1,55 +1,50 @@
-//! Split title text into tokens without changing its source. Rule priority determines token
-//! categories used by sentence casing and title casing in `tex`. Each recognizer matches a prefix,
-//! and the first matching rule wins so special forms are not split by more general rules.
-//! Unicode character classes share predicates, while UTF-8 byte offsets are converted to Unicode
-//! scalar indices for token ranges.
+//! Split title text into tokens for sentence and title casing.
+//!
+//! Tokens keep the input spelling and use Unicode scalar positions. Recognizers match from the
+//! current position; the first matching rule wins so a general word rule does not split a special
+//! form such as an email address or version.
 
 use crate::prepositions::PREPOSITIONS;
 use regex::Regex;
 use std::sync::OnceLock;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
-/// Return the longest nonempty prefix whose characters satisfy `predicate`.
+/// Return the longest nonempty prefix of `source` that passes `predicate`.
 ///
-/// `str::find` returns a byte offset at a character boundary, so the resulting slice is valid UTF-8.
+/// Return `None` if the first character fails the test. The returned slice ends at a UTF-8
+/// character boundary.
 fn prefix_while(source: &str, mut predicate: impl FnMut(char) -> bool) -> Option<&str> {
   let end = source.find(|character| !predicate(character)).unwrap_or(source.len());
   (end > 0).then_some(&source[..end])
 }
 
-/// Recognize a tag from `<` through its first `>`.
+/// Return a markup prefix from `<` through the first `>`, if one is complete.
 ///
-/// An unfinished tag opener is left for ordinary tokenization rather than consuming the rest.
+/// A missing `>` returns `None`, so ordinary token rules can handle the input.
 fn markup(source: &str) -> Option<&str> {
   static MARKUP: OnceLock<Regex> = OnceLock::new();
   MARKUP.get_or_init(|| Regex::new(r"^<[^>]*>").expect("markup pattern is valid")).find(source).map(|matched| matched.as_str())
 }
 
-/// Recognize an `v` followed by [0-9]+(\.[0-9]+)+
+/// Return a version prefix such as `v2.1` or `2.1`, if it ends at a word boundary.
 ///
-/// Requiring a boundary prevents the version no to be extracted from a text run
+/// The suffix must contain at least one dot and digits on both sides. A longer word does not match.
 fn version(source: &str) -> Option<&str> {
   static VERSION: OnceLock<Regex> = OnceLock::new();
-  VERSION
-    .get_or_init(|| Regex::new(r"^v?[0-9]+(?:\.[0-9]+)+\b").expect("version pattern is valid"))
-    .find(source)
-    .map(|matched| matched.as_str())
+  VERSION.get_or_init(|| Regex::new(r"^v?[0-9]+(?:\.[0-9]+)+\b").expect("version pattern is valid")).find(source).map(|matched| matched.as_str())
 }
 
-/// Recognize an ASCII integer followed by a lowercase ordinal suffix at a word boundary.
+/// Return an ASCII integer and lowercase ordinal suffix, if the suffix ends at a word boundary.
 ///
-/// Requiring a boundary prevents a prefix such as `21st` in `21stPlace` from becoming an ordinal.
+/// For example, `21st` matches but `21stPlace` does not.
 fn ordinal(source: &str) -> Option<&str> {
   static ORDINAL: OnceLock<Regex> = OnceLock::new();
-  ORDINAL
-    .get_or_init(|| Regex::new(r"^[0-9]+(?:st|nd|rd|th)\b").expect("ordinal pattern is valid"))
-    .find(source)
-    .map(|matched| matched.as_str())
+  ORDINAL.get_or_init(|| Regex::new(r"^[0-9]+(?:st|nd|rd|th)\b").expect("ordinal pattern is valid")).find(source).map(|matched| matched.as_str())
 }
 
-/// Recognize a hashtag with ASCII alphanumerics, ending before a tokenizer word character.
+/// Return an ASCII hashtag such as `#abc` when it ends before a word character.
 ///
-/// Underscores are separators here, matching the tokenizer's word-character definition.
+/// The tag must start with an ASCII letter. Underscores count as separators.
 fn hashtag(source: &str) -> Option<&str> {
   static HASHTAG: OnceLock<Regex> = OnceLock::new();
   HASHTAG
@@ -59,9 +54,10 @@ fn hashtag(source: &str) -> Option<&str> {
     .map(|matched| matched.as_str())
 }
 
-/// Recognize a handle with at least two ASCII alphanumeric or hyphen characters, ending alphanumerically.
+/// Return an ASCII handle with at least two alphanumeric characters and a valid ending.
 ///
-/// The boundary check prevents accepting a handle prefix of a longer word.
+/// Internal hyphens are allowed, but a hyphen cannot be the last character. A handle that is only
+/// the prefix of a longer word does not match.
 fn handle(source: &str) -> Option<&str> {
   static HANDLE: OnceLock<Regex> = OnceLock::new();
   HANDLE
@@ -71,11 +67,10 @@ fn handle(source: &str) -> Option<&str> {
     .map(|matched| matched.as_str())
 }
 
-/// Read consecutive ASCII letter-and-period pairs as a dotted initialism.
+/// Return a dotted initialism of at least two ASCII letters, if its end is clear.
 ///
-/// At least two pairs are required to distinguish an initialism from an ordinary abbreviation.
-/// Since the match ends in punctuation, require an explicit non-word delimiter or input end
-/// rather than using `\b`, which can also match between the final period and a following word.
+/// The initialism must be followed by a non-word character or input end. This prevents a prefix
+/// such as `U.S.A.` in `U.S.A.word` from matching.
 fn initialism(source: &str) -> Option<&str> {
   static INITIALISM: OnceLock<Regex> = OnceLock::new();
   INITIALISM
@@ -85,20 +80,25 @@ fn initialism(source: &str) -> Option<&str> {
     .map(|matched| matched.as_str())
 }
 
-/// Position of a word within a hyphenated compound, independent of title or segment position.
+/// A word's position in a hyphenated compound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompoundPosition {
+  /// The first word.
   First,
+  /// A word between the first and last.
   Inner,
+  /// The last word.
   Last,
 }
 
-/// Classification of a word token.
+/// A word category used by casing rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WordKind {
   Plain,
-  /// Whether to use ordinary-word rules outside inner-compound title casing.
-  Preposition { case_as_word: bool },
+  /// Whether normal word rules apply outside an inner compound position.
+  Preposition {
+    case_as_word: bool,
+  },
   Acronym,
   Contraction,
   Ordinal,
@@ -120,7 +120,7 @@ impl WordKind {
   }
 }
 
-/// The beginning of a title or a segment introduced by punctuation.
+/// The start of the title or of a new punctuation-led segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize))]
 #[cfg_attr(target_arch = "wasm32", serde(tag = "type", content = "punctuation", rename_all = "camelCase"))]
@@ -129,15 +129,15 @@ pub(crate) enum SegmentStart {
   Punctuation(char),
 }
 
-/// Token category and data specific to that category.
+/// A token category, with extra casing data for words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
   Word {
-    /// Word classification and its casing rules.
+    /// Word category used by casing.
     kind: WordKind,
-    /// Boundary starting this segment, if any.
+    /// Title or punctuation boundary before this word, if any.
     segment_start: Option<SegmentStart>,
-    /// Position in a hyphenated compound, or `None` outside a compound.
+    /// Position in a hyphenated compound, or `None` if it is not in one.
     compound_position: Option<CompoundPosition>,
   },
   /// A dot-separated sequence of letter-bearing labels.
@@ -153,17 +153,17 @@ pub(crate) enum TokenKind {
 }
 
 impl TokenKind {
-  /// Create a word whose position is populated during tokenization.
+  /// Create a word token with no segment or compound position assigned yet.
   fn word(kind: WordKind) -> Self {
     Self::Word { kind, segment_start: None, compound_position: None }
   }
 
-  /// Return whether this category is a word, regardless of its classification.
+  /// Return whether this token is a word, including specialized word types.
   pub(crate) fn is_word(self) -> bool {
     matches!(self, Self::Word { .. })
   }
 
-  /// Return the boundary starting this word's segment, if any.
+  /// Return this word's segment boundary, or `None` for other tokens.
   pub(crate) fn segment_start(self) -> Option<SegmentStart> {
     match self {
       Self::Word { segment_start, .. } => segment_start,
@@ -171,10 +171,9 @@ impl TokenKind {
     }
   }
 
-  /// Return the classification used by sentence casing and ordinary title-casing rules.
+  /// Return this token's classification for sentence casing and normal title casing.
   ///
-  /// Prepositions marked to use ordinary-word rules are treated as plain words here. Title
-  /// casing handles inner compound prepositions separately using their actual kind.
+  /// A preposition marked `case_as_word` is returned as `Plain`. Other token kinds return `None`.
   pub(crate) fn casing_word_kind(self) -> Option<WordKind> {
     match self {
       Self::Word { kind: WordKind::Preposition { case_as_word: true }, .. } => Some(WordKind::Plain),
@@ -183,7 +182,7 @@ impl TokenKind {
     }
   }
 
-  /// Return the JavaScript token category, excluding Rust-only word metadata.
+  /// Return the JavaScript category name without Rust-only word details.
   #[cfg(target_arch = "wasm32")]
   pub(crate) fn external_name(self) -> &'static str {
     match self {
@@ -203,39 +202,41 @@ impl TokenKind {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TitleToken {
+  /// Start position in Unicode scalar values, inclusive.
   pub(crate) start: usize,
+  /// End position in Unicode scalar values, exclusive.
   pub(crate) end: usize,
+  /// Category and casing information.
   pub(crate) kind: TokenKind,
+  /// A pattern that marks the token's letters and numbers by case and type.
   pub(crate) shape: String,
 }
 
 impl TitleToken {
-  /// Recover this token's text from its half-open Unicode scalar range.
+  /// Copy this token's original text from `characters`.
   ///
-  /// Collecting only the selected characters preserves the original spelling and leaves adjacent
-  /// whitespace, markup, and punctuation untouched.
+  /// The token's half-open scalar range must fit within the slice.
   pub(crate) fn text(&self, characters: &[char]) -> String {
     characters[self.start..self.end].iter().collect()
   }
 
-  /// Count UTF-16 code units in this token.
+  /// Count this token's UTF-16 code units.
   ///
-  /// This preserves the length measure used by consumers that operate on UTF-16 strings.
+  /// The token's half-open scalar range must fit within the slice.
   pub(crate) fn text_len(&self, characters: &[char]) -> usize {
     characters[self.start..self.end].iter().map(|character| character.len_utf16()).sum()
   }
 }
 
-/// Tokenize title text and mark words at title-segment boundaries.
+/// Split title text into ordered tokens and mark word boundaries.
 ///
-/// `characters` contains the rendered field as Unicode scalar values. Keeping markup, whitespace,
-/// and punctuation separate lets downstream casing preserve their exact text. Specialized tokens
-/// distinguish prepositions, contractions, acronyms, domains, URLs, handles, hashtags, numbers, ordinals and versions.
-/// Rule order protects these forms from being split by general word recognition. A segment begins
-/// at the start of the title or after terminal punctuation followed by whitespace; word-like
-/// tokens consume pending starts.
-/// The initial boundary is distinct from punctuation boundaries.
-/// A second pass marks each word's position in a hyphenated compound and recognizes its prepositions.
+/// `characters` supplies the source as Unicode scalar values. If `recognize_markup` is true, each
+/// complete `<...>` span becomes one markup token. Other tokens preserve source spelling and
+/// separate whitespace, punctuation, words, and recognized addresses or numbers.
+///
+/// Words record the title start or a punctuation boundary followed by whitespace. A second pass
+/// marks words in complete hyphenated compounds. This function always returns tokens; unmatched
+/// characters become `Other` tokens.
 pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec<TitleToken> {
   let (mut position, mut segment_start) = (0, Some(SegmentStart::Title));
   let source: String = characters.iter().collect();
@@ -251,16 +252,17 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
     if let TokenKind::Word { segment_start: word_segment_start, .. } = &mut kind {
       *word_segment_start = segment_start;
     }
-    let token = TitleToken { start, end, kind, shape: token_shape(&characters[start..end]) };
+    let token = TitleToken {
+      start,
+      end,
+      kind,
+      shape: token_shape(&characters[start..end]),
+    };
     let token_text = token.text(characters);
     if kind == TokenKind::Other {
       let followed_by_whitespace = characters.get(end).is_some_and(|character| character.is_whitespace());
       // Only a separating whitespace character makes this punctuation a segment boundary.
-      if token_text.len() == 1
-        && matches!(characters[start], '.' | '!' | '?' | ':')
-        && followed_by_whitespace
-        && segment_start != Some(SegmentStart::Title)
-      {
+      if token_text.len() == 1 && matches!(characters[start], '.' | '!' | '?' | ':') && followed_by_whitespace && segment_start != Some(SegmentStart::Title) {
         // Punctuation before the first word must not replace the initial title boundary.
         segment_start = Some(SegmentStart::Punctuation(characters[start]));
       }
@@ -306,38 +308,33 @@ pub(crate) fn tokenize_title(characters: &[char], recognize_markup: bool) -> Vec
   tokens
 }
 
-/// Apply token rules in priority order and return the first match.
+/// Return the first token match at the start of `source`.
 ///
-/// `position` is a scalar offset into `characters`; `source` is the corresponding UTF-8 suffix.
-/// The final fallback consumes one character (or an ellipsis) so progress is guaranteed.
+/// `position` selects the matching scalar in `characters`; `source` is its UTF-8 suffix. If no rule
+/// matches, consume one scalar, except that `...` is kept together.
 fn recognize<'source>(source: &'source str, characters: &[char], position: usize, recognize_markup: bool) -> (&'source str, TokenKind) {
   use TokenKind as Kind;
 
   // Keep markup and layout intact before text-oriented recognizers can absorb their contents.
   if recognize_markup && let Some(text) = markup(source) {
     (text, Kind::Markup)
-  }
-  else if let Some(text) = prefix_while(source, is_case_whitespace) {
+  } else if let Some(text) = prefix_while(source, is_case_whitespace) {
     (text, Kind::Whitespace)
   }
   // Structured addresses and identifiers must win before general word recognition can split them.
   else if let Some(text) = website(source) {
     (text, Kind::Website)
-  }
-  else if let Some(text) = email(source) {
+  } else if let Some(text) = email(source) {
     (text, Kind::Email)
-  }
-  else if let Some(text) = handle(source) {
+  } else if let Some(text) = handle(source) {
     (text, Kind::Handle)
-  }
-  else if let Some(text) = hashtag(source) {
+  } else if let Some(text) = hashtag(source) {
     (text, Kind::Hashtag)
   }
   // Versus abbreviations and initialisms take precedence over overlapping prepositions.
   else if let Some(text) = acronym(source) {
     (text, Kind::word(WordKind::Acronym))
-  }
-  else if let Some(text) = preposition(source) {
+  } else if let Some(text) = preposition(source) {
     (text, Kind::word(WordKind::Preposition { case_as_word: false }))
   }
   // An ordinal is a specialized form of an integer and must take precedence over the number rule.
@@ -351,39 +348,28 @@ fn recognize<'source>(source: &'source str, characters: &[char], position: usize
   // Keep numeric runs separate from words, which may also contain digits.
   else if let Some(text) = number(source) {
     (text, Kind::Number)
-  }
-  else if let Some(token) = word(source) {
+  } else if let Some(token) = word(source) {
     token
-  }
-  else {
+  } else {
     // Keep an ellipsis together; otherwise consume one scalar so every iteration advances.
     let end = if source.starts_with("...") { 3 } else { characters[position].len_utf8() };
     (&source[..end], Kind::Other)
   }
 }
 
-/// Recognize a letter-bearing Unicode word, optional contraction, and letter-bearing domain labels.
+/// Return a Unicode word, contraction, or dotted domain prefix from `source`.
 ///
-/// The single pattern keeps the shared Unicode word shape consistent across the base, contraction,
-/// and domain labels. Only the base and domain labels require a letter; contraction suffixes may be
-/// numeric-only, matching the tokenizer's existing behavior. A contraction ends the token even if
-/// a dot follows, since apostrophes are not valid within a domain label.
+/// The base word and each domain label need a letter. A contraction suffix may contain only
+/// numbers. If a contraction is present, the match ends after it, even when a dot follows.
 fn word(source: &str) -> Option<(&str, TokenKind)> {
   static WORD: OnceLock<Regex> = OnceLock::new();
   let captures = WORD
     .get_or_init(|| {
-      Regex::new(
-        r"^(?P<base>[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)(?P<contraction>['’][\p{L}\p{N}\p{M}\u{00ad}\u{2060}]+)?(?P<domain>(?:\.[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)*)",
-      )
-      .expect("word pattern is valid")
+      Regex::new(r"^(?P<base>[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)(?P<contraction>['’][\p{L}\p{N}\p{M}\u{00ad}\u{2060}]+)?(?P<domain>(?:\.[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)*)").expect("word pattern is valid")
     })
     .captures(source)?;
   let contraction = captures.name("contraction");
-  let text = if let Some(contraction) = contraction {
-    &source[..contraction.end()]
-  } else {
-    captures.get(0)?.as_str()
-  };
+  let text = if let Some(contraction) = contraction { &source[..contraction.end()] } else { captures.get(0)?.as_str() };
   let kind = if contraction.is_some() {
     TokenKind::word(WordKind::Contraction)
   } else if captures.name("domain").is_some_and(|domain| !domain.is_empty()) {
@@ -394,16 +380,11 @@ fn word(source: &str) -> Option<(&str, TokenKind)> {
   Some((text, kind))
 }
 
-/// Find the token range for a complete hyphenated run.
+/// Return the token range for a complete hyphenated run starting at `start`.
 ///
-/// The returned range is half-open, so it can select the run from `tokens` directly; its length is
-/// also the number of tokens a caller can consume to skip the run. Only `-` and en dash join words,
-/// and the complete run must be followed by a boundary.
-///
-/// # Arguments
-/// * `tokens` — Ordered title tokens.
-/// * `characters` — Source characters used to recover separator text.
-/// * `start` — Index of the first token to check.
+/// `tokens` must be in source order. `characters` supplies the original separator text. Only a
+/// hyphen or en dash joins word tokens; a run is rejected if another word or dash continues it.
+/// The returned range is half-open and can be used to select the run directly.
 pub(crate) fn hyphenated_run(tokens: &[TitleToken], characters: &[char], start: usize) -> Option<std::ops::Range<usize>> {
   if !tokens.get(start)?.kind.is_word() {
     return None;
@@ -417,52 +398,46 @@ pub(crate) fn hyphenated_run(tokens: &[TitleToken], characters: &[char], start: 
   (end > start && boundary).then_some(start..end + 1)
 }
 
-/// Replace letters and numbers with markers that describe a token's casing pattern.
+/// Describe the case pattern of `characters` with marker letters.
 ///
-/// Numbers become `d`, uppercase/titlecase letters `X`, and lowercase-like letters `x`; uncased
-/// characters and punctuation remain unchanged. Numbers are tested first so numeric characters
-/// are not mistaken for uncased letters.
+/// Numbers become `d`, uppercase and titlecase letters become `X`, and lowercase-like letters
+/// become `x`. Other characters remain unchanged.
 fn token_shape(characters: &[char]) -> String {
   let mut shape = String::new();
   for character in characters {
     let category = category_flags(*character);
     shape.push(if category & CATEGORY_NUMBER != 0 {
       'd'
-    }
-    else if character.to_lowercase().eq(character.to_uppercase()) {
+    } else if character.to_lowercase().eq(character.to_uppercase()) {
       *character
-    }
-    else if category & CATEGORY_UPPER_OR_TITLE != 0 {
+    } else if category & CATEGORY_UPPER_OR_TITLE != 0 {
       'X'
-    }
-    else if category & CATEGORY_LOWER_MODIFIER_OR_OTHER != 0 {
+    } else if category & CATEGORY_LOWER_MODIFIER_OR_OTHER != 0 {
       'x'
-    }
-    else {
+    } else {
       *character
     });
   }
   shape
 }
 
-/// Recover a token's original text using its half-open Unicode scalar range.
+/// Return the original text covered by `token`'s half-open scalar range.
 pub(crate) fn token_text(token: &TitleToken, characters: &[char]) -> String {
   token.text(characters)
 }
 
-/// Match the longest preposition at the current position, leaving its delimiter unconsumed.
+/// Return the longest preposition at the start of `source`, without its delimiter.
+///
+/// Return `None` when no preposition begins here.
 fn preposition(source: &str) -> Option<&str> {
   let captures = PREPOSITIONS.captures(source)?;
-  captures
-    .name("or_colon")
-    .or_else(|| captures.name("preposition"))
-    .map(|matched| matched.as_str())
+  captures.name("or_colon").or_else(|| captures.name("preposition")).map(|matched| matched.as_str())
 }
 
-/// Recognize dotted initialisms and lowercase versus abbreviations.
+/// Return a recognized dotted initialism or lowercase versus abbreviation.
 ///
-/// Dotted `v.` and `vs.` require following whitespace; standalone `v` may end at any word
-/// boundary. Uppercase aliases and a terminal `vs.` follow ordinary word and punctuation rules.
+/// `v.` and `vs.` require whitespace after the period. A standalone lowercase `v` may end at any
+/// word boundary. Other forms follow the ordinary word rules.
 fn acronym(source: &str) -> Option<&str> {
   // Require a separator after the period so it is not consumed as sentence punctuation.
   for abbreviation in ["vs.", "v."] {
@@ -479,15 +454,13 @@ fn acronym(source: &str) -> Option<&str> {
   initialism(source)
 }
 
-/// Recognize an ASCII integer or dotted version at a word boundary.
+/// Return an ASCII integer or dotted number at a word boundary.
 ///
-/// Letter-started forms such as `v2` are left to word recognition. A following Unicode numeric
-/// character rejects the candidate rather than allowing a misleading ASCII-only prefix.
+/// Reject a candidate if a dot is followed by a Unicode number, rather than returning an ASCII
+/// prefix. Letter-started forms such as `v2` are not numbers here.
 fn number(source: &str) -> Option<&str> {
   static NUMBER: OnceLock<Regex> = OnceLock::new();
-  let captures = NUMBER
-    .get_or_init(|| Regex::new(r"^(?P<number>[0-9]+(?:\.[0-9]+)*)\b").expect("number pattern is valid"))
-    .captures(source)?;
+  let captures = NUMBER.get_or_init(|| Regex::new(r"^(?P<number>[0-9]+(?:\.[0-9]+)*)\b").expect("number pattern is valid")).captures(source)?;
   let text = captures.name("number")?.as_str();
   if let Some(remainder) = source[text.len()..].strip_prefix('.')
     && remainder.chars().next().is_some_and(char::is_numeric)
@@ -498,7 +471,10 @@ fn number(source: &str) -> Option<&str> {
   Some(text)
 }
 
-/// Recognize an ASCII email candidate before word or domain rules can split it.
+/// Return a complete ASCII email candidate at the start of `source`.
+///
+/// The candidate must have a nonempty local part and a dotted host. Malformed suffixes make the
+/// whole candidate fail instead of returning a valid-looking prefix.
 fn email(source: &str) -> Option<&str> {
   if !source.chars().next()?.is_ascii_alphanumeric() {
     return None;
@@ -509,10 +485,10 @@ fn email(source: &str) -> Option<&str> {
   (local.chars().all(|character| character.is_ascii_alphanumeric() || "._%+-".contains(character)) && host.contains('.') && host.chars().all(|character| character.is_ascii_alphanumeric() || ".-".contains(character)) && !host.starts_with('.') && !host.ends_with('.')).then_some(candidate)
 }
 
-/// Identify characters that may continue a word: Unicode letters, numbers, marks, and joiners.
+/// Return whether `character` can continue a word.
 ///
-/// Combining marks and soft/word joiners remain attached to neighboring letters instead of
-/// creating separate punctuation tokens.
+/// Unicode letters, numbers, combining marks, soft hyphens, and word joiners count as word
+/// characters.
 fn is_word_character(character: char) -> bool {
   let categories = category_flags(character);
   categories & (CATEGORY_LETTER | CATEGORY_NUMBER | CATEGORY_MARK) != 0 || matches!(character, '\u{00ad}' | '\u{2060}')
@@ -524,9 +500,9 @@ const CATEGORY_MARK: u8 = 4;
 const CATEGORY_UPPER_OR_TITLE: u8 = 8;
 const CATEGORY_LOWER_MODIFIER_OR_OTHER: u8 = 16;
 
-/// Encode Unicode letter, number, mark, and case categories as bit flags.
+/// Return bit flags for `character`'s Unicode category and case.
 ///
-/// Sharing this classification keeps word boundaries and casing-shape generation consistent.
+/// The flags are shared by word-boundary checks and casing-shape generation.
 fn category_flags(character: char) -> u8 {
   let category = get_general_category(character);
   u8::from(matches!(
@@ -538,21 +514,20 @@ fn category_flags(character: char) -> u8 {
     | (u8::from(matches!(category, GeneralCategory::LowercaseLetter | GeneralCategory::ModifierLetter | GeneralCategory::OtherLetter)) << 4)
 }
 
-/// Return whether a character belongs to any Unicode letter category.
+/// Return whether `character` is in a Unicode letter category.
 fn is_unicode_letter(character: char) -> bool {
   category_flags(character) & CATEGORY_LETTER != 0
 }
 
-/// Identify whitespace characters treated as token separators by this tokenizer.
+/// Return whether `character` is whitespace used to separate tokens or define casing boundaries.
 pub(crate) fn is_case_whitespace(character: char) -> bool {
   matches!(character, ' ' | '\t' | '\n' | '\u{00a0}')
 }
 
-/// Recognize a URL with a dotted host whose labels each contain a Unicode letter.
+/// Return a URL prefix with a dotted host whose labels each contain a Unicode letter.
 ///
-/// Only lowercase `http://` and `https://` prefixes are accepted. Requiring nonempty,
-/// letter-bearing labels prevents malformed hosts from swallowing following text. The token ends
-/// at whitespace, with terminal punctuation left for separate tokenization.
+/// Only lowercase `http://` and `https://` are accepted. The URL ends at whitespace, and trailing
+/// `.`, `!`, or `?` characters are left for separate tokens. Malformed hosts return `None`.
 fn website(source: &str) -> Option<&str> {
   let rest = source.strip_prefix("https://").or_else(|| source.strip_prefix("http://"))?;
   let host_end = rest.find(|character| !is_word_character(character) && character != '.').unwrap_or(rest.len());
@@ -610,7 +585,7 @@ mod tests {
     println!("{} inputs x {iterations} iterations; trials: {trials:?}; median: {:?}", inputs.len(), trials[3]);
   }
 
-  /// Preserve custom boundaries for anchored recognizers.
+  /// Check that prefix recognizers stop only at valid boundaries.
   #[test]
   fn anchored_regex_recognizers_keep_boundaries() {
     assert_eq!(ordinal("21st"), Some("21st"));
@@ -630,7 +605,7 @@ mod tests {
     assert_eq!(handle("@ab-x"), Some("@ab-x"));
   }
 
-  /// Require whitespace or end-of-input after prepositions; `or:` requires whitespace, with phrase precedence preserved.
+  /// Check preposition boundaries and confirm that longer phrases win.
   #[test]
   fn preposition_regex_handles_phrases_and_boundaries() {
     for (source, expected) in [
@@ -665,7 +640,7 @@ mod tests {
     }
   }
 
-  /// Ensure dotted initialisms and numeric tokens do not stop at word-character prefixes.
+  /// Check that initialisms and numbers do not stop inside a word.
   #[test]
   fn initialism_and_number_regexes_enforce_boundaries() {
     assert_eq!(initialism("U.S.A."), Some("U.S.A."));
@@ -738,17 +713,15 @@ mod tests {
     assert_eq!(tokens[2].kind.casing_word_kind(), Some(WordKind::Plain));
   }
 
-  /// Keep category flags equivalent to the Unicode general-category mapping.
+  /// Check that category flags match Unicode category results.
   #[test]
   fn category_flags_preserve_token_shapes() {
     use unicode_general_category::{GeneralCategory as Category, get_general_category};
 
     for character in ['A', 'a', 'ǅ', 'ʰ', '漢', '7', '²', 'Ⅻ', '\u{0301}', '\u{0903}', '\u{20dd}', '_', '\u{00ad}', '\u{2060}', 'Ⓐ'] {
       let category = get_general_category(character);
-      let expected = u8::from(matches!(
-        category,
-        Category::UppercaseLetter | Category::LowercaseLetter | Category::TitlecaseLetter | Category::ModifierLetter | Category::OtherLetter
-      )) | (u8::from(matches!(category, Category::DecimalNumber | Category::LetterNumber | Category::OtherNumber)) << 1)
+      let expected = u8::from(matches!(category, Category::UppercaseLetter | Category::LowercaseLetter | Category::TitlecaseLetter | Category::ModifierLetter | Category::OtherLetter))
+        | (u8::from(matches!(category, Category::DecimalNumber | Category::LetterNumber | Category::OtherNumber)) << 1)
         | (u8::from(matches!(category, Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark)) << 2)
         | (u8::from(matches!(category, Category::UppercaseLetter | Category::TitlecaseLetter)) << 3)
         | (u8::from(matches!(category, Category::LowercaseLetter | Category::ModifierLetter | Category::OtherLetter)) << 4);
@@ -864,17 +837,20 @@ mod tests {
     let tokens = tokenize_title(&characters, false);
     let words: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| (token.text(&characters), token.kind)).collect();
     let word = |kind, segment_start, compound_position| TokenKind::Word { kind, segment_start, compound_position };
-    assert_eq!(words, vec![
-      ("configuration".into(), word(WordKind::Plain, Some(SegmentStart::Title), Some(CompoundPosition::First))),
-      ("as".into(), word(WordKind::Preposition { case_as_word: true }, None, Some(CompoundPosition::Inner))),
-      ("code".into(), word(WordKind::Plain, None, Some(CompoundPosition::Last))),
-      ("next".into(), word(WordKind::Plain, None, None)),
-      ("as".into(), word(WordKind::Preposition { case_as_word: true }, Some(SegmentStart::Punctuation(':')), Some(CompoundPosition::First))),
-      ("built".into(), word(WordKind::Plain, None, Some(CompoundPosition::Last))),
-      ("word".into(), word(WordKind::Plain, None, Some(CompoundPosition::First))),
-      ("built".into(), word(WordKind::Plain, None, Some(CompoundPosition::Inner))),
-      ("as".into(), word(WordKind::Preposition { case_as_word: true }, None, Some(CompoundPosition::Last))),
-    ]);
+    assert_eq!(
+      words,
+      vec![
+        ("configuration".into(), word(WordKind::Plain, Some(SegmentStart::Title), Some(CompoundPosition::First))),
+        ("as".into(), word(WordKind::Preposition { case_as_word: true }, None, Some(CompoundPosition::Inner))),
+        ("code".into(), word(WordKind::Plain, None, Some(CompoundPosition::Last))),
+        ("next".into(), word(WordKind::Plain, None, None)),
+        ("as".into(), word(WordKind::Preposition { case_as_word: true }, Some(SegmentStart::Punctuation(':')), Some(CompoundPosition::First))),
+        ("built".into(), word(WordKind::Plain, None, Some(CompoundPosition::Last))),
+        ("word".into(), word(WordKind::Plain, None, Some(CompoundPosition::First))),
+        ("built".into(), word(WordKind::Plain, None, Some(CompoundPosition::Inner))),
+        ("as".into(), word(WordKind::Preposition { case_as_word: true }, None, Some(CompoundPosition::Last))),
+      ]
+    );
   }
 
   #[test]
@@ -883,7 +859,14 @@ mod tests {
     let characters: Vec<char> = "\u{1f600} <i>Inside</i>: Next. Final".chars().collect();
     let tokens = tokenize_title(&characters, true);
     let words: Vec<_> = tokens.iter().filter(|token| token.kind.is_word()).map(|token| (token.start, token.end, token.kind.casing_word_kind(), token.kind.segment_start())).collect();
-    assert_eq!(words, vec![(5, 11, Some(WordKind::Plain), Some(SegmentStart::Title)), (17, 21, Some(WordKind::Plain), Some(SegmentStart::Punctuation(':'))), (23, 28, Some(WordKind::Plain), Some(SegmentStart::Punctuation('.'))),]);
+    assert_eq!(
+      words,
+      vec![
+        (5, 11, Some(WordKind::Plain), Some(SegmentStart::Title)),
+        (17, 21, Some(WordKind::Plain), Some(SegmentStart::Punctuation(':'))),
+        (23, 28, Some(WordKind::Plain), Some(SegmentStart::Punctuation('.'))),
+      ]
+    );
   }
 
   #[test]
@@ -903,10 +886,7 @@ mod tests {
         assert_eq!(segment_starts, [Some(SegmentStart::Title), expected, None], "{source}");
       }
     }
-    for (source, expected) in [
-      ("the?\" in practice", None),
-      ("the? \"in practice", Some(SegmentStart::Punctuation('?'))),
-    ] {
+    for (source, expected) in [("the?\" in practice", None), ("the? \"in practice", Some(SegmentStart::Punctuation('?')))] {
       let characters: Vec<_> = source.chars().collect();
       let tokens = tokenize_title(&characters, false);
       let word_start = tokens.iter().find(|token| token.text(&characters) == "in").unwrap().kind.segment_start();

@@ -19,10 +19,12 @@ struct CrossReferenceData {
   no_cross_ref: Vec<String>,
 }
 
-/// Generate the cross-reference JSON snapshots from the Biber submodule.
+/// Read Biber's configuration and test files and write parser cross-reference snapshots.
 ///
-/// The Biber submodule must be initialized with: `git submodule update --init -- submodules/biber`
-/// The cross-reference data is required for the parser.
+/// In a Git checkout, initialize the Biber submodule with
+/// `git submodule update --init -- submodules/biber`. A source archive without
+/// the submodule keeps its checked-in snapshots. Invalid or incomplete inputs,
+/// XPath failures, and file errors return an error.
 pub fn generate(manifest: &Path) -> Result<()> {
   let config_path = manifest.join("submodules/biber/data/biber-tool.conf");
   let bcf_directory = manifest.join("submodules/biber/t/tdata");
@@ -175,7 +177,10 @@ pub fn generate(manifest: &Path) -> Result<()> {
   Ok(())
 }
 
-/// Write a snapshot only when its contents differ, preserving Cargo's input timestamps otherwise.
+/// Write `contents` to `path` only when the file is missing or has changed.
+///
+/// An unchanged file keeps its timestamp, so Cargo does not rebuild it again.
+/// Other read and write errors are returned to the caller.
 fn write_if_changed(path: &Path, contents: &str) -> std::io::Result<()> {
   match fs::read(path) {
     // Rewriting a watched input during the build would make the next build dirty.
@@ -186,9 +191,14 @@ fn write_if_changed(path: &Path, contents: &str) -> std::io::Result<()> {
   }
 }
 
-/// Evaluate an XPath that selects nodes, returning them in document order.
+/// Evaluate an XPath node selection and return its nodes in document order.
+///
+/// Return an error if the expression cannot be built or evaluated, or if its
+/// result is not a node set.
 fn nodes<'d, N>(expression: &str, context: &Context<'d>, node: N) -> Result<Vec<Node<'d>>>
-where N: Into<Node<'d>> {
+where
+  N: Into<Node<'d>>,
+{
   let xpath = Factory::new().build(expression).with_context(|| format!("compiling XPath {expression:?}"))?.ok_or_else(|| anyhow!("XPath {expression:?} did not produce an expression"))?;
   match xpath.evaluate(context, node).context("evaluating XPath node selection")? {
     Value::Nodeset(nodes) => Ok(nodes.document_order()),
@@ -196,9 +206,14 @@ where N: Into<Node<'d>> {
   }
 }
 
-/// Evaluate an XPath that returns a scalar string.
+/// Evaluate an XPath expression and return its string value.
+///
+/// Return an error if the expression cannot be built or evaluated, or if its
+/// result is not a string.
 fn xpath_string<'d, N>(expression: &str, context: &Context<'d>, node: N) -> Result<String>
-where N: Into<Node<'d>> {
+where
+  N: Into<Node<'d>>,
+{
   let xpath = Factory::new().build(expression).with_context(|| format!("compiling XPath {expression:?}"))?.ok_or_else(|| anyhow!("XPath {expression:?} did not produce an expression"))?;
   match xpath.evaluate(context, node).context("evaluating XPath string")? {
     Value::String(value) => Ok(value),
