@@ -21,6 +21,8 @@ Choose the guide that matches your use case:
 Run `npm run test:unicode2latex -- --snap --force` to regenerate existing fixture expectations. Redundant `biblatex` and `bibtex` overrides are removed when they match their respective fallback values.
 Review the resulting changes before committing them.
 
+`npm test` builds once before running the native and JavaScript tests. `./snap.sh` likewise builds once before updating all snapshots. Abbreviation data is regenerated during `npm version`'s preversion step and committed with the version change.
+
 ## About This Project
 
 Originally written in JavaScript as part of Zotero Better BibTeX, the parser has been ported to Rust. The Rust version is now the canonical implementation and is compiled to WebAssembly to serve as the parser for Zotero Better BibTeX, while also being available as a standalone Rust crate for other projects.

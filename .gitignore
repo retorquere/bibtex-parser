@@ -27,6 +27,11 @@ dist
 /rust/target/
 /rust/pkg/
 
-/gen/
+/gen/*
 !/gen/crossref/
 !/gen/crossref/**
+!/gen/unabbreviate/
+/gen/unabbreviate/*
+!/gen/unabbreviate/strings.bib
+!/gen/unabbreviate/strings.json
+!/gen/unabbreviate/unabbreviate.json

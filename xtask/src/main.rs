@@ -7,6 +7,7 @@ use std::{
 mod abbreviations;
 
 const PARSER_FILES: &[&str] = &["bibtex_parser_bg.wasm", "bibtex_parser.js", "bibtex_parser.d.ts", "bibtex_parser_bg.wasm.d.ts", "index.js", "index.d.ts", "snippets"];
+const ABBREVIATION_FILES: &[&str] = &["strings.bib", "strings.json", "unabbreviate.json"];
 
 /// Run a command with inherited output and report both launch and exit failures.
 fn run(command: &mut Command) -> io::Result<()> {
@@ -130,7 +131,6 @@ impl Tasks {
     self.copy_unicode_mappings(&pkg, &dist)?;
     self.build_parser_package(&pkg, &dist)?;
     self.copy_package_data(&pkg, &dist)?;
-    self.abbreviation_data()?;
     self.copy_abbreviation_data(&dist)
   }
 
@@ -190,38 +190,20 @@ impl Tasks {
     Ok(())
   }
 
-  /// Copy generated abbreviation files into a clean distribution directory when present.
+  /// Copy the release-generated abbreviation files, failing if any artifact is missing.
   fn copy_abbreviation_data(&self, dist: &Path) -> io::Result<()> {
     let gen_abbr = self.root.join("gen/unabbreviate");
     let dist_abbr = dist.join("data/unabbreviate");
     remove_directory(&dist_abbr)?;
     fs::create_dir_all(&dist_abbr)?;
-    if gen_abbr.exists() {
-      for entry in fs::read_dir(&gen_abbr)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_file() {
-          fs::copy(&path, dist_abbr.join(entry.file_name()))?;
-        }
-      }
+    for file in ABBREVIATION_FILES {
+      fs::copy(gen_abbr.join(file), dist_abbr.join(file))?;
     }
     Ok(())
   }
 
-  /// Generate abbreviation data from the shared Unicode mappings.
-  fn abbreviation_data(&self) -> io::Result<()> {
-    abbreviations::run()
-  }
-
-  /// Generate Unicode mappings before abbreviation data as a standalone task.
-  fn abbr(&self) -> io::Result<()> {
-    self.ensure_unicode_mappings()?;
-    self.abbreviation_data()
-  }
-
-  /// Run workspace tests against freshly generated shared Unicode mappings.
+  /// Run workspace tests; Cargo generates shared Unicode mappings as needed.
   fn test_rust(&self) -> io::Result<()> {
-    self.ensure_unicode_mappings()?;
     run(self.cargo().args(["test", "--workspace"]))
   }
 
@@ -234,7 +216,7 @@ impl Tasks {
   fn test_release(&self) -> io::Result<()> {
     self.test_rust()?;
     self.test_node(&["test/run.js"])?;
-    self.test_node(&["test/unicode2latex.js", "test/unicode2latex-api.js", "test/unicode2latex-fixtures.js"])
+    self.test_node(&["test/unicode2latex.js", "test/unicode2latex-api.js", "test/unicode2latex-fixtures.js", "test/snap-script.js"])
   }
 
   /// Build and run all release tests.
@@ -268,13 +250,14 @@ fn main() -> io::Result<()> {
       tasks.build()?;
       run(Command::new("node").current_dir(&tasks.root).arg("test/tokenizer-benchmark.mjs"))
     }
-    "abbr" => tasks.abbr(),
     "publish-check" => {
       tasks.build()?;
       tasks.test_release()
     }
     "preversion" => {
       tasks.build()?;
+      abbreviations::run()?;
+      tasks.copy_abbreviation_data(&tasks.root.join("dist"))?;
       tasks.test_release()
     }
     _ => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("unknown xtask command: {task}"))),
@@ -316,5 +299,24 @@ mod tests {
     assert_eq!(manifest["exports"]["."]["types"], "./index.d.ts");
     assert!(manifest["files"].as_array().unwrap().iter().any(|file| file == "bibtex_parser_bg.wasm"));
     assert!(configure_manifest(&mut json!([])).is_err());
+  }
+
+  /// Require every release-generated abbreviation artifact in the distribution.
+  #[test]
+  fn abbreviation_artifacts_are_required_and_copied() {
+    let root = env::temp_dir().join(format!("bbt-xtask-abbreviations-test-{}", std::process::id()));
+    let source = root.join("gen/unabbreviate");
+    let dist = root.join("dist");
+    fs::create_dir_all(&source).unwrap();
+    let tasks = Tasks { root: root.clone() };
+    assert_eq!(tasks.copy_abbreviation_data(&dist).unwrap_err().kind(), io::ErrorKind::NotFound);
+    for file in ABBREVIATION_FILES {
+      fs::write(source.join(file), file).unwrap();
+    }
+    tasks.copy_abbreviation_data(&dist).unwrap();
+    for file in ABBREVIATION_FILES {
+      assert_eq!(fs::read_to_string(dist.join("data/unabbreviate").join(file)).unwrap(), *file);
+    }
+    fs::remove_dir_all(root).unwrap();
   }
 }
