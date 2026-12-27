@@ -1295,18 +1295,18 @@ mod tests {
   #[test]
   /// Verify byte ranges around multibyte text, names and quoted attributes.
   fn unicode_offsets_and_attributes() {
-    let source = "😀<DIV data='é🦀'>x</DIV>";
+    let source = "\u{1f600}<DIV data='\u{00e9}\u{1f980}'>x</DIV>";
     let ast = parse(source).unwrap();
     let div = tag(&ast[1]);
-    assert_eq!(&source[div.byte_start..div.open.byte_end], "<DIV data='é🦀'>");
+    assert_eq!(&source[div.byte_start..div.open.byte_end], "<DIV data='\u{00e9}\u{1f980}'>");
     assert_eq!((div.open.byte_start, div.open.char_start), (4, 1));
     let close = div.close.as_ref().unwrap();
     assert_eq!(source[..close.byte_start].chars().count(), close.char_start);
     assert_eq!(source[..close.byte_end].chars().count(), close.char_end);
     let attr = &div.attributes[0];
     let value = attr.value.as_ref().unwrap();
-    assert_eq!(&source[value.byte_start..value.byte_end], "'é🦀'");
-    assert_eq!(value.value, "é🦀");
+    assert_eq!(&source[value.byte_start..value.byte_end], "'\u{00e9}\u{1f980}'");
+    assert_eq!(value.value, "\u{00e9}\u{1f980}");
     assert_eq!(div.name, "div");
     assert_eq!(div.raw_name, "DIV");
     assert_eq!(stringify(&ast), source);
@@ -1332,10 +1332,10 @@ mod tests {
       assert_eq!(&source[close.byte_start..close.byte_end], "</nc>");
     }
 
-    let source = "😀<DiV a='é'><br>text</dIv >";
+    let source = "\u{1f600}<DiV a='\u{00e9}'><br>text</dIv >";
     let ast = parse(source).unwrap();
     let div = tag(&ast[1]);
-    assert_eq!(&source[div.open.byte_start..div.open.byte_end], "<DiV a='é'>");
+    assert_eq!(&source[div.open.byte_start..div.open.byte_end], "<DiV a='\u{00e9}'>");
     let close = div.close.as_ref().unwrap();
     assert_eq!(&source[close.byte_start..close.byte_end], "</dIv >");
     let br = tag(&children(div)[0]);
@@ -1353,7 +1353,7 @@ mod tests {
   #[test]
   /// Preserve incomplete closing-tag source as literal text at EOF.
   fn incomplete_closing_tags_remain_text() {
-    let source = "é text</div";
+    let source = "\u{00e9} text</div";
     let ast = parse(source).unwrap();
     assert_eq!(stringify(&ast), source);
     assert_eq!(
@@ -1461,11 +1461,11 @@ mod tests {
   fn attribute_ranges_and_unfinished_values() {
     for (source, expected, value) in [
       ("<a x=123>", "x=123", Some("123")),
-      ("<a x = 'é'>", "x = 'é'", Some("é")),
+      ("<a x = '\u{00e9}'>", "x = '\u{00e9}'", Some("\u{00e9}")),
       ("<a x=", "x=", None),
       ("<a href=\"x", "href=\"x", Some("x")),
-      ("<a href='é", "href='é", Some("é")),
-      ("<a href=é", "href=é", Some("é")),
+      ("<a href='\u{00e9}", "href='\u{00e9}", Some("\u{00e9}")),
+      ("<a href=\u{00e9}", "href=\u{00e9}", Some("\u{00e9}")),
       ("<a href=\"", "href=\"", Some("")),
     ] {
       let ast = parse(source).unwrap();
@@ -1485,17 +1485,17 @@ mod tests {
   #[test]
   /// Unclosed tags include nested input up to EOF, an ancestor close, or an implicit sibling.
   fn unclosed_tag_ranges() {
-    let source = "<a><b>é</b>";
+    let source = "<a><b>\u{00e9}</b>";
     let ast = parse(source).unwrap();
     assert_eq!(tag(&ast[0]).byte_end, source.len());
     assert_eq!(tag(&children(tag(&ast[0]))[0]).byte_end, source.len());
 
-    let source = "<a><b>é</a>tail";
+    let source = "<a><b>\u{00e9}</a>tail";
     let ast = parse(source).unwrap();
     let a = tag(&ast[0]);
     let b = tag(&children(a)[0]);
-    assert_eq!(&source[b.byte_start..b.byte_end], "<b>é");
-    assert_eq!(&source[a.byte_start..a.byte_end], "<a><b>é</a>");
+    assert_eq!(&source[b.byte_start..b.byte_end], "<b>\u{00e9}");
+    assert_eq!(&source[a.byte_start..a.byte_end], "<a><b>\u{00e9}</a>");
 
     let source = "<ul><li>a<li>b</ul>";
     let ast = parse(source).unwrap();
@@ -1771,12 +1771,12 @@ mod tests {
   #[test]
   /// Minimal mode keeps unsupported tags as text while parsing allowed nested tags and byte ranges.
   fn minimal_html_preserves_other_markup() {
-    let source = "😀<widget title=\"a > b\"><I class='x'>word</I></widget>&amp;";
+    let source = "\u{1f600}<widget title=\"a > b\"><I class='x'>word</I></widget>&amp;";
     let options = ParseOptions { minimal_html: true, ..Default::default() };
     let ast = parse_with_options(source, options).unwrap();
     assert_eq!(ast.len(), 3);
     let Node::Text(before) = &ast[0] else { panic!("expected literal opening tag") };
-    assert_eq!(before.value, "😀<widget title=\"a > b\">");
+    assert_eq!(before.value, "\u{1f600}<widget title=\"a > b\">");
     assert_eq!(&source[before.byte_start..before.byte_end], before.value);
     let italic = tag(&ast[1]);
     assert_eq!(italic.name, "i");
@@ -1855,12 +1855,12 @@ mod tests {
   #[test]
   /// Preserve quote handling and source coordinates when recovering unsupported markup.
   fn tag_boundary_coordinates_and_recovery() {
-    let source = "<x title='é>z'<i>tail";
+    let source = "<x title='\u{00e9}>z'<i>tail";
     let bytes = || source.bytes().enumerate().skip(1).map(|(index, byte)| (index, char::from(byte)));
     let chars = || source.chars().enumerate().skip(1);
     assert!(matches!(tag_boundary(bytes()), TagBoundary::Nested(index) if index == source.find("<i>").unwrap()));
     assert!(matches!(tag_boundary(chars()), TagBoundary::Nested(index) if index == source[..source.find("<i>").unwrap()].chars().count()));
-    let source = "<x title='é <i>";
+    let source = "<x title='\u{00e9} <i>";
     let bytes = source.bytes().enumerate().skip(1).map(|(index, byte)| (index, char::from(byte)));
     assert!(matches!(tag_boundary(bytes), TagBoundary::Unterminated(Some(index)) if index == source.find("<i>").unwrap()));
   }

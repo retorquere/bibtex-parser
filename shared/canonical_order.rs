@@ -32,6 +32,6 @@ mod tests {
   fn mark_order_is_deterministic_for_equal_classes() {
     assert_eq!(ordered_nfd("a\u{0301}\u{0300}"), "a\u{0300}\u{0301}");
     assert_eq!(ordered_nfd("a\u{0300}\u{0301}"), "a\u{0300}\u{0301}");
-    assert_eq!(ordered_nfd("é\u{0327}"), "e\u{0327}\u{0301}");
+    assert_eq!(ordered_nfd("\u{00e9}\u{0327}"), "e\u{0327}\u{0301}");
   }
 }

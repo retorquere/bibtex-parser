@@ -153,7 +153,7 @@ fn strip_markup(text: &str) -> MarkupView {
 
 /// Map each source boundary to its position after a Unicode case change.
 ///
-/// Some case changes expand a character. For example, lowercasing `İ` produces `i` and a
+/// Some case changes expand a character. For example, lowercasing `\u{0130}` produces `i` and a
 /// combining dot. This map keeps tags and protected text at the correct positions after such a
 /// change. Each source character must be copied or replaced by its Unicode lowercase or uppercase
 /// form.
@@ -164,7 +164,7 @@ fn replacement_boundaries(source: &[char], replacement: &str) -> Vec<usize> {
   for (index, character) in source.iter().enumerate() {
     let lowercase: Vec<char> = character.to_lowercase().collect();
     let uppercase: Vec<char> = character.to_uppercase().collect();
-    // Check unchanged, lowercase, then uppercase forms in order; uppercase can expand, as with ß -> SS.
+    // Check unchanged, lowercase, then uppercase forms in order; uppercase can expand, as with \u{00df} -> SS.
     let output_length = if replacement[output..].starts_with(std::slice::from_ref(character)) {
       1
     } else if replacement[output..].starts_with(&lowercase) {
@@ -255,6 +255,15 @@ fn apply_casing_edits(characters: &[char], edits: &[CasingEdit]) -> String {
   output.extend(characters[cursor..].iter());
   output
 }
+
+macro_rules! hyphen {
+  () => {
+    '-' | '\u{2010}' | '\u{2011}' | '\u{2013}'
+  };
+}
+
+/// Separators used when splitting connected words for sentence casing.
+static HYPHENS: [char; 4] = ['-', '\u{2010}', '\u{2011}', '\u{2013}'];
 
 /// Sentence-case visible text while keeping tags and protected text in place.
 ///
@@ -351,7 +360,7 @@ fn sentence_case_with_options_inner(text: &str, guess: bool, preserve_quoted: bo
 
 /// Return whether punctuation permits title casing to continue after it.
 fn permits_title_case_after(character: char) -> bool {
-  matches!(get_general_category(character), GeneralCategory::OpenPunctuation | GeneralCategory::InitialPunctuation | GeneralCategory::FinalPunctuation) || matches!(character, '-' | '–' | '/' | '"' | '`' | '\'') // '_' | ':'  ) 
+  matches!(get_general_category(character), GeneralCategory::OpenPunctuation | GeneralCategory::InitialPunctuation | GeneralCategory::FinalPunctuation) || matches!(character, hyphen!() | '/' | '"' | '`' | '\'') // '_' | ':'  )
 }
 
 /// Return whether `character` is a Unicode opening delimiter.
@@ -695,20 +704,20 @@ fn lower_connected_inner_words(text: &str) -> String {
   let mut output = String::new();
   let mut start = 0;
   for (index, character) in text.char_indices() {
-    if matches!(character, '-' | '–') {
+    if matches!(character, hyphen!()) {
       // Keep each separator attached to its preceding component while splitting.
       output.push_str(&text[start..index + character.len_utf8()]);
       start = index + character.len_utf8();
     }
   }
   output.push_str(&text[start..]);
-  let mut parts = output.split_inclusive(['-', '–']).peekable();
+  let mut parts = output.split_inclusive(&HYPHENS[..]).peekable();
   let mut result = String::new();
   let mut first = true;
   while let Some(part) = parts.next() {
     // split_inclusive keeps a trailing hyphen on its component; trim it only for casing.
-    let has_separator = part.ends_with('-') || part.ends_with('–');
-    let word = part.trim_end_matches(['-', '–']);
+    let has_separator = part.ends_with(&HYPHENS[..]);
+    let word = part.trim_end_matches(&HYPHENS[..]);
     if first {
       // The connected word begins the sentence, so preserve its first component.
       result.push_str(word);
@@ -802,12 +811,12 @@ mod html_protection_tests {
   /// Find protected text between its matching opening and closing tags.
   #[test]
   fn protection_uses_matching_html_ranges() {
-    let text = "é <span data-x='>' class='no&#99;ase'>One <b>MiXeD</b></span> TAIL";
+    let text = "\u{00e9} <span data-x='>' class='no&#99;ase'>One <b>MiXeD</b></span> TAIL";
     let chars: Vec<char> = text.chars().collect();
     let ranges = nocase_ranges(text, false);
     assert_eq!(ranges.len(), 1);
     assert_eq!(chars[ranges[0].clone()].iter().collect::<String>(), "One <b>MiXeD</b>");
-    assert!(nocase_ranges("é <nc>One <b>MiXeD</b>", false).is_empty());
+    assert!(nocase_ranges("\u{00e9} <nc>One <b>MiXeD</b>", false).is_empty());
     let nested = "<nc>One <nc>MiXeD</nc> Tail</nc>";
     let chars: Vec<char> = nested.chars().collect();
     let ranges = nocase_ranges(nested, false);
@@ -818,9 +827,9 @@ mod html_protection_tests {
   /// Remove recognized tags but keep invalid tag-like text visible.
   #[test]
   fn casing_markup_uses_html_tokens() {
-    let text = "é <\\value <b title='>'>One</b> </1> tail";
+    let text = "\u{00e9} <\\value <b title='>'>One</b> </1> tail";
     let view = strip_markup(text);
-    assert_eq!(view.characters.iter().collect::<String>(), "é <\\value One </1> tail");
+    assert_eq!(view.characters.iter().collect::<String>(), "\u{00e9} <\\value One </1> tail");
     assert_eq!(view.markup.iter().map(|tag| tag.text.as_str()).collect::<Vec<_>>(), ["<b title='>'>", "</b>"]);
   }
 
@@ -848,7 +857,7 @@ mod html_protection_tests {
   /// Place a tag after all characters produced by an uppercase expansion.
   #[test]
   fn title_case_keeps_markup_after_uppercase_expansion() {
-    assert_eq!(title_case("ß<i>eta"), "SS<i>eta");
+    assert_eq!(title_case("\u{00df}<i>eta"), "SS<i>eta");
   }
 
   /// Allow opening delimiters to start words only at title/segment boundaries.
@@ -857,6 +866,12 @@ mod html_protection_tests {
     for (source, expected) in [("(word result", "(Word Result"), ("a (word result", "A (Word Result"), ("a(word result", "A(word Result"), ("a.(word result", "A.(word Result")] {
       assert_eq!(title_case(source), expected, "{source}");
     }
+  }
+
+  /// Capitalize a word after a Unicode hyphen in a title.
+  #[test]
+  fn title_case_after_unicode_hyphen() {
+    assert_eq!(title_case("Elongated single\u{2010}domain ferromagnetic particles"), "Elongated Single\u{2010}Domain Ferromagnetic Particles");
   }
 }
 
@@ -871,8 +886,8 @@ fn quoted_ranges(characters: &[char], markup: &[InlineMarkup]) -> Vec<std::ops::
       continue;
     }
     let closing = match characters[index] {
-      '“' => Some('”'),
-      '‘' => Some('’'),
+      '\u{201c}' => Some('\u{201d}'),
+      '\u{2018}' => Some('\u{2019}'),
       '"' => Some('"'),
       _ => None,
     };

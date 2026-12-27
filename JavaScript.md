@@ -2,6 +2,15 @@
 
 BibTeX parser for JavaScript and TypeScript with LaTeX control sequence support. The Rust parser compiled to WebAssembly for use in Zotero Better BibTeX. Originally developed for Zotero Better BibTeX in JavaScript, now implemented in Rust.
 
+## Breaking changes
+
+Compared with v16.0.1, the current JavaScript API includes breaking changes:
+
+- `Transform` now takes a configuration object (`new Transform({ mode: 'biblatex' })`), and `tolatex()` returns a `{ latex, packages }` result instead of a string. The former `HTMLConverter` and its options and result types have been replaced by `Transform` and `TransformConfig`/`TransformOptions`/`TransformResult`.
+- The `TranslationMode` value `'minimal'` has been replaced by `'bibtex-minimal'` and `'biblatex-minimal'`. The former `TranslateOptions` type is no longer exported.
+- `Token.segmentStart` is now an optional segment descriptor rather than a boolean. `TokenType` also includes `'hashtag'`, and word tokens may include a `kind`.
+- Custom `TeXChar` mappings use `textcontrolsequencespacer` and `mathcontrolsequencespacer` instead of `controlsequencespacer`.
+
 ## Installation
 
 ```bash

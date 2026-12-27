@@ -1133,7 +1133,7 @@ mod tests {
       ("{{", false),
       ("\\'e", true),
       ("\\'E", true),
-      ("\\'é", false),
+      ("\\'\u{00e9}", false),
       ("\\^\\i", true),
       ("\\^\\j", true),
       ("\\^i", false),
@@ -1151,17 +1151,17 @@ mod tests {
   #[test]
   fn translation_regressions() {
     for (mode, input, expected) in [
-      (ConversionMode::BibLaTeX, "££p", "\\pounds\\pounds p"),
-      (ConversionMode::BibTeX, "k⋅p", "k$\\cdot$p"),
-      (ConversionMode::BibTeX, "⟨00", "$\\langle$00"),
+      (ConversionMode::BibLaTeX, "\u{00a3}\u{00a3}p", "\\pounds\\pounds p"),
+      (ConversionMode::BibTeX, "k\u{22c5}p", "k$\\cdot$p"),
+      (ConversionMode::BibTeX, "\u{27e8}00", "$\\langle$00"),
       (ConversionMode::BibLaTeX, "K\u{0305}", "$\\overline K$"),
-      (ConversionMode::BibTeXCreator, "Nguyễn, Xuân Thắng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
+      (ConversionMode::BibTeXCreator, "Nguy\u{1ec5}n, Xu\u{00e2}n Th\u{1eaf}ng", "Nguy{\\~{\\^e}}n, Xu{\\^a}n Th{\\u{\\'a}}ng"),
       (ConversionMode::BibLaTeX, "hello\nworld", "hello\nworld"),
-      (ConversionMode::BibLaTeXMinimal, "ñ", "ñ"),
+      (ConversionMode::BibLaTeXMinimal, "\u{00f1}", "\u{00f1}"),
       (ConversionMode::BibTeXMinimal, "+<=>`|", "+$<$=$>$`|"),
       (ConversionMode::BibLaTeXMinimal, "+<=>`|", "+$<$=$>$`|"),
-      (ConversionMode::BibTeXMinimal, "ǳ Ω {", "dz Ω \\textbraceleft"),
-      (ConversionMode::BibLaTeXMinimal, "ǳ Ω {", "dz Ω \\{"),
+      (ConversionMode::BibTeXMinimal, "\u{01f3} \u{03a9} {", "dz \u{03a9} \\textbraceleft"),
+      (ConversionMode::BibLaTeXMinimal, "\u{01f3} \u{03a9} {", "dz \u{03a9} \\{"),
       (ConversionMode::BibLaTeX, "\u{1d43}\u{1d47}", "\\textsuperscript{ab}"),
       (ConversionMode::BibLaTeX, "\u{2093}\u{2091}", "\\textsubscript{xe}"),
       (ConversionMode::BibLaTeX, "O\u{2087}\u{208b}\u{2093}", "O$_{7-x}$"),
@@ -1193,24 +1193,24 @@ mod tests {
       .unwrap();
       let mut translated = transform.with_options(TranslateOptions::default());
       for (input, expected) in [
-        ("é", "é"),
-        ("e\u{0301}", "é"),
-        ("Ω\u{0301}", "Ώ"),
-        ("漢\u{0301}", "漢\u{0301}"),
-        ("ǅ\u{0301}", "ǅ\u{0301}"),
+        ("\u{00e9}", "\u{00e9}"),
+        ("e\u{0301}", "\u{00e9}"),
+        ("\u{03a9}\u{0301}", "\u{038f}"),
+        ("\u{6f22}\u{0301}", "\u{6f22}\u{0301}"),
+        ("\u{01c5}\u{0301}", "\u{01c5}\u{0301}"),
         ("x\u{0301}", "override"),
         ("x\u{0301}y", "longer"),
         ("#\u{0301}", "\\#\u{0301}"),
-        ("a\u{0301}\u{0300}", "á\u{0300}"),
-        ("a\u{0300}\u{0301}", "à\u{0301}"),
-        ("≮", "≮"),
+        ("a\u{0301}\u{0300}", "\u{00e1}\u{0300}"),
+        ("a\u{0300}\u{0301}", "\u{00e0}\u{0301}"),
+        ("\u{226e}", "\u{226e}"),
       ] {
         assert_eq!(translated.tolatex(input), expected);
       }
       assert_eq!(translated.tolatex("=\u{0338}"), "$mapped$");
       if mode == ConversionMode::BibTeXMinimal {
         let mut markup = transform.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
-        assert_eq!(markup.tolatex("<i>é & Ω</i>").nfc().collect::<String>(), "\\emph{é \\& Ω}");
+        assert_eq!(markup.tolatex("<i>\u{00e9} & \u{03a9}</i>").nfc().collect::<String>(), "\\emph{\u{00e9} \\& \u{03a9}}");
       }
     }
 
@@ -1242,13 +1242,13 @@ mod tests {
   fn packages_follow_selected_mappings() {
     let default = Transform::new(TransformConfig::default()).unwrap();
     let mut translated = default.with_options(TranslateOptions::default());
-    assert_eq!(translated.tolatex("→"), "$\\rightarrow$");
+    assert_eq!(translated.tolatex("\u{2192}"), "$\\rightarrow$");
     assert!(translated.packages.is_empty());
 
     let selected = Transform::new(TransformConfig {
       mappings: MapOptions {
         packages: vec!["textcomp".into()],
-        text: Some("→".into()),
+        text: Some("\u{2192}".into()),
         ..MapOptions::default()
       },
       ..TransformConfig::default()
@@ -1257,10 +1257,10 @@ mod tests {
     let mut translated = selected.with_options(TranslateOptions::default());
     assert_eq!(translated.tolatex("plain"), "plain");
     assert!(translated.packages.is_empty());
-    assert_eq!(translated.tolatex("→"), "\\textrightarrow");
+    assert_eq!(translated.tolatex("\u{2192}"), "\\textrightarrow");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["textcomp"]);
 
-    let custom = [("→".into(), TeX::in_mode(Mode::Text, "arrow".into()))].into_iter().collect();
+    let custom = [("\u{2192}".into(), TeX::in_mode(Mode::Text, "arrow".into()))].into_iter().collect();
     let overridden = Transform::new(TransformConfig {
       mappings: MapOptions {
         packages: vec!["textcomp".into()],
@@ -1271,7 +1271,7 @@ mod tests {
     })
     .unwrap();
     let mut translated = overridden.with_options(TranslateOptions::default());
-    assert_eq!(translated.tolatex("→"), "arrow");
+    assert_eq!(translated.tolatex("\u{2192}"), "arrow");
     assert!(translated.packages.is_empty());
   }
 
@@ -1280,19 +1280,19 @@ mod tests {
   fn stopgap_packages_follow_selected_mappings() {
     let default = Transform::new(TransformConfig::default()).unwrap();
     let mut translated = default.with_options(TranslateOptions::default());
-    assert_eq!(translated.tolatex("Α━Α"), "$A$=$A$");
+    assert_eq!(translated.tolatex("\u{0391}\u{2501}\u{0391}"), "$A$=$A$");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["unicode-math", "pmboxdraw"]);
 
     let mut translated = default.with_options(TranslateOptions::default());
-    translated.tolatex("━\u{0301}");
+    translated.tolatex("\u{2501}\u{0301}");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["pmboxdraw"]);
 
     let mut translated = default.with_options(TranslateOptions::default());
-    translated.tolatex("ℒ");
+    translated.tolatex("\u{2112}");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["mathrsfs", "unicode-math"]);
 
     let mut translated = default.with_options(TranslateOptions::default());
-    translated.tolatex("Ⓐ");
+    translated.tolatex("\u{24b6}");
     assert!(translated.packages.is_empty());
 
     let selected = Transform::new(TransformConfig {
@@ -1304,7 +1304,7 @@ mod tests {
     })
     .unwrap();
     let mut translated = selected.with_options(TranslateOptions::default());
-    assert_eq!(translated.tolatex("Α"), "$\\mupAlpha$");
+    assert_eq!(translated.tolatex("\u{0391}"), "$\\mupAlpha$");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["unicode-math"]);
 
     let selected = Transform::new(TransformConfig {
@@ -1316,17 +1316,17 @@ mod tests {
     })
     .unwrap();
     let mut translated = selected.with_options(TranslateOptions::default());
-    translated.tolatex("ℒ");
+    translated.tolatex("\u{2112}");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["mathrsfs"]);
 
-    let custom = [("Α".into(), TeX::in_mode(Mode::Text, "custom".into()))].into_iter().collect();
+    let custom = [("\u{0391}".into(), TeX::in_mode(Mode::Text, "custom".into()))].into_iter().collect();
     let overridden = Transform::new(TransformConfig {
       mappings: MapOptions { charmap: Some(custom), ..MapOptions::default() },
       ..TransformConfig::default()
     })
     .unwrap();
     let mut translated = overridden.with_options(TranslateOptions::default());
-    assert_eq!(translated.tolatex("Α"), "custom");
+    assert_eq!(translated.tolatex("\u{0391}"), "custom");
     assert!(translated.packages.is_empty());
 
     let minimal = Transform::new(TransformConfig {
@@ -1335,7 +1335,7 @@ mod tests {
     })
     .unwrap();
     let mut translated = minimal.with_options(TranslateOptions::default());
-    assert_eq!(translated.tolatex("Α"), "Α");
+    assert_eq!(translated.tolatex("\u{0391}"), "\u{0391}");
     assert!(translated.packages.is_empty());
   }
 
@@ -1506,7 +1506,7 @@ mod tests {
     assert_eq!(actual, "\\href{https://example.test/a}{link} left  right ");
 
     let charmap = [(
-      "Ω".into(),
+      "\u{03a9}".into(),
       TeX {
         math: Some("\\Omega".into()),
         alt: Some(vec!["custom-package".into()]),
@@ -1526,10 +1526,10 @@ mod tests {
       bracemath: true,
       ..TranslateOptions::default()
     });
-    assert_eq!(translated.tolatex("<b>Ω</b>"), "\\textbf{{$\\Omega$}}");
+    assert_eq!(translated.tolatex("<b>\u{03a9}</b>"), "\\textbf{{$\\Omega$}}");
     assert_eq!(translated.packages.iter().map(String::as_str).collect::<Vec<_>>(), ["custom-package"]);
     let mut translated = mapped.with_options(TranslateOptions { markup: Markup::Full, ..TranslateOptions::default() });
-    assert_eq!(translated.tolatex("<b>Ω</b>"), "\\textbf{$\\Omega$}");
+    assert_eq!(translated.tolatex("<b>\u{03a9}</b>"), "\\textbf{$\\Omega$}");
   }
 
   /// Preserve line-break decisions across nested and empty HTML nodes.
@@ -1590,8 +1590,8 @@ mod tests {
   #[test]
   fn generated_json_matches_converter() {
     let serialized_table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/biblatex.json"))).unwrap();
-    let expected = serialized_table["base"]["£"]["text"].as_str().unwrap();
-    let actual = Transform::new(TransformConfig::default()).unwrap().with_options(TranslateOptions::default()).tolatex("£");
+    let expected = serialized_table["base"]["\u{00a3}"]["text"].as_str().unwrap();
+    let actual = Transform::new(TransformConfig::default()).unwrap().with_options(TranslateOptions::default()).tolatex("\u{00a3}");
     assert_eq!(actual, expected);
   }
 
@@ -1600,10 +1600,13 @@ mod tests {
   fn ligatures_are_unidirectional() {
     for mode in [ConversionMode::BibLaTeXMinimal, ConversionMode::BibTeX, ConversionMode::BibLaTeX] {
       let transform = Transform::new(TransformConfig { mode, ..TransformConfig::default() }).unwrap();
-      assert_eq!(transform.with_options(TranslateOptions::default()).tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ"), "dz ff fi fl ffi ffl st ij lj nj");
+      assert_eq!(
+        transform.with_options(TranslateOptions::default()).tolatex("\u{01f3} \u{fb00} \u{fb01} \u{fb02} \u{fb03} \u{fb04} \u{fb06} \u{0133} \u{01c9} \u{01cc}"),
+        "dz ff fi fl ffi ffl st ij lj nj"
+      );
     }
     let reverse: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/latex2unicode.json"))).unwrap();
-    assert_eq!(reverse["\\ij"], "ĳ");
+    assert_eq!(reverse["\\ij"], "\u{0133}");
   }
 
   /// Keep settings and package hints independent across contexts borrowing the same transform.
@@ -1676,7 +1679,7 @@ mod tests {
     assert_eq!(replace_control_sequence_spacers("\\leqslant\01"), "\\leqslant 1");
     assert_eq!(replace_control_sequence_spacers("\\leqslant\0x"), "\\leqslant x");
     assert_eq!(replace_control_sequence_spacers("a\r\nb\rc"), "a\nbc");
-    assert_eq!(replace_control_sequence_spacers("café\r\u{2029}next"), "café\nnext");
+    assert_eq!(replace_control_sequence_spacers("caf\u{00e9}\r\u{2029}next"), "caf\u{00e9}\nnext");
     assert_eq!(replace_control_sequence_spacers("\\cmd\0\r\u{2029}next"), "\\cmd{}\nnext");
   }
 
@@ -1747,14 +1750,14 @@ mod tests {
     for (input, expected) in [
       ("xa", "Xa"),
       ("ya", "\\beta a"),
-      ("⟨xa", "$\\langle\\alpha a$"),
-      ("⟨ya", "$\\langle Ya$"),
+      ("\u{27e8}xa", "$\\langle\\alpha a$"),
+      ("\u{27e8}ya", "$\\langle Ya$"),
       ("za", "Z a"),
-      ("⟨za", "$\\langle Za$"),
+      ("\u{27e8}za", "$\\langle Za$"),
       ("wa", "Wa"),
-      ("⟨wa", "$\\langle W a$"),
+      ("\u{27e8}wa", "$\\langle W a$"),
       ("ss", "\\textsuperscript{aa}"),
-      ("⟨tt", "$\\langle^{aa}$"),
+      ("\u{27e8}tt", "$\\langle^{aa}$"),
     ] {
       assert_eq!(transform.with_options(TranslateOptions::default()).tolatex(input), expected, "{input}");
     }
@@ -1769,7 +1772,7 @@ mod tests {
       ("^{a}", "^b", "^{ab}"),
       ("_{7-}", "_x", "_{7-x}"),
       ("^{ab}", "^c", "^{abc}"),
-      ("^{é}", "^β", "^{éβ}"),
+      ("^{\u{00e9}}", "^\u{03b2}", "^{\u{00e9}\u{03b2}}"),
       ("^{\\alpha}", "^b", "^{\\alpha{}b}"),
       ("^{\\alpha}", "^{\\beta}", "^{\\alpha\\beta}"),
       ("^{a}", "_{b}", "^{a}_{b}"),
@@ -1918,7 +1921,7 @@ mod tests {
   /// Preserve single-token unbracing on exit to text without reparsing emitted output.
   #[test]
   fn single_script_on_math_exit() {
-    for (argument, expected) in [("a", "^a"), ("é", "^é"), ("𝒜", "^{𝒜}"), ("ab", "^{ab}"), ("\\alpha", "^{\\alpha}"), ("\n", "^{\n}")] {
+    for (argument, expected) in [("a", "^a"), ("\u{00e9}", "^\u{00e9}"), ("\u{1d49c}", "^{\u{1d49c}}"), ("ab", "^{ab}"), ("\\alpha", "^{\\alpha}"), ("\n", "^{\n}")] {
       let charmap = [("x".into(), TeX::in_mode(Mode::Math, format!("^{{{argument}}}")))].into_iter().collect();
       let transform = Transform::new(TransformConfig {
         mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() },
@@ -1937,14 +1940,14 @@ mod tests {
   fn chars() {
     let tie = "i\u{fe20}a\u{fe21}";
     let combined = "e\u{0301}";
-    let input = format!("{tie}\u{0301}{combined}\n𝒜\u{0308}\u{2028}\u{2029}\0");
+    let input = format!("{tie}\u{0301}{combined}\n\u{1d49c}\u{0308}\u{2028}\u{2029}\0");
     let units: Vec<_> = super::chars(&input).collect();
 
-    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, "\u{0301}", combined, "\n", "𝒜\u{0308}", "\u{2028}", "\u{2029}", "\0"]);
+    assert_eq!(units.iter().map(|unit| unit.matched()).collect::<Vec<_>>(), [tie, "\u{0301}", combined, "\n", "\u{1d49c}\u{0308}", "\u{2028}", "\u{2029}", "\0"]);
     assert!(matches!(units[0], Char::Tie(_)));
     assert!(matches!(units[2], Char::Combined { base: "e", marks: "\u{0301}", .. }));
     assert!(matches!(units[3], Char::Single("\n")));
-    assert!(matches!(units[4], Char::Combined { base: "𝒜", marks: "\u{0308}", .. }));
+    assert!(matches!(units[4], Char::Combined { base: "\u{1d49c}", marks: "\u{0308}", .. }));
     assert_eq!(super::chars("").count(), 0);
   }
 }

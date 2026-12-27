@@ -756,12 +756,12 @@ pub fn to_title_case(input: &str) -> String {
 /// # Returns
 ///
 /// The rendered text with LaTeX converted to Unicode, HTML markup, and special TeX constructs
-/// processed. For example, `{\\'e}` becomes `é`.
+/// processed. For example, `{\\'e}` becomes `\u{00e9}`.
 ///
 /// # Example
 ///
 /// ```ignore
-/// assert_eq!(latex2unicode("{\\\\'e}"), "é");
+/// assert_eq!(latex2unicode("{\\\\'e}"), "\u{00e9}");
 /// assert_eq!(latex2unicode("\\textbf{bold}"), "<b>bold</b>");
 /// ```
 pub fn latex2unicode(input: &str) -> String {
@@ -964,7 +964,16 @@ mod tests {
   /// Preserve punctuation and Unicode in citation keys without losing following fields or entries.
   fn parses_citation_keys_with_punctuation() {
     let mut keys: Vec<String> = ['!', '?', '$', '@'].into_iter().map(|character| format!("{character}start")).collect();
-    keys.extend(["end!".into(), "cafe\u{301}".into(), "a[*]b".into(), "张三2024".into(), "中文!引文".into(), "文献٢".into(), "😀研究".into(), "\u{301}key".into()]);
+    keys.extend([
+      "end!".into(),
+      "cafe\u{301}".into(),
+      "a[*]b".into(),
+      "\u{5f20}\u{4e09}2024".into(),
+      "\u{4e2d}\u{6587}!\u{5f15}\u{6587}".into(),
+      "\u{6587}\u{732e}\u{0662}".into(),
+      "\u{1f600}\u{7814}\u{7a76}".into(),
+      "\u{301}key".into(),
+    ]);
     keys.extend((b'!'..=b'~').map(char::from).filter(|character| !r##"\"#%'(),={}~"##.contains(*character)).map(|character| format!("a{character}b")));
     for key in keys {
       let source = format!("@misc{{{key}, title={{T}}}}\n@misc{{next,title={{Next}}}}");
@@ -1161,11 +1170,11 @@ mod tests {
         ] if text == "a" && text_space == " " && open == "{" && tail == "b"
     ));
 
-    let unicode = super::tex::parse("😀x");
+    let unicode = super::tex::parse("\u{1f600}x");
     assert!(matches!(
         unicode.content.as_slice(),
         [super::tex::Node::String(text, span)]
-            if text == "😀x"
+            if text == "\u{1f600}x"
                 && span.start.offset == 0
                 && span.end.offset == 3
                 && span.end.column == 4
@@ -1278,8 +1287,8 @@ mod tests {
     let inline = super::tex::parse(r"\(\frac n 2\)");
     let display = super::tex::parse(r"\[\frac n 2\]");
     assert_eq!(inline, display);
-    assert_eq!(super::tex::render(r"\(\frac n 2\)", "title"), "ⁿ⁄₂");
-    assert_eq!(super::tex::render(r"\[\frac n 2\]", "title"), "ⁿ⁄₂");
+    assert_eq!(super::tex::render(r"\(\frac n 2\)", "title"), "\u{207f}\u{2044}\u{2082}");
+    assert_eq!(super::tex::render(r"\[\frac n 2\]", "title"), "\u{207f}\u{2044}\u{2082}");
     assert_eq!(super::tex::render(r"\verb+http://example/~user+", "literal"), "http://example/~user");
   }
 
@@ -1386,13 +1395,13 @@ mod tests {
   fn tex_visitor_renders_declarations_lists_and_quotes() {
     assert_eq!(super::tex::render(r"\bf bold \em italic", "literal"), "<b>bold <i>italic</i></b>");
     assert_eq!(super::tex::render(r"\begin{itemize}\item First\item Second\end{itemize}", "richtext"), "<ul><li>First<li>Second</ul>");
-    assert_eq!(super::tex::render(r"\enquote{quoted}", "literal"), "“quoted”");
+    assert_eq!(super::tex::render(r"\enquote{quoted}", "literal"), "\u{201c}quoted\u{201d}");
     assert_eq!(super::tex::render(r"\textbf abc", "literal"), "<b>a</b>bc");
-    assert_eq!(super::tex::render(r"\LaTeX", "literal"), "LᴬT<sub>E</sub>X");
+    assert_eq!(super::tex::render(r"\LaTeX", "literal"), "L\u{1d2c}T<sub>E</sub>X");
     assert_eq!(super::tex::render(r"a\par~\par b", "richtext"), "a<p>b");
     assert_eq!(super::tex::render("a\nb", "richtext"), "a b");
     assert_eq!(super::tex::render(r"\url{http://example.org/\textbf{MiX}}", "literal"), r#"<a href="http://example.org/\textbf{MiX}">http://example.org/\textbf{MiX}</a>"#);
-    assert_eq!(super::tex::render(r"dash -- em --- quotes ``quoted''", "literal"), "dash – em — quotes “quoted”");
+    assert_eq!(super::tex::render(r"dash -- em --- quotes ``quoted''", "literal"), "dash \u{2013} em \u{2014} quotes \u{201c}quoted\u{201d}");
     assert_eq!(super::tex::render(r"\mathrm{Roman}\rlap{over}\textsl{italic}\bar{abc}", "literal"), "Romanover<i>italic</i>a\u{0305}b\u{0305}c\u{0305}");
     assert_eq!(super::tex::render(r"a\hspace{1em}b\hspace{0pt}c", "literal"), "a bc");
     assert_eq!(super::tex::render(r"foo\undefined bar", "literal"), "foobar");
@@ -1495,19 +1504,24 @@ mod tests {
     assert_eq!(strict_renderer.render("An $n$", super::tex::RenderContext::field(super::tex::RenderMode::Text, true, true,),), "An <x-case-pending>n</x-case-pending>");
     assert_eq!(
       strict_renderer.render("{Astrophysical} {$\\rightarrow$} {Reactions}", super::tex::RenderContext::field(super::tex::RenderMode::Text, true, true,),),
-      "<x-case-pending>Astrophysical</x-case-pending> <x-case-pending>→</x-case-pending> <x-case-pending>Reactions</x-case-pending>"
+      "<x-case-pending>Astrophysical</x-case-pending> <x-case-pending>\u{2192}</x-case-pending> <x-case-pending>Reactions</x-case-pending>"
     );
     assert_eq!(
-      super::casing::sentence_case_title("<x-case-pending>Astrophysical</x-case-pending> <x-case-pending>→</x-case-pending> <x-case-pending>Reactions</x-case-pending>", false, true, super::casing::CaseProtection::Strict,),
-      "<x-case-protected>Astrophysical</x-case-protected> <x-case-protected>→</x-case-protected> <x-case-protected>Reactions</x-case-protected>"
+      super::casing::sentence_case_title(
+        "<x-case-pending>Astrophysical</x-case-pending> <x-case-pending>\u{2192}</x-case-pending> <x-case-pending>Reactions</x-case-pending>",
+        false,
+        true,
+        super::casing::CaseProtection::Strict,
+      ),
+      "<x-case-protected>Astrophysical</x-case-protected> <x-case-protected>\u{2192}</x-case-protected> <x-case-protected>Reactions</x-case-protected>"
     );
     assert_eq!(
       strict_renderer.render(r"{\mbox{$\mu$}} {J}", super::tex::RenderContext::field(super::tex::RenderMode::Text, true, true,),),
-      "<x-case-pending>𝜇</x-case-pending> <x-case-pending>J</x-case-pending>"
+      "<x-case-pending>\u{1d707}</x-case-pending> <x-case-pending>J</x-case-pending>"
     );
     assert_eq!(
-      super::casing::sentence_case_title("<x-case-pending>𝜇</x-case-pending> <x-case-pending>J</x-case-pending>", false, true, super::casing::CaseProtection::Strict,),
-      "<x-case-protected>𝜇</x-case-protected> <x-case-protected>J</x-case-protected>"
+      super::casing::sentence_case_title("<x-case-pending>\u{1d707}</x-case-pending> <x-case-pending>J</x-case-pending>", false, true, super::casing::CaseProtection::Strict,),
+      "<x-case-protected>\u{1d707}</x-case-protected> <x-case-protected>J</x-case-protected>"
     );
     assert_eq!(diagnostics.render_with_case_protection(r"A\hspace{1em}B", "title", super::casing::CaseProtection::Strict,), "A B");
     assert_eq!(
@@ -1534,7 +1548,7 @@ mod tests {
     let markup_title = parse(r"@article{x,title={A {\em A} \begin{em}A\end{em} \begin{em}{A}\end{em} {A \em A}}}", Options::default());
     assert_eq!(markup_title.entries[0].fields["title"], FieldValue::Text("A <i>a a A</i> A <i>A</i>".into()));
     let quoted = parse(r"@article{x,langid={en},title={Blah and \enquote{enquote}.}}", Options::default());
-    assert_eq!(quoted.entries[0].fields["title"], FieldValue::Text("Blah and “<span class=\"nocase\">enquote</span>”.".into()));
+    assert_eq!(quoted.entries[0].fields["title"], FieldValue::Text("Blah and \u{201c}<span class=\"nocase\">enquote</span>\u{201d}.".into()));
     let options = Options { english: vec!["en".into()], ..Options::default() };
     let grouped_markup = parse(r"@book{x,langid={en},title={Reading {{HLA Hart}}'s: {{{\emph{The Concept}}}}{\emph{ of }}{{{\emph{Law}}}}}}", options);
     assert_eq!(grouped_markup.entries[0].fields["title"], FieldValue::Text("Reading HLA Hart's: <i>The Concept of Law</i>".into()));
@@ -1565,7 +1579,7 @@ mod tests {
     assert_eq!(super::casing::sentence_case_with_options("A TITLE: AN EXPLANATION", false, true), "A title: an explanation");
     assert_eq!(super::casing::sentence_case_with_options("An <i>ex</i>ample Title", false, false), "An <i>ex</i>ample title");
     assert_eq!(super::casing::sentence_case_with_options("An Ex<i>ample</i>", false, false), "An ex<i>ample</i>");
-    assert_eq!(super::casing::sentence_case_with_options("A İ<i>X</i>", false, false), "A i\u{0307}<i>x</i>");
+    assert_eq!(super::casing::sentence_case_with_options("A \u{0130}<i>X</i>", false, false), "A i\u{0307}<i>x</i>");
     assert_eq!(super::casing::sentence_case_with_options("A Study of \"DNA SEQUENCING\" in Cells", false, true,), "A study of \"DNA SEQUENCING\" in cells");
     assert_eq!(super::casing::sentence_case_with_options("A Title <span class=\"nocase\">nASA Name</span> of Cells", false, false,), "A title <span class=\"nocase\">nASA Name</span> of cells");
   }
@@ -1582,7 +1596,7 @@ mod tests {
   /// Parse nocase attributes and nested elements while preserving exact source markup and Unicode.
   fn casing_parses_nocase_elements() {
     for (source, expected) in [
-      ("É <span id='x' class='other nocase'>MiXeD Word</span> Title", "É <span id='x' class='other nocase'>MiXeD Word</span> title"),
+      ("\u{00c9} <span id='x' class='other nocase'>MiXeD Word</span> Title", "\u{00c9} <span id='x' class='other nocase'>MiXeD Word</span> title"),
       ("A <span class=nocase data-x='>'>MiXeD <b>Word</b></span> Title", "A <span class=nocase data-x='>'>MiXeD <b>Word</b></span> title"),
       ("A <nc>MiXeD <span>Word</span> Tail</nc> Title", "A <nc>MiXeD <span>Word</span> Tail</nc> title"),
       ("A <SPAN CLASS='x nocase'>MiXeD Word</SPAN> Title", "A <SPAN CLASS='x nocase'>MiXeD Word</SPAN> title"),
@@ -1635,7 +1649,7 @@ mod tests {
   #[test]
   /// Confirms removed protection markers do not protect caller-supplied text during casing.
   fn sentence_case_does_not_treat_internal_markers_as_input_protection() {
-    assert_eq!(super::casing::sentence_case_with_options("A Mm<x-case-pending>²</x-case-pending> Size", false, false,), "A mm<x-case-pending>²</x-case-pending> size");
+    assert_eq!(super::casing::sentence_case_with_options("A Mm<x-case-pending>\u{00b2}</x-case-pending> Size", false, false,), "A mm<x-case-pending>\u{00b2}</x-case-pending> size");
     assert_eq!(super::casing::sentence_case_with_options("A MM<x-case-pending>X</x-case-pending> SIZE", false, false,), "A mm<x-case-pending>x</x-case-pending> size");
     assert_eq!(super::casing::sentence_case_with_options("A <x-case-protected>First</x-case-protected> Title", false, false,), "A <x-case-protected>first</x-case-protected> title");
   }
@@ -1656,17 +1670,17 @@ mod tests {
       ("NASA", "NASA"),
       ("The <i>lord</i> of <nocase>nASA</nocase>", "The <i>Lord</i> of <nocase>nASA</nocase>"),
       ("The start. the second part.", "The Start. The Second Part."),
-      ("the χ and Σ descriptors in café", "The χ and Σ Descriptors in Café"),
-      ("the άλφα and ῷ symbols", "The άλφα and ῷ Symbols"),
-      ("A ΡΑΔΙΟ SYSTEM", "A ΡΑΔΙΟ System"),
-      ("a <i>χ</i> descriptor", "A <i>χ</i> Descriptor"),
+      ("the \u{03c7} and \u{03a3} descriptors in caf\u{00e9}", "The \u{03c7} and \u{03a3} Descriptors in Caf\u{00e9}"),
+      ("the \u{03ac}\u{03bb}\u{03c6}\u{03b1} and \u{1ff7} symbols", "The \u{03ac}\u{03bb}\u{03c6}\u{03b1} and \u{1ff7} Symbols"),
+      ("A \u{03a1}\u{0391}\u{0394}\u{0399}\u{039f} SYSTEM", "A \u{03a1}\u{0391}\u{0394}\u{0399}\u{039f} System"),
+      ("a <i>\u{03c7}</i> descriptor", "A <i>\u{03c7}</i> Descriptor"),
       ("Bayesian network models in cyber security: a systematic review", "Bayesian Network Models in Cyber Security: A Systematic Review"),
       ("a title:according to the rules", "A Title:according to the Rules"),
       ("a title: <i>in</i> the garden", "A Title: <i>In</i> the Garden"),
       ("a <nocase>mixed words</nocase> and apps", "A <nocase>mixed words</nocase> and Apps"),
       ("a,word result", "A,word Result"),
       ("a \"word\" result", "A \"Word\" Result"),
-      ("a “word” result", "A “Word” Result"),
+      ("a \u{201c}word\u{201d} result", "A \u{201c}Word\u{201d} Result"),
       ("a 'word' result", "A 'Word' Result"),
       ("a (word result", "A (Word Result"),
       ("a [word result", "A [Word Result"),
@@ -1709,10 +1723,10 @@ mod tests {
   /// Preserves Greek letter case at title-segment boundaries and within mixed-script words.
   fn title_case_never_capitalizes_greek_letters() {
     for (source, expected) in [
-      ("α and β: γ rays", "α and β: γ Rays"),
-      ("a title. δ waves: <i>ε</i> particles", "A Title. δ Waves: <i>ε</i> Particles"),
-      ("aα and αa with Σ and σ", "Aα and αa with Σ and σ"),
-      ("α\u{301} and άλφα", "α\u{301} and άλφα"),
+      ("\u{03b1} and \u{03b2}: \u{03b3} rays", "\u{03b1} and \u{03b2}: \u{03b3} Rays"),
+      ("a title. \u{03b4} waves: <i>\u{03b5}</i> particles", "A Title. \u{03b4} Waves: <i>\u{03b5}</i> Particles"),
+      ("a\u{03b1} and \u{03b1}a with \u{03a3} and \u{03c3}", "A\u{03b1} and \u{03b1}a with \u{03a3} and \u{03c3}"),
+      ("\u{03b1}\u{301} and \u{03ac}\u{03bb}\u{03c6}\u{03b1}", "\u{03b1}\u{301} and \u{03ac}\u{03bb}\u{03c6}\u{03b1}"),
     ] {
       assert_eq!(super::to_title_case(source), expected, "{source}");
     }
@@ -1760,8 +1774,8 @@ mod tests {
   #[test]
   /// Confirms a hyphen does not prevent a recognized preposition from staying lowercase.
   fn title_case_keeps_preposition_rules_before_hyphens() {
-    assert_eq!(super::to_title_case("Defect reduction in (1120̄) a-Plane"), "Defect Reduction in (1120̄) A-Plane");
-    assert_eq!(super::to_title_case("Defect reduction in (110̄0) m-Plane"), "Defect Reduction in (110̄0) M-Plane");
+    assert_eq!(super::to_title_case("Defect reduction in (1120\u{0304}) a-Plane"), "Defect Reduction in (1120\u{0304}) A-Plane");
+    assert_eq!(super::to_title_case("Defect reduction in (110\u{0304}0) m-Plane"), "Defect Reduction in (110\u{0304}0) M-Plane");
   }
 
   #[test]
@@ -1771,7 +1785,7 @@ mod tests {
       ("configuration-as-code", "Configuration-as-Code"),
       ("configuration-As-code", "Configuration-As-Code"),
       ("configuration-AS-code", "Configuration-AS-Code"),
-      ("configuration–as–code", "Configuration–as–Code"),
+      ("configuration\u{2013}as\u{2013}code", "Configuration\u{2013}as\u{2013}Code"),
       ("configuration-<i>as</i>-code", "Configuration-<i>as</i>-Code"),
       ("configuration-<i>a</i>s-code", "Configuration-<i>a</i>s-Code"),
       ("configuration-some-code", "Configuration-Some-Code"),
@@ -1791,7 +1805,7 @@ mod tests {
   /// Checks text ligature conversion for the shared bibliography fixture.
   fn parses_text_ligature_fixture_like_default_case() {
     let parsed = fixture(include_str!("../test/better-bibtex/export/Better BibLaTeX.001.biblatex"));
-    assert_eq!(parsed.entries[0].fields["pages"], FieldValue::Text("493–518".into()));
+    assert_eq!(parsed.entries[0].fields["pages"], FieldValue::Text("493\u{2013}518".into()));
   }
 
   #[test]
@@ -1824,14 +1838,14 @@ mod tests {
     };
     assert_eq!(
       title,
-      "Test of markupconversion: Italics, bold, superscript, subscript, and small caps: Mitochondrial DNA₂ sequences suggest unexpected phylogenetic position of Corso-Sardinian grass snakes (<i>Natrix cetti</i>) and <b>do not</b> support their <span style=\"font-variant:small-caps;\">species status</span>, with notes on phylogeography and subspecies delineation of grass snakes."
+      "Test of markupconversion: Italics, bold, superscript, subscript, and small caps: Mitochondrial DNA\u{2082} sequences suggest unexpected phylogenetic position of Corso-Sardinian grass snakes (<i>Natrix cetti</i>) and <b>do not</b> support their <span style=\"font-variant:small-caps;\">species status</span>, with notes on phylogeography and subspecies delineation of grass snakes."
     );
   }
 
   #[test]
   /// Checks rich-text list and paragraph rendering against an existing fixture snapshot.
   fn parses_richtext_itemize_fixture_like_default_case() {
-    let parsed = fixture(include_str!("../test/better-bibtex/export/Unicode ø in author name is exported with trailing space which does not work in bibtex #1538.bibtex"));
+    let parsed = fixture(include_str!("../test/better-bibtex/export/Unicode \u{00f8} in author name is exported with trailing space which does not work in bibtex #1538.bibtex"));
     let FieldValue::Text(note) = &parsed.entries[0].fields["note"] else {
       panic!("note should be scalar text");
     };
@@ -1842,7 +1856,13 @@ mod tests {
   #[test]
   /// Convert Cyrillic control sequences with braced, unbraced, and multi-token arguments.
   fn parses_cyrchar_mappings() {
-    for (source, expected) in [(r"\cyrchar\CYRA\cyrchar\cyrn", "Ан"), (r"{\cyrchar\CYRA}", "А"), (r"\cyrchar{\CYRA}", "А"), (r"\cyrchar{\'\CYRG}", "Г\u{301}"), (r"\cyrchar{\'{\CYRG}}", "Г\u{301}")] {
+    for (source, expected) in [
+      (r"\cyrchar\CYRA\cyrchar\cyrn", "\u{0410}\u{043d}"),
+      (r"{\cyrchar\CYRA}", "\u{0410}"),
+      (r"\cyrchar{\CYRA}", "\u{0410}"),
+      (r"\cyrchar{\'\CYRG}", "\u{0413}\u{301}"),
+      (r"\cyrchar{\'{\CYRG}}", "\u{0413}\u{301}"),
+    ] {
       let parsed = fixture(&format!(r"@article{{a,title={{{source}}}}}"));
       assert_eq!(parsed.entries[0].fields["title"], FieldValue::Text(expected.into()), "{source}");
     }
@@ -1904,7 +1924,7 @@ mod tests {
     let parsed = fixture(include_str!("../test/better-bibtex/export/Math parts in title #113.biblatex"));
     assert!(matches!(
         &parsed.entries[0].fields["title"],
-        FieldValue::Text(title) if title.contains("ⁿ⁄₂") && !title.contains("\\frac")
+        FieldValue::Text(title) if title.contains("\u{207f}\u{2044}\u{2082}") && !title.contains("\\frac")
     ));
 
     let unbraced = parse(r"@article{u,title={ $\frac n 2$ }}", Options::default());
@@ -1912,9 +1932,9 @@ mod tests {
     let unbraced_title = &unbraced.entries[0].fields["title"];
     let braced_title = &braced.entries[0].fields["title"];
     assert_eq!(unbraced_title, braced_title);
-    assert_eq!(unbraced_title, &FieldValue::Text("ⁿ⁄₂".into()));
+    assert_eq!(unbraced_title, &FieldValue::Text("\u{207f}\u{2044}\u{2082}".into()));
     let scripts = parse("@book{x,abstract={$x^2_{e}$}}", Options::default());
-    assert_eq!(scripts.entries[0].fields["abstract"], FieldValue::Text("x²ₑ".into()));
+    assert_eq!(scripts.entries[0].fields["abstract"], FieldValue::Text("x\u{00b2}\u{2091}".into()));
   }
 
   #[test]
@@ -2054,12 +2074,12 @@ mod tests {
       FieldValue::Names(authors) => authors,
       other => panic!("expected names, got {other:?}"),
     };
-    assert_eq!(authors[0].last_name.as_deref(), Some("Hägg"));
+    assert_eq!(authors[0].last_name.as_deref(), Some("Ha\u{0308}gg"));
     assert_eq!(authors[1].last_name.as_deref(), Some("Nonnenmacher"));
-    assert_eq!(authors[1].first_name.as_deref(), Some("Stéphane"));
-    assert_eq!(authors[2].first_name.as_deref(), Some("Jérôme"));
-    assert_eq!(authors[3].first_name.as_deref(), Some("Jér \u{0302}me"));
-    assert_eq!(authors[4].last_name.as_deref(), Some("Dı́az"));
+    assert_eq!(authors[1].first_name.as_deref(), Some("Ste\u{0301}phane"));
+    assert_eq!(authors[2].first_name.as_deref(), Some("Je\u{0301}ro\u{0302}me"));
+    assert_eq!(authors[3].first_name.as_deref(), Some("Je\u{0301}r \u{0302}me"));
+    assert_eq!(authors[4].last_name.as_deref(), Some("D\u{0131}\u{0301}az"));
 
     let empty_control_sequence_argument = parse(r"@book{x,author={de'{\mbox} Medici, Lorenzo}}", Options::default());
     let FieldValue::Names(names) = &empty_control_sequence_argument.entries[0].fields["author"] else {
@@ -2286,13 +2306,13 @@ mod tests {
     let double_braced = parse("@article{k, keywords={{Thermal comfort; Overheating; Energy policy}}}", Options::default());
     assert_eq!(double_braced.entries[0].fields["keywords"], FieldValue::List(vec!["Thermal comfort".into(), "Overheating".into(), "Energy policy".into(),]));
 
-    let collated = parse("@article{k, keywords={Forskningspolitik, Förenta staterna, Zebra, zebra}}", Options::default());
+    let collated = parse("@article{k, keywords={Forskningspolitik, F\u{00f6}renta staterna, Zebra, zebra}}", Options::default());
     let FieldValue::List(keywords) = collated.entries[0].fields["keywords"].clone() else {
       panic!("keywords should be a list");
     };
     assert_eq!(keywords.len(), 4);
     assert!(keywords.contains(&"Forskningspolitik".to_string()));
-    assert!(keywords.contains(&"Förenta staterna".to_string()));
+    assert!(keywords.contains(&"F\u{00f6}renta staterna".to_string()));
 
     let whitespace = fixture("@article{k, keywords={alpha,\n   beta}}");
     assert_eq!(whitespace.entries[0].fields["keywords"], FieldValue::List(vec!["alpha".into(), "beta".into()]));

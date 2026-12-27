@@ -664,7 +664,7 @@ mod tests {
   #[test]
   fn math_and_packages_in_all_markup_modes() {
     let charmap = [(
-      "☃".into(),
+      "\u{2603}".into(),
       crate::TeX {
         math: Some("\\snow".into()),
         alt: Some(vec!["snow-package".into()]),
@@ -683,7 +683,7 @@ mod tests {
       for (bracemath, expected) in [(true, "{$\\snow$}"), (false, "$\\snow$")] {
         let output = converter
           .tolatex(
-            "☃",
+            "\u{2603}",
             TransformOptions {
               markup: Some(markup),
               bracemath,
@@ -702,7 +702,7 @@ mod tests {
   #[test]
   fn stopgap_packages_in_all_markup_modes() {
     let converter = Transform::new(TransformConfig::default()).unwrap();
-    for (markup, source) in [(Markup::None, "Α━Α"), (Markup::Minimal, "<i>Α</i>━Α"), (Markup::Full, "<i>Α</i>━Α")] {
+    for (markup, source) in [(Markup::None, "\u{0391}\u{2501}\u{0391}"), (Markup::Minimal, "<i>\u{0391}</i>\u{2501}\u{0391}"), (Markup::Full, "<i>\u{0391}</i>\u{2501}\u{0391}")] {
       let output = converter
         .tolatex(
           source,
@@ -763,7 +763,13 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("ǳ ﬀ ﬁ ﬂ ﬃ ﬄ ﬆ ĳ ǉ ǌ", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "dz ff fi fl ffi ffl st ij lj nj");
+    assert_eq!(
+      converter
+        .tolatex("\u{01f3} \u{fb00} \u{fb01} \u{fb02} \u{fb03} \u{fb04} \u{fb06} \u{0133} \u{01c9} \u{01cc}", TransformOptions { title_case: false, ..TransformOptions::default() })
+        .unwrap()
+        .latex,
+      "dz ff fi fl ffi ffl st ij lj nj"
+    );
   }
 
   /// Check that HTML and pseudo-HTML use their respective parsing rules.
@@ -914,10 +920,10 @@ mod tests {
   /// Check that Greek letters remain intact while surrounding title text is cased.
   #[test]
   fn title_case_preserves_greek_symbols() {
-    let title = "Implementation of the kier & hall χ descriptors";
+    let title = "Implementation of the kier & hall \u{03c7} descriptors";
     let options = TransformOptions { case_protection: true, ..TransformOptions::default() };
     for (mode, expected) in [
-      (ConversionMode::BibLaTeXMinimal, "Implementation of the Kier \\& Hall χ Descriptors"),
+      (ConversionMode::BibLaTeXMinimal, "Implementation of the Kier \\& Hall \u{03c7} Descriptors"),
       (ConversionMode::BibTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
       (ConversionMode::BibLaTeX, "Implementation of the Kier \\& Hall {$\\chi$} Descriptors"),
     ] {
@@ -929,7 +935,7 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("α particles: β rays", options).unwrap().latex, "α Particles: β Rays");
+    assert_eq!(converter.tolatex("\u{03b1} particles: \u{03b2} rays", options).unwrap().latex, "\u{03b1} Particles: \u{03b2} Rays");
   }
 
   /// Check literal less-than signs next to case-protected markup.
@@ -965,10 +971,10 @@ mod tests {
         for markup in [Markup::None, Markup::Minimal, Markup::Full] {
           for creator in [false, true] {
             for (input, disabled, enabled) in [
-              ("k⋅p", "k{$\\cdot$}p", "k{$\\cdot p$}"),
-              ("⟨001\u{0305}⟩", "{$\\langle$}00{$\\overline 1\\rangle$}", "{$\\langle 00\\overline 1\\rangle$}"),
-              ("⟨a\u{0315}⟩", "{$\\langle$}a \u{0315}{$\\rangle$}", "{$\\langle a$} \u{0315}{$\\rangle$}"),
-              ("⟨a b⟩", "{$\\langle$}a b{$\\rangle$}", "{$\\langle a$} b{$\\rangle$}"),
+              ("k\u{22c5}p", "k{$\\cdot$}p", "k{$\\cdot p$}"),
+              ("\u{27e8}001\u{0305}\u{27e9}", "{$\\langle$}00{$\\overline 1\\rangle$}", "{$\\langle 00\\overline 1\\rangle$}"),
+              ("\u{27e8}a\u{0315}\u{27e9}", "{$\\langle$}a \u{0315}{$\\rangle$}", "{$\\langle a$} \u{0315}{$\\rangle$}"),
+              ("\u{27e8}a b\u{27e9}", "{$\\langle$}a b{$\\rangle$}", "{$\\langle a$} b{$\\rangle$}"),
             ] {
               let options = TransformOptions {
                 markup: Some(markup),
@@ -1041,7 +1047,7 @@ mod tests {
     .unwrap();
     assert_eq!(converter.tolatex("x <nc>x</nc>", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "{$X$} {{$X$}}");
     assert_eq!(
-      converter.tolatex("<span class=\"nocase\">k⋅p</span> method for strained wurtzite semiconductors", TransformOptions::default()).unwrap().latex,
+      converter.tolatex("<span class=\"nocase\">k\u{22c5}p</span> method for strained wurtzite semiconductors", TransformOptions::default()).unwrap().latex,
       "{{k$\\cdot p$}} Method for Strained Wurtzite Semiconductors"
     );
     let creator = TransformOptions { creator: true, ..TransformOptions::default() };
@@ -1054,17 +1060,17 @@ mod tests {
     let converter = Transform::new(TransformConfig {
       mode: ConversionMode::BibTeX,
       bibtex: true,
-      quotes: "“”".into(),
+      quotes: "\u{201c}\u{201d}".into(),
       ..TransformConfig::default()
     })
     .unwrap();
-    assert_eq!(converter.tolatex("“ test ”", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "\\enquote{test}");
+    assert_eq!(converter.tolatex("\u{201c} test \u{201d}", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap().latex, "\\enquote{test}");
     let options = TransformOptions {
       control_sequence_spacers: true,
       title_case: false,
       ..TransformOptions::default()
     };
-    assert!(converter.tolatex("£a", options).unwrap().latex.contains('\0'));
+    assert!(converter.tolatex("\u{00a3}a", options).unwrap().latex.contains('\0'));
   }
 
   /// Check HTML character-reference decoding and attribute ambiguity rules.
@@ -1080,9 +1086,9 @@ mod tests {
       title_case: false,
       ..TransformOptions::default()
     };
-    assert_eq!(converter.tolatex("&copy; &notin; &#x1f600; &amp", options.clone()).unwrap().latex.nfc().collect::<String>(), "© ∉ 😀 \\&".nfc().collect::<String>());
-    assert_eq!(converter.tolatex("&#0; &#128; &notit; &ampx;", options).unwrap().latex.nfc().collect::<String>(), "� € ¬it; \\&x;".nfc().collect::<String>());
-    assert_eq!(decode_entities("&NotEqualTilde; &ampx &amp=", true).nfc().collect::<String>(), "≂\u{338} &ampx &amp=".nfc().collect::<String>());
+    assert_eq!(converter.tolatex("&copy; &notin; &#x1f600; &amp", options.clone()).unwrap().latex.nfc().collect::<String>(), "\u{00a9} \u{2209} \u{1f600} \\&".nfc().collect::<String>());
+    assert_eq!(converter.tolatex("&#0; &#128; &notit; &ampx;", options).unwrap().latex.nfc().collect::<String>(), "\u{fffd} \u{20ac} \u{00ac}it; \\&x;".nfc().collect::<String>());
+    assert_eq!(decode_entities("&NotEqualTilde; &ampx &amp=", true).nfc().collect::<String>(), "\u{2242}\u{338} &ampx &amp=".nfc().collect::<String>());
   }
 
   /// Check custom character mappings and their package requirements.
@@ -1105,7 +1111,7 @@ mod tests {
       ..TransformConfig::default()
     })
     .unwrap();
-    let output = converter.tolatex("ﬁ", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap();
+    let output = converter.tolatex("\u{fb01}", TransformOptions { title_case: false, ..TransformOptions::default() }).unwrap();
     assert_eq!(output.latex, "\\foo i");
     assert_eq!(output.packages, ["package-a"]);
   }

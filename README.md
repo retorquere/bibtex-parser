@@ -9,6 +9,10 @@ This repository contains the parser available in two forms:
 - **JavaScript/TypeScript**: Available on [npm as `@retorquere/bibtex-parser`](https://www.npmjs.com/package/@retorquere/bibtex-parser). The Rust parser compiled to WebAssembly for use in [Zotero Better BibTeX](https://retorquere.github.io/zotero-better-bibtex/).
 - **Rust**: Available on [crates.io as `bbt-bibtex-parser`](https://crates.io/crates/bbt-bibtex-parser) for use in Rust projects.
 
+## Breaking changes
+
+The current JavaScript API has breaking changes compared with v16.0.1. See the [JavaScript guide's Breaking changes section](./JavaScript.md#breaking-changes) for migration details.
+
 ## Quick Start
 
 Choose the guide that matches your use case:

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 /// tokenizer whitespace or the end of the input. The captured preposition excludes that
 /// delimiter. `or:` is accepted only before whitespace. Matching ignores ASCII letter case,
 /// except for single-letter words, which match only in lowercase so initials remain uppercase.
-/// The accented `à` in `vis-à-vis` must match exactly.
+/// The accented `\u{00e0}` in `vis-\u{00e0}-vis` must match exactly.
 pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
   let ws = r"(?u:[\x20\t\n\u{00a0}]+)";
   let pattern = r"(?x)
@@ -50,7 +50,7 @@ pub(crate) static PREPOSITIONS: LazyLock<Regex> = LazyLock::new(|| {
     | as{ws}of
     | on{ws}to
     | up{ws}to
-    | vis\-(?u-i:à)\-vis
+    | vis\-(?u-i:\u{00e0})\-vis
     | notwithstanding | throughout | underneath | alongside | forenenst
     | although | against | amongst | apropos | astride | athwart | barring
     | because | beneath | besides | between | despite | through | thruout

@@ -1349,12 +1349,12 @@ mod render_text_tests {
     }
 
     for key in DECODED_UNICODE_MAPPINGS.keys().filter(|key| key.chars().count() <= 3) {
-      for text in [key.clone(), format!("é{key}---~🦀")] {
+      for text in [key.clone(), format!("\u{00e9}{key}---~\u{1f980}")] {
         assert_eq!(render_text(&text, RenderMode::Text, false), reference(&text), "{text:?}");
       }
     }
-    let text = "--- -- '' `` << >> ~ café 🦀";
-    assert_eq!(render_text(text, RenderMode::Text, false), "— – ” “ « » \u{a0} café 🦀");
+    let text = "--- -- '' `` << >> ~ caf\u{00e9} \u{1f980}";
+    assert_eq!(render_text(text, RenderMode::Text, false), "\u{2014} \u{2013} \u{201d} \u{201c} \u{00ab} \u{00bb} \u{a0} caf\u{00e9} \u{1f980}");
     assert_eq!(render_text(text, RenderMode::Math, false), text);
     assert_eq!(render_text(text, RenderMode::Text, true), text);
   }
@@ -1493,7 +1493,7 @@ impl LibraryRenderer {
         } else if protected_root_argument && self.case_protection.enabled() && needs_case_protection(&content) {
           content = format!("<x-case-protected>{content}</x-case-protected>");
         }
-        return if content.is_empty() { String::new() } else { format!("“{content}”") };
+        return if content.is_empty() { String::new() } else { format!("\u{201c}{content}\u{201d}") };
       }
       "section" | "subsection" | "subsubsection" | "subsubsubsection" => {
         // Heading depth is the control sequence name's number of `sub` components.
@@ -1790,8 +1790,8 @@ mod unicode_table_tests {
       assert_eq!(normalized, expected, "{input}");
       assert_eq!(normalize_tex_mapping_key(&normalized), expected, "{input}");
     }
-    assert_eq!(unicode_mapping(r"\mathbb{\Gamma}").and_then(|mapping| mapping.math.as_deref()), Some("ℾ"));
-    assert_eq!(unicode_mapping(r"\mathbb\Gamma").and_then(|mapping| mapping.math.as_deref()), Some("ℾ"));
+    assert_eq!(unicode_mapping(r"\mathbb{\Gamma}").and_then(|mapping| mapping.math.as_deref()), Some("\u{213e}"));
+    assert_eq!(unicode_mapping(r"\mathbb\Gamma").and_then(|mapping| mapping.math.as_deref()), Some("\u{213e}"));
   }
 
   /// Check that unknown TeX spellings do not resolve to a mapping.

@@ -365,7 +365,7 @@ fn word(source: &str) -> Option<(&str, TokenKind)> {
   static WORD: OnceLock<Regex> = OnceLock::new();
   let captures = WORD
     .get_or_init(|| {
-      Regex::new(r"^(?P<base>[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)(?P<contraction>['’][\p{L}\p{N}\p{M}\u{00ad}\u{2060}]+)?(?P<domain>(?:\.[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)*)").expect("word pattern is valid")
+      Regex::new(r"^(?P<base>[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)(?P<contraction>['\u{2019}][\p{L}\p{N}\p{M}\u{00ad}\u{2060}]+)?(?P<domain>(?:\.[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*?\p{L}[\p{L}\p{N}\p{M}\u{00ad}\u{2060}]*)*)").expect("word pattern is valid")
     })
     .captures(source)?;
   let contraction = captures.name("contraction");
@@ -602,11 +602,11 @@ mod tests {
     assert_eq!(version("v0.0"), Some("v0.0"));
     assert_eq!(hashtag("#ab"), Some("#ab"));
     assert_eq!(hashtag("#e_f"), Some("#e"));
-    assert_eq!(hashtag("#abé"), None);
+    assert_eq!(hashtag("#ab\u{00e9}"), None);
     assert_eq!(hashtag("#ab_"), Some("#ab"));
     assert_eq!(handle("@ab"), Some("@ab"));
     assert_eq!(handle("@a"), None);
-    assert_eq!(handle("@abé"), None);
+    assert_eq!(handle("@ab\u{00e9}"), None);
     assert_eq!(handle("@ab_"), None);
     assert_eq!(handle("@ab-"), None);
     assert_eq!(handle("@ab-!"), None);
@@ -632,7 +632,7 @@ mod tests {
       ("in\t", Some("in")),
       ("in\u{00a0}", Some("in")),
       ("in\u{2003}", None),
-      ("INémuri", None),
+      ("IN\u{00e9}muri", None),
       ("in\u{0301}", None),
       ("in\u{2060}", None),
       ("in_", None),
@@ -641,8 +641,8 @@ mod tests {
       ("or:results", None),
       ("or:", None),
       ("next: results", None),
-      ("vis-à-vis ", Some("vis-à-vis")),
-      ("VIS-À-VIS ", None),
+      ("vis-\u{00e0}-vis ", Some("vis-\u{00e0}-vis")),
+      ("VIS-\u{00c0}-VIS ", None),
     ] {
       assert_eq!(preposition(source), expected, "{source:?}");
     }
@@ -655,8 +655,8 @@ mod tests {
     assert_eq!(initialism("q.r."), Some("q.r."));
     assert_eq!(initialism("Q.r. example"), Some("Q.r."));
     assert_eq!(initialism("q.r.example"), None);
-    assert_eq!(initialism("Ω.Σ."), None);
-    assert_eq!(initialism("Ⓐ.Ⓐ."), None);
+    assert_eq!(initialism("\u{03a9}.\u{03a3}."), None);
+    assert_eq!(initialism("\u{24b6}.\u{24b6}."), None);
     assert_eq!(initialism("A."), None);
     assert_eq!(initialism("U.S.A.word"), None);
     assert_eq!(initialism("U.S.A._"), None);
@@ -699,12 +699,12 @@ mod tests {
   /// Match words, numeric contraction suffixes, and Unicode domain labels.
   #[test]
   fn word_regex_matches_unicode_components() {
-    let word_text = "\u{0301}2\u{00ad}\u{2060}é";
+    let word_text = "\u{0301}2\u{00ad}\u{2060}\u{00e9}";
     assert_eq!(word(&format!("{word_text}!")), Some((word_text, TokenKind::word(WordKind::Plain))));
     assert_eq!(word("12\u{0301}"), None);
     assert_eq!(word("x'123"), Some(("x'123", TokenKind::word(WordKind::Contraction))));
     assert_eq!(word("don't.example"), Some(("don't", TokenKind::word(WordKind::Contraction))));
-    assert_eq!(word("α.例"), Some(("α.例", TokenKind::Domain)));
+    assert_eq!(word("\u{03b1}.\u{4f8b}"), Some(("\u{03b1}.\u{4f8b}", TokenKind::Domain)));
   }
 
   /// Split contractions from following periods rather than absorbing them into domain tokens.
@@ -726,7 +726,7 @@ mod tests {
   fn category_flags_preserve_token_shapes() {
     use unicode_general_category::{GeneralCategory as Category, get_general_category};
 
-    for character in ['A', 'a', 'ǅ', 'ʰ', '漢', '7', '²', 'Ⅻ', '\u{0301}', '\u{0903}', '\u{20dd}', '_', '\u{00ad}', '\u{2060}', 'Ⓐ'] {
+    for character in ['A', 'a', '\u{01c5}', '\u{02b0}', '\u{6f22}', '7', '\u{00b2}', '\u{216b}', '\u{0301}', '\u{0903}', '\u{20dd}', '_', '\u{00ad}', '\u{2060}', '\u{24b6}'] {
       let category = get_general_category(character);
       let expected = u8::from(matches!(category, Category::UppercaseLetter | Category::LowercaseLetter | Category::TitlecaseLetter | Category::ModifierLetter | Category::OtherLetter))
         | (u8::from(matches!(category, Category::DecimalNumber | Category::LetterNumber | Category::OtherNumber)) << 1)
@@ -736,7 +736,7 @@ mod tests {
       assert_eq!(category_flags(character), expected, "U+{:04X}", character as u32);
     }
 
-    assert_eq!(token_shape(&['7', 'A', 'a', 'ǅ', 'ʰ', '漢', '²', '\u{0301}', '_']), "dXxXʰ漢d\u{0301}_");
+    assert_eq!(token_shape(&['7', 'A', 'a', '\u{01c5}', '\u{02b0}', '\u{6f22}', '\u{00b2}', '\u{0301}', '_']), "dXxX\u{02b0}\u{6f22}d\u{0301}_");
   }
 
   #[test]
