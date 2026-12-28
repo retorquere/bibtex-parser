@@ -636,7 +636,7 @@ pub(crate) fn sentence_case_title(text: &str, guess: bool, preserve_quoted: bool
 ///
 /// Markup is removed and nocase spans collapse to one space when their contents contain spacing.
 /// Hyphenated runs count as one word. Only leading/whitespace-preceded word tokens longer than one
-/// UTF-16 code unit count; prepositions, acronyms, and ordinals do not. If at least one counted
+/// character count; prepositions, acronyms, and ordinals do not. If at least one counted
 /// word has lowercase shape and those words tie or outnumber the other counted words, the title is
 /// treated as already sentence-cased and left unchanged.
 ///
@@ -659,7 +659,7 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
     let text_length = if run.len() == 1 {
       token.text_len(&characters)
     } else {
-      characters[token.start..tokens[run.end - 1].end].iter().map(|character| character.len_utf16()).sum()
+      characters[token.start..tokens[run.end - 1].end].len()
     };
     if !token.kind.is_word() || text_length <= 1 || matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. } | WordKind::Acronym | WordKind::Ordinal)) || (index != 0 && tokens[index - 1].kind != TokenKind::Whitespace) {
       // Guessing counts only leading words longer than one character, excluding special token classes.

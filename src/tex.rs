@@ -57,14 +57,14 @@ pub(crate) fn verbatim_range(chars: &[char], start: usize) -> Option<std::ops::R
   Some(content_start..content_end)
 }
 
-/// A source location using UTF-16 offsets and one-based line and column numbers.
+/// A source location using Unicode scalar offsets and one-based line and column numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourcePosition {
-  /// UTF-16 code-unit offset from the beginning of the source.
+  /// Unicode scalar offset from the beginning of the source.
   pub(crate) offset: usize,
   /// 1-based source line.
   pub(crate) line: usize,
-  /// 1-based UTF-16 column within the source line.
+  /// 1-based Unicode scalar column within the source line.
   pub(crate) column: usize,
 }
 
@@ -168,7 +168,7 @@ struct Parser {
 impl Parser {
   /// Prepare to parse `source` with the supplied custom command definitions.
   ///
-  /// Parsing indexes Unicode characters. Each character boundary also stores a UTF-16 offset
+  /// Parsing indexes Unicode scalar values. Each character boundary also stores a scalar offset
   /// and one-based line and column, so returned spans use the positions expected by callers.
   fn new_with_control_sequence_definitions(source: &str, control_sequence_definitions: HashMap<String, Vec<Node>>) -> Self {
     let chars: Vec<char> = source.chars().collect();
@@ -177,12 +177,12 @@ impl Parser {
     positions.push(SourcePosition { offset, line, column });
     // map position for each character in the source string
     for ch in &chars {
-      offset += ch.len_utf16();
+      offset += 1;
       if *ch == '\n' {
         line += 1;
         column = 1;
       } else {
-        column += ch.len_utf16();
+        column += 1;
       }
       positions.push(SourcePosition { offset, line, column });
     }
@@ -201,13 +201,6 @@ impl Parser {
   /// is excluded.
   fn span(&self, start: usize, end: usize) -> SourceSpan {
     SourceSpan { start: self.positions[start], end: self.positions[end] }
-  }
-
-  /// Find the character index for a recorded UTF-16 source offset.
-  ///
-  /// Panics if `offset` is not a character boundary in the source.
-  fn char_index(&self, offset: usize) -> usize {
-    self.positions.binary_search_by_key(&offset, |position| position.offset).expect("source positions are recorded at every character boundary")
   }
 
   /// Get the source range stored on a node.
@@ -375,7 +368,7 @@ impl Parser {
           let mut sameline = nodes.last().is_some_and(|node| !matches!(node, Node::Parbreak(_)) && self.node_span(node).end.line == line);
           if let Some(Node::Whitespace(content, span)) = nodes.last() {
             let whitespace_has_line_break = content.contains('\n');
-            comment_start = self.char_index(span.start.offset);
+            comment_start = span.start.offset;
             leading_whitespace = !whitespace_has_line_break;
             sameline &= !whitespace_has_line_break;
             nodes.pop();
@@ -447,9 +440,9 @@ impl Parser {
           if line_breaks > 1 {
             let mut parbreak_start = start;
             if let Some(Node::Whitespace(_, span)) = nodes.last()
-              && span.end.offset == self.positions[start].offset
+              && span.end.offset == start
             {
-              parbreak_start = self.char_index(span.start.offset);
+              parbreak_start = span.start.offset;
               nodes.pop();
             }
             nodes.push(Node::Parbreak(self.span(parbreak_start, self.position)));

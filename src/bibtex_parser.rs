@@ -43,11 +43,11 @@ impl Parser {
     self.text(self.pos.min(self.chars.len()), (self.pos + 20).min(self.chars.len()))
   }
 
-  /// Format the current position as a one-based line and UTF-16 column.
+  /// Format the current position as a one-based line and Unicode scalar column.
   fn location(&self) -> String {
     let before = self.text(0, self.pos.min(self.chars.len()));
     let line = before.chars().filter(|ch| *ch == '\n').count() + 1;
-    let column = before.rsplit('\n').next().unwrap_or_default().encode_utf16().count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
     format!("line {line}, column {column}")
   }
 

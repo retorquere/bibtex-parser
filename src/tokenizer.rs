@@ -244,11 +244,11 @@ impl TitleToken {
     characters[self.start..self.end].iter().collect()
   }
 
-  /// Count this token's UTF-16 code units.
+  /// Count this token's Unicode scalar values.
   ///
   /// The token's half-open scalar range must fit within the slice.
   pub(crate) fn text_len(&self, characters: &[char]) -> usize {
-    characters[self.start..self.end].iter().map(|character| character.len_utf16()).sum()
+    characters[self.start..self.end].len()
   }
 }
 
@@ -609,7 +609,7 @@ mod tests {
   fn benchmark_tokenization() {
     use std::{hint::black_box, time::Instant};
 
-    let inputs: Vec<Vec<char>> = include_str!("../test/other/sentence-case-utf16.bib")
+    let inputs: Vec<Vec<char>> = include_str!("../test/other/sentence-case-unicode.bib")
       .lines()
       .chain([
         "A TITLE: AN EXPLANATION",

@@ -28,7 +28,7 @@
 //!
 //! Text scripts use `\textsubscript` or `\textsuperscript`; math scripts use
 //! `_` or `^`. Joined arguments share one group. An isolated math script keeps
-//! its source braces, except that a one-code-unit argument may be unbraced when
+//! its source braces, except that a single-character argument may be unbraced when
 //! conversion leaves math mode. Creator mode may add an outer group so BibTeX
 //! treats a composed character as one name character.
 
@@ -557,13 +557,13 @@ impl ScriptRun {
   /// switch; all other flushes preserve the mapping's original single-argument braces.
   /// Math keeps the original brace choice for a single mapping and braces merged
   /// arguments. When leaving math, `unbrace_single` permits removing braces around
-  /// one UTF-16 code unit other than a line terminator. Text always emits a braced
+  /// a single Unicode scalar value other than a line terminator. Text always emits a braced
   /// control sequence argument, with any additional creator-mode grouping applied outside it.
   fn flush(&mut self, latex: &mut String, transform: &Transform, unbrace_single: bool) {
     let Some((mode, kind)) = self.state.take() else { return };
     match mode {
       Mode::Math => {
-        let braced = self.braced && !(unbrace_single && self.argument.encode_utf16().count() == 1 && !self.argument.chars().any(is_line_terminator));
+        let braced = self.braced && !(unbrace_single && self.argument.chars().count() == 1 && !self.argument.chars().any(is_line_terminator));
         latex.push(kind.math_prefix());
         if braced {
           latex.push('{');
@@ -640,7 +640,7 @@ impl ConversionMode {
 /// active mode selects which TeX and script classification to use.
 ///
 /// Merged math arguments are braced. Isolated math mappings retain their original
-/// braces, except that leaving math removes braces around a single UTF-16 code unit
+/// braces, except that leaving math removes braces around a single Unicode scalar value
 /// other than a line terminator. Text arguments always retain braces; creator mode
 /// may add an outer group. In both modes, `{}` separates a trailing control word
 /// from a following ASCII letter, preventing e.g. `\alpha` plus `b` becoming `\alphab`.
@@ -857,7 +857,8 @@ impl Transform {
       }
       // Group remaining composite TeX expressions unless already enclosed in braces.
       // Backslashes, script markers, and outer braces identify values needing creator grouping.
-      if text.encode_utf16().count() > 2 && text.contains(['\\', '_', '^']) && !text.starts_with('{') && !text.ends_with('}') {
+      // Count Unicode scalar values so a single multibyte character is not mistaken for a composite.
+      if text.chars().count() > 2 && text.contains(['\\', '_', '^']) && !text.starts_with('{') && !text.ends_with('}') {
         return format!("{{{text}}}");
       }
     }
@@ -1999,7 +2000,7 @@ mod tests {
   /// Preserve single-token unbracing on exit to text without reparsing emitted output.
   #[test]
   fn single_script_on_math_exit() {
-    for (argument, expected) in [("a", "^a"), ("\u{00e9}", "^\u{00e9}"), ("\u{1d49c}", "^{\u{1d49c}}"), ("ab", "^{ab}"), ("\\alpha", "^{\\alpha}"), ("\n", "^{\n}")] {
+    for (argument, expected) in [("a", "^a"), ("\u{00e9}", "^\u{00e9}"), ("\u{1d49c}", "^\u{1d49c}"), ("ab", "^{ab}"), ("\\alpha", "^{\\alpha}"), ("\n", "^{\n}")] {
       let charmap = [("x".into(), TeX::in_mode(Mode::Math, format!("^{{{argument}}}")))].into_iter().collect();
       let transform = Transform::new(TransformConfig {
         mappings: MapOptions { charmap: Some(charmap), ..MapOptions::default() },

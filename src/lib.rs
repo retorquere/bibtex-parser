@@ -1117,7 +1117,7 @@ mod tests {
     assert_eq!(name, "href");
     assert_eq!(span.start.offset, 0);
     assert_eq!(span.end.offset, 5);
-    assert_eq!(ast.span.end.offset, source.encode_utf16().count());
+    assert_eq!(ast.span.end.offset, source.chars().count());
     assert_eq!(arguments.len(), 2);
     assert_eq!(
       arguments[0],
@@ -1159,7 +1159,7 @@ mod tests {
   }
 
   #[test]
-  /// Checks UTF-16 spans, malformed-group recovery, and comment-boundary metadata.
+  /// Checks scalar spans, malformed-group recovery, and comment-boundary metadata.
   fn tex_parser_matches_source_span_and_recovery_contract() {
     let malformed = super::tex::parse("a {b");
     assert_eq!(malformed.span.start.offset, 0);
@@ -1180,8 +1180,8 @@ mod tests {
         [super::tex::Node::String(text, span)]
             if text == "\u{1f600}x"
                 && span.start.offset == 0
-                && span.end.offset == 3
-                && span.end.column == 4
+                && span.end.offset == 2
+                && span.end.column == 3
     ));
 
     let comment = super::tex::parse("a % c\nb");

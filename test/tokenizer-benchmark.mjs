@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const loader = pathToFileURL(path.join(root, 'pkg/bibtex_parser.js')).href
-const fixture = fs.readFileSync(path.join(root, 'test/other/sentence-case-utf16.bib'), 'utf8').split(/\r?\n/)
+const fixture = fs.readFileSync(path.join(root, 'test/other/sentence-case-unicode.bib'), 'utf8').split(/\r?\n/)
 if (fixture.at(-1) === '') fixture.pop()
 const inputs = fixture.concat([
   'A TITLE: AN EXPLANATION',
