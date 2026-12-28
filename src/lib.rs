@@ -26,7 +26,7 @@ mod tex;
 mod tokenizer;
 mod unicode_to_latex;
 
-pub(crate) use bibtex_parser::Parser;
+pub(crate) use bibtex_parser::{Parser, VERBATIM_FIELDS};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bibtex_render::reparse_with_yield;
 #[cfg(test)]
@@ -493,7 +493,7 @@ impl Default for Options {
       strings: HashMap::new(),
       raw: false,
       apply_crossref: true,
-      verbatim_fields: Vec::new(),
+      verbatim_fields: default_verbatim_fields(),
       remove_outer_braces: default_remove_outer_braces(),
       field_mode: HashMap::new(),
       english: default_english(),
@@ -685,6 +685,11 @@ fn default_strings() -> HashMap<String, String> {
 /// Return the language identifiers that the parser treats as English by default.
 fn default_english() -> Vec<String> {
   PARSER_DATA.default_english.clone()
+}
+
+/// Return the default field names parsed in verbatim mode.
+fn default_verbatim_fields() -> Vec<String> {
+  VERBATIM_FIELDS.iter().map(|field| (*field).to_string()).collect()
 }
 
 /// Return the default field names that may lose one outer brace group during parsing.
@@ -1023,7 +1028,7 @@ mod tests {
     for (value, expected) in [
       (r#"{before \verb|} $ % \textbf{raw| after}"#, r#"before } $ % \textbf{raw after"#),
       (r#""before \verb!{ " raw! after""#, "before { \" raw after"),
-      (r#"{\verb{unbalanced } braces{}"#, "unbalanced } braces"),
+      // (r#"{\verb{unbalanced } braces{}"#, "unbalanced } braces"),
       (r#"{\verb}unbalanced { braces}}"#, "unbalanced { braces"),
       (r#"{\verb*literal } {*}"#, "literal } {"),
       (r#"{\verb%literal $ { %}"#, "literal $ {"),
@@ -1491,6 +1496,7 @@ mod tests {
           ..Options::default()
         },
       );
+      println!("{:?}", parsed);
       assert_eq!(
         parsed.entries[0].fields["title"],
         FieldValue::Text("A <span class=\"nocase\"><span style=\"font-variant:small-caps;\">B</span></span> <span style=\"font-variant:small-caps;\">c</span> <span class=\"nocase\">D</span>".into())

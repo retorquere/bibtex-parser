@@ -1,8 +1,16 @@
 //! Scan BibTeX directives into source-preserving entries and declarations.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use crate::{Entry, Library, Options, ParseError, default_strings, tex};
+use crate::{
+  Entry, Library, Options, ParseError, default_strings,
+  tex::{self, verbatim_range},
+};
+
+/// Built-in field names parsed in verbatim mode.
+///
+/// JabRef's `groups` field is nonstandard and must stay verbatim.
+pub(crate) const VERBATIM_FIELDS: &[&str] = &["execute", "doi", "eprint", "file", "files", "pdf", "groups", "ids", "options", "url", "verba", "verbb", "verbc"];
 
 pub(crate) struct Parser {
   chars: Vec<char>,
@@ -11,6 +19,8 @@ pub(crate) struct Parser {
   library: Library,
   defaults: HashMap<String, String>,
   max_entries: usize,
+  verbatim_patterns: Vec<String>,
+  verbatim_fields: HashSet<String>,
 }
 
 impl Parser {
@@ -18,7 +28,8 @@ impl Parser {
   ///
   /// The input is sanitized so carriage returns are removed and paragraph separators become
   /// line feeds, matching every other public source-string entry point. Caller-provided values
-  /// replace built-in values with the same case-insensitive key.
+  /// replace built-in values with the same case-insensitive key. The caller's `verbatim_fields`
+  /// list is copied onto the parser with each field lowercased for case-insensitive matching.
   pub(crate) fn new(input: &str, options: Options) -> Self {
     let Options { max_entries, strings, .. } = options;
     let mut defaults = default_strings();
@@ -30,12 +41,32 @@ impl Parser {
       library: Library::default(),
       defaults,
       max_entries: max_entries.unwrap_or(0),
+      verbatim_patterns: options.verbatim_fields.iter().map(|field| field.to_lowercase()).collect(),
+      verbatim_fields: HashSet::new(),
     }
   }
 
   /// Copy the source characters in the half-open range `start..end`.
   fn text(&self, start: usize, end: usize) -> String {
     self.chars[start..end].iter().collect()
+  }
+
+  /// Return whether `field` is parsed verbatim according to the configured patterns.
+  ///
+  /// Lowercased field names are matched against the lowercased patterns. Results are cached
+  /// permanently because a field name's verbatim status does not vary during a parse.
+  fn is_verbatim(&mut self, field: &str) -> bool {
+    if self.verbatim_fields.contains(field) {
+      return true;
+    }
+
+    let matched = self.verbatim_patterns.iter().any(|pattern| wildflower::Pattern::new(pattern.clone()).matches(field));
+
+    if matched {
+      self.verbatim_fields.insert(field.to_string());
+    }
+
+    matched
   }
 
   /// Return up to 20 characters at the current position for an error message.
@@ -152,6 +183,21 @@ impl Parser {
     }
   }
 
+  // Literal control sequences must bypass both brace balancing and math-delimiter tracking.
+  fn skip_verbatim_control_sequence(&mut self) -> bool {
+    let verbatim_control_sequence = matches!(self.chars.get(self.pos..self.pos + 5), Some(['\\', 'v', 'e', 'r', 'b'] | ['\\', 'p', 'a', 't', 'h']));
+    let terminated = self.chars.get(self.pos + 5).is_some_and(|ch| !ch.is_alphanumeric());
+    if verbatim_control_sequence
+      && terminated
+      && let Some(range) = tex::verbatim_range(&self.chars, self.pos + 5)
+    {
+      self.pos = range.end + 1;
+      true
+    } else {
+      false
+    }
+  }
+
   /// Read a braced value, balancing braces and tracking paired dollar signs.
   ///
   /// Escaped characters and literal TeX control sequences do not affect those boundaries.
@@ -162,11 +208,10 @@ impl Parser {
     let mut depth = 0usize;
     let mut math = false;
     while self.pos < self.chars.len() {
-      // Literal control sequences must bypass both brace balancing and math-delimiter tracking.
-      if let Some(range) = tex::verbatim_range(&self.chars, self.pos) {
-        self.pos = range.end + 1;
+      if self.skip_verbatim_control_sequence() {
         continue;
       }
+
       match self.chars[self.pos] {
         // Skip the escaped character so it cannot affect brace or math depth.
         '\\' => self.pos += 1,
@@ -195,9 +240,7 @@ impl Parser {
     let start = self.pos;
     let mut depth = 0isize;
     while self.pos < self.chars.len() {
-      // A quote inside a literal control sequence is content, even outside a braced group.
-      if let Some(range) = tex::verbatim_range(&self.chars, self.pos) {
-        self.pos = range.end + 1;
+      if self.skip_verbatim_control_sequence() {
         continue;
       }
       match self.chars[self.pos] {
@@ -269,21 +312,52 @@ impl Parser {
     if !self.consume("=") {
       return Err(self.error(format!("{key} = value expected, equals sign missing: {:?}...", self.remaining())));
     }
-    let value = self.value()?;
+
     // @string values extend the lookup table; entry-field values attach to the current record.
     if self.parsing == "string" {
+      let value = self.value()?;
       let key = key.to_uppercase();
       self.library.strings.insert(key, value);
-    } else if let Some(entry) = self.library.entries.last_mut() {
+    } else if !self.library.entries.is_empty() {
       // Preserve duplicate fields by appending an incrementing duplicate suffix.
       let base = key.to_lowercase();
       let mut name = base.clone();
       let mut duplicate = 0;
-      while entry.fields.contains_key(&name) {
-        duplicate += 1;
-        name = format!("{base}+duplicate-{duplicate}");
+      {
+        let entry = self.library.entries.last().expect("checked nonempty entries");
+        while entry.fields.contains_key(&name) {
+          duplicate += 1;
+          name = format!("{base}+duplicate-{duplicate}");
+        }
       }
-      entry.fields.insert(name, value);
+
+      // Verbatim fields keep delimited source text untouched when they start with a brace or
+      // quote; other values still go through normal resolution and concatenation.
+      if self.is_verbatim(&name) {
+        if self.next_is("\"") || self.next_is("{") {
+          if let Some(range) = verbatim_range(&self.chars, self.pos) {
+            let value = self.chars[range.clone()].iter().collect();
+            self.pos = range.end + 1;
+            if let Some(entry) = self.library.entries.last_mut() {
+              entry.fields.insert(name, value);
+            }
+            return Ok(());
+          }
+        } else {
+          // Verbatim fields only accept braced or quoted values for now. Include the current entry key
+          // (when known) and the field name so the recovery error identifies the offending field.
+          let key_prefix = match self.library.entries.last().map(|entry| entry.key.as_str()).filter(|key| !key.is_empty()) {
+            Some(key) => format!("@{key}: "),
+            None => String::new(),
+          };
+          return Err(self.error(format!("{key_prefix}{name} = value expected, verbatim field must be braced or quoted: {:?}...", self.remaining())));
+        }
+      }
+
+      let value = self.value()?;
+      if let Some(entry) = self.library.entries.last_mut() {
+        entry.fields.insert(name, value);
+      }
     }
     Ok(())
   }
@@ -441,5 +515,18 @@ impl Parser {
       }
     }
     self.library
+  }
+}
+
+#[cfg(test)]
+mod parser_tests {
+  use crate::{Options, parse_verbatim};
+
+  #[test]
+  fn unpaired_dollar_in_a_verbatim_field_30() {
+    let source = r#"@misc{a, title={T}, file={Generators of $.pdf}, keywords={k}}"#;
+    let parsed = parse_verbatim(&source, Options::default());
+    assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
+    assert_eq!(parsed.entries[0].fields["file"], "Generators of $.pdf");
   }
 }

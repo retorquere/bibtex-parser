@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, num::NonZeroUsize};
 
-use crate::{Annotation, AnnotationContent, CrossRefSource, FieldValue, JabRefGroup, Library, Name, Options, PARSER_DATA, ParseError, ParsedEntry, ParsedLibrary, casing, crossref_inherit, default_remove_outer_braces, parse_jabref_metadata, tex};
+use crate::{Annotation, AnnotationContent, CrossRefSource, FieldValue, JabRefGroup, Library, Name, Options, PARSER_DATA, ParseError, ParsedEntry, ParsedLibrary, VERBATIM_FIELDS, casing, crossref_inherit, default_remove_outer_braces, parse_jabref_metadata, tex};
 
 const NAME_FIELDS: &[&str] = &[
   "afterword",
@@ -30,9 +30,6 @@ const NAME_FIELDS: &[&str] = &[
 ];
 
 const TITLE_FIELDS: &[&str] = &["title", "subtitle", "series", "shorttitle", "booktitle", "origtitle", "maintitle", "eventtitle"];
-
-// JabRef's `groups` field is nonstandard and must stay verbatim.
-const VERBATIM_FIELDS: &[&str] = &["execute", "doi", "eprint", "file", "files", "pdf", "groups", "ids", "options", "url", "verba", "verbb", "verbc"];
 
 const RICHTEXT_FIELDS: &[&str] = &["annotation", "comment", "annote", "review", "notes", "note"];
 

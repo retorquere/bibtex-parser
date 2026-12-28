@@ -10,33 +10,23 @@ use std::{
   sync::LazyLock,
 };
 
-/// Find the contents of a `\verb` or `\path` command.
+/// Find the contents of a braced or quoted verbatim field value.
 ///
-/// `chars` is the source split into Unicode characters, and `start` points to the command's
-/// backslash. The character after the command name is its delimiter and must not be a letter or
-/// digit. Braced `\path` content may contain nested braces; a backslash protects the next
+/// `chars` is the source split into Unicode characters and `start` points at the opening `{` or
+/// quote. In braced values, unescaped braces must be balanced and a backslash protects the next
 /// character from brace counting. Other delimiters close at their first match. The returned range
-/// indexes `chars` and excludes the delimiters. Return `None` for an unknown command or missing
-/// delimiter.
-///
-/// The BibTeX scanner and this parser share this rule so literal braces, quotes, dollars, and
-/// comments inside these commands are not treated as syntax.
+/// indexes `chars` and excludes the delimiters; callers advance past the closing delimiter with
+/// `range.end + 1`. Return `None` when the delimiter is missing, alphanumeric, or never closes.
 pub(crate) fn verbatim_range(chars: &[char], start: usize) -> Option<std::ops::Range<usize>> {
   let source = chars.get(start..)?;
-  let path = source.starts_with(&['\\', 'p', 'a', 't', 'h']);
-  if !path && !source.starts_with(&['\\', 'v', 'e', 'r', 'b']) {
-    return None;
-  }
-  let delimiter_position = start + 5;
-  let delimiter = *chars.get(delimiter_position)?;
+  let delimiter = *source.first()?;
   if delimiter.is_alphanumeric() {
     return None;
   }
-  let content_start = delimiter_position + 1;
-  let content_end = if path && delimiter == '{' {
+  let end = if delimiter == '{' {
     let mut depth = 1usize;
-    let mut position = content_start;
-    while let Some(character) = chars.get(position) {
+    let mut position = 1;
+    while let Some(character) = source.get(position) {
       match character {
         '{' => depth += 1,
         '}' => {
@@ -52,9 +42,9 @@ pub(crate) fn verbatim_range(chars: &[char], start: usize) -> Option<std::ops::R
     }
     (depth == 0).then_some(position)?
   } else {
-    content_start + chars[content_start..].iter().position(|character| *character == delimiter)?
+    1 + source[1..].iter().position(|character| *character == delimiter)?
   };
-  Some(content_start..content_end)
+  Some(start + 1..start + end)
 }
 
 /// A source location using Unicode scalar offsets and one-based line and column numbers.
@@ -521,7 +511,7 @@ impl Parser {
     let control_sequence_span = self.span(control_sequence_start, self.position);
     // Literal control sequences bypass arity lookup and recursive argument parsing entirely.
     if matches!(name.as_str(), "verb" | "path") {
-      return self.verbatim(control_sequence_start);
+      return self.verbatim(self.position);
     }
 
     let mut arguments = Vec::new();
