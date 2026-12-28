@@ -66,11 +66,6 @@ impl Parser {
     while let Some(ch) = self.chars.get(self.pos).copied() {
       if matches!(ch, ' ' | '\t' | '\n') {
         self.pos += 1;
-      } else if ch == '%' {
-        // A percent sign starts a comment only while parsing between tokens.
-        while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
-          self.pos += 1;
-        }
       } else {
         break;
       }
@@ -351,13 +346,7 @@ impl Parser {
   fn parse_next(&mut self) {
     self.skip_whitespace();
     while self.pos < self.chars.len() && self.chars[self.pos] != '@' {
-      if self.chars[self.pos] == '%' {
-        while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
-          self.pos += 1;
-        }
-      } else {
-        self.pos += 1;
-      }
+      self.pos += 1;
     }
     if self.pos == self.chars.len() {
       // Ignore trailing source text that contains no further directive.
