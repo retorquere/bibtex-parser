@@ -1557,16 +1557,6 @@ impl LibraryRenderer {
       _ => {}
     }
 
-    // Control sequence-only table entries identify combining accents; composed mappings include arguments.
-    let control_sequence = format!("\\{name}");
-    if let Some(mapping) = unicode_mapping(&control_sequence)
-      && let Some(mark) = mapping.combining.as_deref()
-    {
-      if let Some(value) = combining_argument(arguments, mark, mode) {
-        return value;
-      }
-    }
-
     // The lookup normalizes both the generated keys and reconstructed arguments.
     let latex = serialize_control_sequence(name, arguments);
     if let Some(mapping) = unicode_mapping(&latex) {
@@ -1574,6 +1564,16 @@ impl LibraryRenderer {
       let mapped_text = if mode == RenderMode::Math { mapping.math.as_deref() } else { mapping.text.as_deref() };
       if let Some(text) = mapped_text {
         return text.to_string();
+      }
+    }
+
+    // Control sequence-only table entries identify combining accents; composed mappings include arguments.
+    let control_sequence = format!("\\{name}");
+    if let Some(mapping) = unicode_mapping(&control_sequence)
+      && let Some(mark) = mapping.combining.as_deref()
+    {
+      if let Some(value) = combining_argument(arguments, mark, mode) {
+        return value;
       }
     }
 

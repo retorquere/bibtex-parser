@@ -897,7 +897,7 @@ fn normalize_month(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod numbered_field_tests {
+mod render_tests {
   use super::is_sequence_verbatim_field;
 
   /// Recognize only the three numbered export-field families with nonempty ASCII digits.
