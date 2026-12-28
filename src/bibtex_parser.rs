@@ -66,6 +66,11 @@ impl Parser {
     while let Some(ch) = self.chars.get(self.pos).copied() {
       if matches!(ch, ' ' | '\t' | '\n') {
         self.pos += 1;
+      } else if ch == '%' {
+        // A percent sign starts a comment only while parsing between tokens.
+        while self.pos < self.chars.len() && self.chars[self.pos] != '\n' {
+          self.pos += 1;
+        }
       } else {
         break;
       }
