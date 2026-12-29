@@ -520,13 +520,22 @@ impl Parser {
 
 #[cfg(test)]
 mod parser_tests {
-  use crate::{Options, parse_verbatim};
+  use crate::{FieldValue, Options, parse};
 
   #[test]
   fn unpaired_dollar_in_a_verbatim_field_30() {
     let source = r#"@misc{a, title={T}, file={Generators of $.pdf}, keywords={k}}"#;
-    let parsed = parse_verbatim(&source, Options::default());
+    let parsed = parse(&source, Options::default());
     assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
-    assert_eq!(parsed.entries[0].fields["file"], "Generators of $.pdf");
+    assert_eq!(parsed.entries[0].fields["file"], FieldValue::Text("Generators of $.pdf"));
+  }
+
+  #[test]
+  fn unescaped_percent_in_a_field_drops_the_rest_of_the_line_32() {
+    let source = r#"@misc{a, title={{A 95% Interval}}, keywords={100% renewable, wind}, year={2000}}"#;
+    let parsed = parse(&source, Options::default());
+    assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
+    assert_eq!(parsed.entries[0].fields["title"], FieldValue::Text("A 95% interval"));
+    assert_eq!(parsed.entries[0].fields["keywords"], FieldValue("100% renewable, wind"));
   }
 }
