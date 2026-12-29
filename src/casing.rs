@@ -344,10 +344,11 @@ static HYPHENS: [char; 4] = ['-', '\u{2010}', '\u{2011}', '\u{2013}'];
 /// Sentence-case visible text while keeping tags and protected text in place.
 ///
 /// Tags do not split words. The function changes whole words, treating each hyphenated word as
-/// one unit. It starts a sentence at the title's start or after a period and whitespace; other
-/// punctuation does not start a sentence. When `guess` is true, text that already looks
-/// sentence-cased is returned unchanged. When `preserve_quoted` is true, balanced quoted text
-/// keeps its original spelling. Protected ranges always keep their original text.
+/// one unit. It starts a sentence at the title's start or after a period, question mark, or
+/// exclamation mark followed by whitespace; other punctuation does not start a sentence. When
+/// `guess` is true, text that already looks sentence-cased is returned unchanged. When
+/// `preserve_quoted` is true, balanced quoted text keeps its original spelling. Protected ranges
+/// always keep their original text.
 ///
 /// # Arguments
 /// - `text`: Text that may contain supported markup and protected spans.
@@ -656,11 +657,7 @@ fn looks_sentence_cased(characters: &[char], protected: &[std::ops::Range<usize>
     let run = hyphenated_run(&tokens, &characters, index).unwrap_or(index..index + 1);
     let token = &tokens[index];
     let shape = tokens[run.clone()].iter().map(|part| if part.kind == TokenKind::Other { token_text(part, &characters) } else { part.shape.clone() }).collect::<String>();
-    let text_length = if run.len() == 1 {
-      token.text_len(&characters)
-    } else {
-      characters[token.start..tokens[run.end - 1].end].len()
-    };
+    let text_length = if run.len() == 1 { token.text_len(&characters) } else { characters[token.start..tokens[run.end - 1].end].len() };
     if !token.kind.is_word() || text_length <= 1 || matches!(token.kind.casing_word_kind(), Some(WordKind::Preposition { .. } | WordKind::Acronym | WordKind::Ordinal)) || (index != 0 && tokens[index - 1].kind != TokenKind::Whitespace) {
       // Guessing counts only leading words longer than one character, excluding special token classes.
       index = run.end;
@@ -711,8 +708,9 @@ fn sentence_word(token: &TitleToken, characters: &[char], all_caps: bool, in_hyp
   if text.starts_with("I'") {
     return lowercase_after_first(&text);
   }
-  // Only periods start new sentence segments; title casing recognizes additional punctuation.
-  if matches!(token.kind.segment_start(), Some(SegmentStart::Title | SegmentStart::Punctuation('.'))) {
+  // Sentence-ending punctuation starts a new sentence; colons do not, and title casing
+  // recognizes additional punctuation.
+  if matches!(token.kind.segment_start(), Some(SegmentStart::Title | SegmentStart::Punctuation('.' | '?' | '!'))) {
     return if all_caps { lowercase_after_first(&text) } else { lower_connected_inner_words(&text) };
   }
   // Prepositions are normally already lowercase, but normalize them defensively.

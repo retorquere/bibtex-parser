@@ -7,6 +7,10 @@ applyTo: "**"
 
 - Do not consult git history (`git log`, `git blame`, `git show`, `git diff` against history) unless the user explicitly asks; rely on the current working tree.
 
+# Test cases
+
+- Do not touch the test fixtures unless given express permission.
+
 # Rust Documentation
 
 - Document every function and method, including private helpers and tests, with a concise Rust doc comment describing its purpose and contract. Use ISO 24495-1:2023 - Plain language

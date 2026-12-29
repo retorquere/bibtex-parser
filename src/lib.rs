@@ -1587,7 +1587,7 @@ mod tests {
   }
 
   #[test]
-  /// Preserve initial articles only at the title start or after a period.
+  /// Preserve initial articles only at the title start or after sentence-ending punctuation.
   fn sentence_case_preserves_article_after_segment_boundary() {
     for punctuation in [".", "?", "!", ":"] {
       for space in ["", " ", "\t", "\n", "\u{a0}", "\u{2003}"] {
@@ -1596,7 +1596,8 @@ mod tests {
           continue;
         }
         let source = format!("A the{punctuation}{space}A review");
-        let next_article = if punctuation == "." { "A" } else { "a" };
+        // Only sentence-ending punctuation followed by whitespace starts a new sentence.
+        let next_article = if matches!(punctuation, "." | "?" | "!") && !space.is_empty() { "A" } else { "a" };
         let expected = format!("A the{punctuation}{space}{next_article} review");
         assert_eq!(super::casing::sentence_case_with_options(&source, false, false), expected);
         let lowercase = format!("A the{punctuation}{space}a review");
@@ -1606,10 +1607,14 @@ mod tests {
         assert_eq!(super::to_title_case(&title), format!("A Word{punctuation}{space}{next_word} Practice"));
       }
     }
-    assert_eq!(super::casing::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? a review");
-    assert_eq!(super::casing::sentence_case_with_options("A title? <i>A</i> review", false, false), "A title? <i>a</i> review");
+    assert_eq!(super::casing::sentence_case_with_options("A TITLE? A REVIEW", false, false), "A title? A review");
+    assert_eq!(super::casing::sentence_case_with_options("A title? <i>A</i> review", false, false), "A title? <i>A</i> review");
     assert_eq!(super::casing::sentence_case_with_options("A title?\" A review", false, false), "A title?\" a review");
-    assert_eq!(super::casing::sentence_case_with_options("A title? \"A review", false, false), "A title? \"a review");
+    assert_eq!(super::casing::sentence_case_with_options("A title? \"A review", false, false), "A title? \"A review");
+    assert_eq!(
+      super::casing::sentence_case_with_options("Where Is the Diversity in Publishing? The 2019 Diversity Baseline Survey Results | Lee & Low Blog", false, false),
+      "Where is the diversity in publishing? The 2019 diversity baseline survey results | lee & low blog"
+    );
     assert_eq!(super::casing::sentence_case_with_options("A title. <i>A</i> review", false, false), "A title. <i>A</i> review");
     assert_eq!(super::casing::sentence_case_with_options("A title: Well-Known Facts. Well-Known Results", false, false), "A title: well-known facts. Well-known results");
   }
