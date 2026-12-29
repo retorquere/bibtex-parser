@@ -879,11 +879,41 @@ mod render_tests {
 
   #[test]
   fn compound_math_control_sequence_37() {
-    for (value, expected) in [(r#"$\sigma\_$v and w"#, "σ_v and w"), (r#"25 $^\circ$C"#, "25 °C"), (r#"\ensuremath{x^2}"#, "x²"), (r#"\ensuremath{\frac{3}{2}}"#, "³⁄₂")] {
+    for (value, expected) in [
+      (r#"$\sigma\_$v and w"#, "σ_v and w"),
+      (r#"25 $^\circ$C"#, "25 °C"),
+      (r#"\ensuremath{x^2}"#, "x²"),
+      (r#"\ensuremath{\frac{3}{2}}"#, "³⁄₂"),
+      (r#"\ensuremath{\frac{1}{7}}"#, "\u{2150}"),
+    ] {
       let source = format!("@misc{{a,note={{{value}}}}}");
       let parsed = parse(&source, Options::default());
       assert!(parsed.errors.is_empty(), "{value}: {:?}", parsed.errors);
       assert_eq!(parsed.entries[0].fields["note"], FieldValue::Text(expected.into()));
     }
+  }
+
+  /// Check that `\ensuremath` renders its argument in math mode, then restores the enclosing mode.
+  #[test]
+  fn ensuremath_restores_enclosing_rendering_mode() {
+    // Text ligatures after the command show that scalar text rendering resumed after the math group.
+    let text = parse(r"@misc{a,note={\ensuremath{x^2} -- y}}", Options::default());
+    assert!(text.errors.is_empty(), "{:?}", text.errors);
+    assert_eq!(text.entries[0].fields["note"], FieldValue::Text("x² – y".into()));
+
+    // Rich-text fields regain paragraph handling after the command instead of staying in math mode.
+    let rich = parse(r"@misc{a,note={\ensuremath{x}\par y}}", Options::default());
+    assert!(rich.errors.is_empty(), "{:?}", rich.errors);
+    assert_eq!(rich.entries[0].fields["note"], FieldValue::Text("x<p>y".into()));
+
+    // Inside math, the surrounding math mode remains active after the nested `\ensuremath`.
+    let math = parse(r"@misc{a,note={$a \ensuremath{b^2} c$}}", Options::default());
+    assert!(math.errors.is_empty(), "{:?}", math.errors);
+    assert_eq!(math.entries[0].fields["note"], FieldValue::Text("ab²c".into()));
+
+    // Math mode applies to the argument only; `\ensuremath` in text still uses text mappings.
+    let accent = parse(r"@misc{a,note={\ensuremath{\alpha} -- \'e}}", Options::default());
+    assert!(accent.errors.is_empty(), "{:?}", accent.errors);
+    assert_eq!(accent.entries[0].fields["note"], FieldValue::Text("α – e\u{301}".into()));
   }
 }

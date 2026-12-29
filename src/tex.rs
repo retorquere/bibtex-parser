@@ -107,6 +107,8 @@ enum MathDelimiter {
   Dollar,
   Parenthesis,
   Bracket,
+  /// Math entered by `\ensuremath`; its brace group supplies the closing delimiter.
+  EnsureMath,
 }
 
 #[path = "../shared/tex_mapping_key.rs"]
@@ -475,11 +477,14 @@ impl Parser {
       return Node::ControlSequence { name, arguments, span: control_sequence_span };
     }
 
+    // `\ensuremath` switches its argument into math mode without changing surrounding parsing,
+    // so scripts and math-only commands inside the argument parse with math rules.
+    let argument_math = if name == "ensuremath" { Some(MathDelimiter::EnsureMath) } else { math };
     let arity = narguments(&name);
     for _ in 0..arity {
       // Whitespace separates the control sequence name from either a group or one unbraced token.
       self.skip_argument_space();
-      let Some(argument) = self.argument(math, environment_end) else {
+      let Some(argument) = self.argument(argument_math, environment_end) else {
         break;
       };
       arguments.push(argument);
@@ -737,8 +742,8 @@ fn narguments(name: &str) -> usize {
     "frac" | "href" => 2,
     "discretionary" => 3,
     "advance" | "allcaps" | "bar" | "begin" | "bibcyr" | "bibstring" | "chsf" | "cite" | "citeauthor" | "cyrchar" | "ding" | "ElsevierGlyph" | "emph" | "end" | "enquote" | "hbox" | "hskip" | "hspace" | "ht" | "mbox" | "mkbibbold" | "mkbibemph" | "mkbibitalic" | "mkbibquote" | "noopsort"
-    | "ocirc" | "overline" | "rlap" | "sb" | "section" | "sp" | "subsection" | "subsubsection" | "subsubsubsection" | "symbol" | "t" | "textbf" | "mathbf" | "textcite" | "textit" | "mathit" | "textrm" | "mathrm" | "textsc" | "mathsc" | "textsf" | "mathsf" | "textsl" | "mathsl" | "texttt"
-    | "mathtt" | "textup" | "url" | "vphantom" | "vspace" | "wd" | "textsubscript" | "textsuperscript" => 1,
+    | "ensuremath" | "ocirc" | "overline" | "rlap" | "sb" | "section" | "sp" | "subsection" | "subsubsection" | "subsubsubsection" | "symbol" | "t" | "textbf" | "mathbf" | "textcite" | "textit" | "mathit" | "textrm" | "mathrm" | "textsc" | "mathsc" | "textsf" | "mathsf" | "textsl" | "mathsl"
+    | "texttt" | "mathtt" | "textup" | "url" | "vphantom" | "vspace" | "wd" | "textsubscript" | "textsuperscript" => 1,
     // Unlisted control sequences stay intact and do not consume following groups as arguments.
     _ => 0,
   }
@@ -1427,9 +1432,15 @@ impl LibraryRenderer {
         // These control sequences affect TeX layout, not the resulting characters.
         return self.render_argument(arguments, 0, context);
       }
+      "ensuremath" => {
+        // Math mode applies only to the argument; the caller's text or rich-text context resumes
+        // after this command returns, and title protection is decided by the enclosing node.
+        return self.render_argument(arguments, 0, RenderContext { mode: RenderMode::Math, ..context });
+      }
       // TeX controls too complex to interpret are intentionally omitted from field text.
-      "vphantom" | "noopsort" | "left" | "right" | "ensuremath" | "wd" | "ht" | "raise" | "accent" | "def" | "hss" | "ifmmode" | "makeatletter" | "makeatother" | "scriptscriptstyle" | "setbox" | "dimen" | "advance" | "relax" | "aftergroup" | "ignorespaces" | "undefined" | "rm" | "if" | "ifx"
-      | "else" => return String::new(),
+      "vphantom" | "noopsort" | "left" | "right" | "wd" | "ht" | "raise" | "accent" | "def" | "hss" | "ifmmode" | "makeatletter" | "makeatother" | "scriptscriptstyle" | "setbox" | "dimen" | "advance" | "relax" | "aftergroup" | "ignorespaces" | "undefined" | "rm" | "if" | "ifx" | "else" => {
+        return String::new();
+      }
       // Small-caps declarations update sibling markup in `render_nodes`; they emit no text.
       "sc" => return String::new(),
       "hspace" | "hskip" => {
@@ -1485,7 +1496,16 @@ impl LibraryRenderer {
         return self.render_script_argument(arguments, 0, "_", context);
       }
       "math^" | "math_" => {
+        // Prefer an exact script mapping such as `^\circ` before the per-character fallback, so
+        // compound scripts keep the Unicode form the mapping table defines for the whole command.
         let script = if name == "math^" { "^" } else { "_" };
+        let mapped_text = |latex: &str| unicode_mapping(latex).and_then(|mapping| mapping.math.as_deref().or(mapping.text.as_deref())).map(str::to_owned);
+        // `\script{...}` and `\script\token` are both valid spellings; the table may use either.
+        let braced = serialize_control_sequence(name, arguments);
+        let unbraced = arguments.first().filter(|argument| !argument.is_empty()).map(|argument| format!("{script}{}", serialize_argument(argument)));
+        if let Some(text) = mapped_text(&braced).or_else(|| unbraced.as_deref().and_then(mapped_text)) {
+          return text;
+        }
         return self.render_script_argument(arguments, 0, script, context);
       }
       "frac" if mode == RenderMode::Math => {
