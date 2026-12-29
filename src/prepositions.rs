@@ -143,6 +143,7 @@ const PHRASES: &[&str] = &[
   "so",
   "to",
   "up",
+  "vs",
   "a",
   "b",
   "c",
