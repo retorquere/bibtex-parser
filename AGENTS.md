@@ -1,11 +1,15 @@
 ---
 description: "Use when writing, changing, or reviewing Rust code. Document functions and important branch decisions."
-applyTo: "**/*.rs"
+applyTo: "**"
 ---
+
+# History
+
+- Do not consult git history (`git log`, `git blame`, `git show`, `git diff` against history) unless the user explicitly asks; rely on the current working tree.
 
 # Rust Documentation
 
-- Document every function and method, including private helpers and tests, with a concise Rust doc comment describing its purpose and contract.
+- Document every function and method, including private helpers and tests, with a concise Rust doc comment describing its purpose and contract. Use ISO 24495-1:2023 - Plain language
 - Explain significant inputs, outputs, units, source offsets, state transitions, failure behavior, and invariants where they are not obvious.
 - Comment important branch points: explain why precedence, fallback, recovery, boundary, compatibility, or special-case behavior is necessary. Do not merely restate the condition.
 - Keep documentation accurate when changing behavior. Remove stale symbol references and outdated explanations.

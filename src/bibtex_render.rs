@@ -511,11 +511,40 @@ fn remove_outer_braces_fields(options: &Options) -> Vec<String> {
   fields
 }
 
+/// Return the indices of entries referenced as inheritance parents by `entry`.
+///
+/// `crossref` and `xref` name one parent each. `xdata` is a comma-separated parent key list;
+/// text values are split on commas and trimmed, while the default literal-list parse yields one
+/// parent per item, also trimmed. Keys absent from `keys` and blank keys are skipped. Parents are
+/// returned in `crossref`, `xref`, then `xdata` order, so earlier parents win inheritance ties.
+fn crossref_parent_indices(entry: &ParsedEntry, keys: &HashMap<String, usize>) -> Vec<usize> {
+  let mut parents = Vec::new();
+  for field in ["crossref", "xref", "xdata"] {
+    let items: Vec<&str> = match entry.fields.get(field) {
+      Some(FieldValue::Text(value)) if field == "xdata" => value.split(',').map(str::trim).collect(),
+      Some(FieldValue::Text(value)) => vec![value.as_str()],
+      Some(FieldValue::List(items)) => items.iter().map(String::as_str).collect(),
+      Some(FieldValue::Annotation(_) | FieldValue::Names(_) | FieldValue::Options(_)) | None => continue,
+    };
+    for item in items {
+      let item = item.trim();
+      if item.is_empty() {
+        continue;
+      }
+      if let Some(&index) = keys.get(&item.to_uppercase()) {
+        parents.push(index);
+      }
+    }
+  }
+  parents
+}
+
 /// Apply type remappings and allowed parent fields through the cross-reference graph.
 ///
-/// Parents are processed before descendants even when the input lists a parent after its child;
-/// shared parents are processed once. Type-specific field remappings run before the allowed-field
-/// pass, and `noCrossRef` fields are excluded from ordinary inheritance.
+/// `crossref`, `xref`, and each key in an `xdata` list act as inheritance fields. Parents are
+/// processed before descendants even when the input lists a parent after its child; shared parents
+/// are processed once. Type-specific field remappings run before the allowed-field pass, and
+/// `noCrossRef` fields are excluded from ordinary inheritance.
 fn apply_crossref_inheritance(entries: &mut [ParsedEntry], enabled: bool) {
   if !enabled {
     return;
@@ -526,21 +555,16 @@ fn apply_crossref_inheritance(entries: &mut [ParsedEntry], enabled: bool) {
   // complete ancestor data before descendants are visited.
   let mut order = Vec::new();
   for entry in entries.iter() {
-    let Some(parent_key) = entry.fields.get("crossref").and_then(|field| match field {
-      FieldValue::Text(value) => Some(value.to_uppercase()),
-      _ => None,
-    }) else {
-      continue;
-    };
-    if !keys.contains_key(&parent_key) {
-      continue;
-    }
     let child_key = entry.key.to_uppercase();
-    if !order.contains(&parent_key) {
-      order.insert(0, parent_key);
-    }
-    if !order.contains(&child_key) {
-      order.push(child_key);
+    for parent_index in crossref_parent_indices(entry, &keys) {
+      let parent_key = entries[parent_index].key.to_uppercase();
+      if !order.contains(&parent_key) {
+        order.insert(0, parent_key);
+      }
+      // Record the child once even when several parents supply fields to it.
+      if !order.contains(&child_key) {
+        order.push(child_key.clone());
+      }
     }
   }
 
@@ -550,33 +574,25 @@ fn apply_crossref_inheritance(entries: &mut [ParsedEntry], enabled: bool) {
     let Some(&child_index) = keys.get(&key) else {
       continue;
     };
-    let parent_key = entries[child_index].fields.get("crossref").and_then(|field| match field {
-      FieldValue::Text(value) => Some(value.to_uppercase()),
-      _ => None,
-    });
-    let Some(parent_key) = parent_key else {
-      continue;
-    };
-    let Some(&parent_index) = keys.get(&parent_key) else {
-      continue;
-    };
-    let child_type = entries[child_index].entry.clone();
-    let parent_type = entries[parent_index].entry.clone();
+    for parent_index in crossref_parent_indices(&entries[child_index], &keys) {
+      let child_type = entries[child_index].entry.clone();
+      let parent_type = entries[parent_index].entry.clone();
 
-    // Specific child/parent mappings run before wildcard mappings. Inheritance fills only
-    // falsey destinations, so the first meaningful value wins over later defaults.
-    for child_mapping in [mappings.get(&child_type), mappings.get("*")].into_iter().flatten() {
-      for field_mapping in [child_mapping.get(&parent_type), child_mapping.get("*")].into_iter().flatten() {
-        for (child_field, parent_field) in field_mapping {
-          inherit_crossref_field(entries, child_index, parent_index, child_field, parent_field);
+      // Specific child/parent mappings run before wildcard mappings. Inheritance fills only
+      // falsey destinations, so the first meaningful value wins over later defaults.
+      for child_mapping in [mappings.get(&child_type), mappings.get("*")].into_iter().flatten() {
+        for field_mapping in [child_mapping.get(&parent_type), child_mapping.get("*")].into_iter().flatten() {
+          for (child_field, parent_field) in field_mapping {
+            inherit_crossref_field(entries, child_index, parent_index, child_field, parent_field);
+          }
         }
-      }
-      for field in allowed.allowed.get(&child_type).into_iter().flatten() {
-        // Exclusions apply to ordinary same-name inheritance, not explicit remappings above.
-        if allowed.no_cross_ref.contains(field) {
-          continue;
+        for field in allowed.allowed.get(&child_type).into_iter().flatten() {
+          // Exclusions apply to ordinary same-name inheritance, not explicit remappings above.
+          if allowed.no_cross_ref.contains(field) {
+            continue;
+          }
+          inherit_crossref_field(entries, child_index, parent_index, field, field);
         }
-        inherit_crossref_field(entries, child_index, parent_index, field, field);
       }
     }
   }

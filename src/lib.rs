@@ -944,6 +944,33 @@ mod tests {
   }
 
   #[test]
+  /// Verify `xref` inherits fields the same way `crossref` does.
+  fn xref_inherits_parent_fields() {
+    let parsed = parse("@book{p, title={Parent title}, author={Doe, John}}\n@inbook{c, xref={p}, chapter={A}}", Options::default());
+    assert!(matches!(parsed.entries[1].fields.get("title"), Some(FieldValue::Text(title)) if title == "Parent title"));
+    assert_eq!(parsed.entries[1].crossref.get("title"), Some(&super::CrossRefSource { parent: "p".into(), field: "title".into() }));
+  }
+
+  #[test]
+  /// Verify each comma-separated `xdata` key inherits fields, with earlier entries taking precedence.
+  fn xdata_list_inherits_from_each_parent() {
+    let source = "@book{p1, title={First title}, author={Doe, John}}\n@book{p2, isbn={978-3-16-148410-0}, author={Roe, Jane}}\n@inbook{c, xdata={ p1 , p2 }, chapter={A}}";
+    let parsed = parse(source, Options::default());
+    assert!(matches!(parsed.entries[2].fields.get("title"), Some(FieldValue::Text(title)) if title == "First title"));
+    assert!(matches!(parsed.entries[2].fields.get("isbn"), Some(FieldValue::Text(isbn)) if isbn == "978-3-16-148410-0"));
+    assert!(matches!(parsed.entries[2].fields.get("author"), Some(FieldValue::Names(names)) if names.iter().any(|name| name.last_name.as_deref() == Some("Doe"))));
+    assert_eq!(parsed.entries[2].crossref.get("isbn"), Some(&super::CrossRefSource { parent: "p2".into(), field: "isbn".into() }));
+  }
+
+  #[test]
+  /// Verify `xdata` inherits fields from its named data entry.
+  fn xdata_inherits_from_named_entry() {
+    let parsed = parse("@xdata{x, publisher={Springer}}\n@book{b, xdata={x}, title={T}}", Options::default());
+    assert_eq!(parsed.entries[1].fields.get("publisher"), Some(&FieldValue::List(vec!["Springer".into()])));
+    assert_eq!(parsed.entries[1].crossref.get("publisher"), Some(&super::CrossRefSource { parent: "x".into(), field: "publisher".into() }));
+  }
+
+  #[test]
   /// Verify nested JabRef memberships and the handling of metadata versus ordinary comments.
   fn parses_jabref_group_tree_hierarchy() {
     let parsed = parse(include_str!("../test/better-bibtex/import/Jabref groups import does not work #717.3.8.bib"), Options::default());

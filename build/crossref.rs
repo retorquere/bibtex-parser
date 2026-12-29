@@ -12,9 +12,20 @@ const BCF_NAMESPACE: &str = "https://sourceforge.net/projects/biblatex";
 
 type CrossReferenceMap = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
 
+/// Entry-type field tables and fields that ordinary inheritance skips.
+///
+/// `allowed` lists the fields each entry type accepts. `no_cross_ref` lists fields that
+/// ordinary inheritance must skip even when the child entry type allows them.
 #[derive(Serialize)]
 struct CrossReferenceData {
   allowed: BTreeMap<String, Vec<String>>,
+  /// Fields that ordinary inheritance skips.
+  ///
+  /// At runtime, `apply_crossref_inheritance` walks the child entry type's allowed fields
+  /// and copies missing values from the parent. A field in this list is skipped during
+  /// that same-name copy. Explicit type remappings still run. Pointer fields such as
+  /// `crossref`, `xref`, and `xdata` belong here: a child must not copy the parent's own
+  /// pointer as a field value.
   #[serde(rename = "noCrossRef")]
   no_cross_ref: Vec<String>,
 }
@@ -141,7 +152,10 @@ pub fn generate(manifest: &Path) -> Result<()> {
     fields.dedup();
   }
 
-  // 3. Globally skipped fields are never inherited; xdata and file are also excluded.
+  // 3. Collect the fields that ordinary inheritance skips. Biber marks these fields with
+  //    a global skip rule (source `*`, target `*`), so read them from every BCF file.
+  //    Also add `crossref` and `xdata`, which point to parent entries, and `file`, which
+  //    names a path on the local machine.
   let mut no_crossref = BTreeSet::new();
   for path in &bcf_files {
     let bcf = parser::parse(&fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?).map_err(|error| anyhow!("parsing {}: {error:?}", path.display()))?;
