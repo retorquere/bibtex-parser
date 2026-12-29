@@ -394,7 +394,6 @@ for (const bibfile of testcases) {
       unabbreviations: unabbreviate && unabbreviations,
       strings: loadstrings ? strings : undefined,
       exception: config.tests.exception.includes(basename),
-      raw: config.tests.raw.includes(basename),
       verbatimFields: config.tests.mendeley.includes(basename)
         ? ['doi', 'eprint', 'files', 'pdf', 'groups', 'ids', 'url', 'verba', 'verbb', 'verbc']
         : undefined,

@@ -788,6 +788,39 @@ impl LibraryRenderer {
     self.render_nodes(&content, context)
   }
 
+  /// Parse a name once and split it at commas in root-level text nodes.
+  ///
+  /// A comma inside a group, inline math, environment, verbatim run, or command argument belongs
+  /// to that node and stays with the part it appears in, so `{Roe, Inc.}, Jane` yields the parts
+  /// `Roe, Inc.` and `Jane`. Rendering must happen after the split because it drops group
+  /// delimiters. Each part is trimmed and empty parts are kept, so callers can apply BibTeX's
+  /// comma-form rules. Custom control sequence definitions found while parsing are shared with
+  /// later fields.
+  pub(crate) fn render_name_parts(&mut self, source: &str) -> Vec<String> {
+    let mut parser = Parser::new_with_control_sequence_definitions(source, std::mem::take(&mut self.control_sequence_definitions));
+    let (content, _) = parser.sequence(false, None, None);
+    self.control_sequence_definitions = parser.control_sequence_definitions;
+    let mut parts = Vec::new();
+    let mut part: Vec<Node> = Vec::new();
+    for node in content {
+      // Root-level text is the only place where a name separator can appear.
+      if let Node::String(text, span) = &node {
+        let mut start = 0;
+        for (offset, _) in text.match_indices(',') {
+          part.push(Node::String(text[start..offset].to_string(), *span));
+          parts.push(std::mem::take(&mut part));
+          start = offset + 1;
+        }
+        part.push(Node::String(text[start..].to_string(), *span));
+      } else {
+        part.push(node);
+      }
+    }
+    parts.push(part);
+    let context = RenderContext::field(RenderMode::Text, false, false);
+    parts.iter().map(|part| self.render_nodes(part, context).trim().to_string()).collect()
+  }
+
   /// Choose the output for an unsupported command.
   ///
   /// With no policy, keep the reconstructed source. `TeX` and `Throw` use a script wrapper,

@@ -181,22 +181,21 @@ fn clean_name_part(value: &str) -> String {
 
 /// Parse one name using extended-name, comma-separated, or first-last syntax.
 ///
-/// In raw mode, keep each component as written instead of rendering its TeX.
-pub(crate) fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer, raw: bool) -> Name {
-  let render = |text: &str, renderer: &mut tex::LibraryRenderer| {
-    if raw { text.to_string() } else { renderer.render(text, tex::RenderContext::field(tex::RenderMode::Text, false, false)) }
-  };
+/// The name is split at root-level commas before rendering, so a comma inside a brace group
+/// stays part of a component.
+pub(crate) fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::LibraryRenderer) -> Name {
   // A fully braced name is an indivisible literal rather than a family/given name pair.
   let unwrapped = remove_outer_braces(input);
   if unwrapped != input {
     return Name {
-      name: Some(render(&unwrapped, renderer).trim().to_string()),
+      name: Some(renderer.render(&unwrapped, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim().to_string()),
       ..Name::default()
     };
   }
-  let raw_input = input.trim();
-  let input = render(raw_input, renderer).trim().to_string();
-  let mut parts = split_top_level(&input, ',');
+  let source = input.trim();
+  // Split at root-level text before rendering: rendering drops group delimiters, so a comma
+  // inside a brace group such as `{Roe, Inc.}` would otherwise become a name separator.
+  let mut parts = renderer.render_name_parts(source);
   if parts.len() == 3 && parts[2].is_empty() {
     // Ignore the trailing empty part before applying BibTeX comma-name rules.
     parts.pop();
@@ -263,7 +262,12 @@ pub(crate) fn parse_name(input: &str, entry_key: &str, renderer: &mut tex::Libra
     return name;
   }
 
-  let words: Vec<String> = split_name_words(raw_input).iter().map(|word| render(word, renderer).trim().to_string()).filter(|word| !word.is_empty()).map(|word| clean_name_part(&word)).collect();
+  let words: Vec<String> = split_name_words(source)
+    .iter()
+    .map(|word| renderer.render(word, tex::RenderContext::field(tex::RenderMode::Text, false, false)).trim().to_string())
+    .filter(|word| !word.is_empty())
+    .map(|word| clean_name_part(&word))
+    .collect();
   if words.len() <= 1 {
     return Name { last_name: words.first().cloned(), ..Name::default() };
   }
@@ -507,18 +511,6 @@ fn remove_outer_braces_fields(options: &Options) -> Vec<String> {
   fields
 }
 
-/// Render a string declaration unless raw mode is active.
-///
-/// Rendering can define TeX control sequences that later fields use.
-fn render_string_value(value: &str, options: &Options, renderer: &mut tex::LibraryRenderer) -> String {
-  // Render string values as TeX and share control sequence definitions with later entries; raw mode keeps
-  // the parsed source without invoking the renderer.
-  if options.raw {
-    return value.to_string();
-  }
-  renderer.render(value, tex::RenderContext::field(tex::RenderMode::Text, false, false))
-}
-
 /// Apply type remappings and allowed parent fields through the cross-reference graph.
 ///
 /// Parents are processed before descendants even when the input lists a parent after its child;
@@ -639,16 +631,13 @@ where
     _ => casing::CaseProtection::AsNeeded,
   };
   let mut renderer = tex::LibraryRenderer::new(options.unsupported, !options.rich_url, case_protection);
-  let preambles = verbatim.preambles.clone();
-  if !options.raw {
-    // Process preambles first so their control sequence definitions are available to later strings.
-    for preamble in &preambles {
-      let _ = renderer.render(preamble, tex::RenderContext::field(tex::RenderMode::Text, false, false));
-    }
+  // Process preambles first so their control sequence definitions are available to later strings.
+  for preamble in &verbatim.preambles {
+    let _ = renderer.render(preamble, tex::RenderContext::field(tex::RenderMode::Text, false, false));
   }
   let mut strings = verbatim.strings;
   for value in strings.values_mut() {
-    *value = render_string_value(value, options, &mut renderer);
+    *value = renderer.render(value, tex::RenderContext::field(tex::RenderMode::Text, false, false));
   }
   let remove_brace_fields = remove_outer_braces_fields(options);
   let (comments, mut jabref) = parse_jabref_metadata(verbatim.comments);
@@ -698,12 +687,6 @@ where
 
       // Merge duplicate keyword fields into one vector without sorting or removing repeats.
       if field == "keywords" || field.starts_with("keywords+duplicate-") {
-        if options.raw {
-          let current_mode = field_mode(&field, options);
-          mode.insert(field.clone(), current_mode);
-          fields.insert(field, FieldValue::Text(value));
-          continue;
-        }
         let value = if remove_brace_fields.contains(&field) { remove_outer_braces(&value) } else { value };
         // Braces keep embedded punctuation inside one keyword during list splitting.
         let parts = split_top_level(&value, ',').into_iter().flat_map(|part| split_top_level(&part, ';')).filter(|keyword| !keyword.is_empty());
@@ -718,7 +701,7 @@ where
       if remove_brace_fields.contains(&field) {
         value = remove_outer_braces(&value);
       }
-      if !options.raw && matches!(field.as_str(), "year" | "month") {
+      if matches!(field.as_str(), "year" | "month") {
         if let Some(integer) = parse_integer_string(&value) {
           value = integer;
         } else if field == "month" {
@@ -741,19 +724,6 @@ where
         fields.insert(field, FieldValue::Text(value));
         continue;
       }
-      if options.raw {
-        // Raw mode still parses typed names/lists, but otherwise returns printed TeX.
-        if current_mode == "namelist" {
-          let names: Vec<_> = split_names(&value).iter().map(|name| parse_name(name, &entry.key, &mut renderer, true)).collect();
-          fields.insert(field, FieldValue::Names(names));
-        } else if current_mode == "literallist" {
-          let items = split_literal_list(&field, &value);
-          fields.insert(field, FieldValue::List(items));
-        } else {
-          fields.insert(field, FieldValue::Text(value));
-        }
-        continue;
-      }
       // Literal lists split the AST before stringifying each element, so braced `and`
       // remains content rather than becoming a separator.
       if current_mode == "literallist" {
@@ -774,7 +744,7 @@ where
         }
       }
       let parsed = match current_mode.as_str() {
-        "namelist" => FieldValue::Names(split_names(&value).iter().map(|name| parse_name(name, &entry.key, &mut renderer, false)).collect()),
+        "namelist" => FieldValue::Names(split_names(&value).iter().map(|name| parse_name(name, &entry.key, &mut renderer)).collect()),
 
         "literallist" => unreachable!("literal lists are parsed before rendering"),
 
@@ -802,35 +772,33 @@ where
     }
   }
   // Keep distinct internal wrappers through normalization; only delivered values use HTML spans.
-  if !options.raw {
-    for value in strings.values_mut() {
-      *value = tex::finalize_markup(value, options.collapse_markup);
-    }
-    for entry in &mut entries {
-      for (field, value) in &mut entry.fields {
-        if matches!(entry.mode.get(field).map(String::as_str), Some("verbatim" | "verbatimlist")) {
-          continue;
+  for value in strings.values_mut() {
+    *value = tex::finalize_markup(value, options.collapse_markup);
+  }
+  for entry in &mut entries {
+    for (field, value) in &mut entry.fields {
+      if matches!(entry.mode.get(field).map(String::as_str), Some("verbatim" | "verbatimlist")) {
+        continue;
+      }
+      match value {
+        FieldValue::Options(_) => {}
+
+        FieldValue::Annotation(annotations) => {
+          finalize_annotation_value(annotations, options.collapse_markup);
         }
-        match value {
-          FieldValue::Options(_) => {}
 
-          FieldValue::Annotation(annotations) => {
-            finalize_annotation_value(annotations, options.collapse_markup);
+        FieldValue::Text(text) => *text = tex::finalize_markup(text, options.collapse_markup),
+
+        FieldValue::List(items) => {
+          for item in items {
+            *item = tex::finalize_markup(item, options.collapse_markup);
           }
+        }
 
-          FieldValue::Text(text) => *text = tex::finalize_markup(text, options.collapse_markup),
-
-          FieldValue::List(items) => {
-            for item in items {
-              *item = tex::finalize_markup(item, options.collapse_markup);
-            }
-          }
-
-          FieldValue::Names(names) => {
-            for name in names {
-              for text in [&mut name.name, &mut name.last_name, &mut name.first_name, &mut name.prefix, &mut name.suffix, &mut name.initial].into_iter().flatten() {
-                *text = tex::finalize_markup(text, options.collapse_markup);
-              }
+        FieldValue::Names(names) => {
+          for name in names {
+            for text in [&mut name.name, &mut name.last_name, &mut name.first_name, &mut name.prefix, &mut name.suffix, &mut name.initial].into_iter().flatten() {
+              *text = tex::finalize_markup(text, options.collapse_markup);
             }
           }
         }

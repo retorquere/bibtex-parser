@@ -108,14 +108,6 @@ let options = Options {
 };
 ```
 
-Set `raw` to skip TeX conversion and sentence casing:
-
-```rust
-let mut options = Options::default();
-options.raw = true;
-let library = parse(source, options);
-```
-
 ### Unicode-to-LaTeX Conversion
 
 The parser exposes the same Unicode-to-LaTeX converter:

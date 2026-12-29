@@ -8,11 +8,10 @@ const snapshotRoot = fileURLToPath(new URL('./snapshots/sentencecase=on+guess^ca
 const expectedRoot = fileURLToPath(new URL('./unicode2latex-expected/', import.meta.url))
 const config = yaml.load(readFileSync(new URL('./config.yaml', import.meta.url), 'utf8'))
 const english = new Set(JSON.parse(readFileSync(new URL('../data/english.json', import.meta.url), 'utf8')).map(language => language.toLowerCase()))
-if (!Array.isArray(config.raw) || !Array.isArray(config.language)) throw new Error('test/config.yaml must list raw and language fixtures')
+if (!Array.isArray(config.language)) throw new Error('test/config.yaml must list language fixtures')
 
 for (const snapshot of globSync('**/*.{bib,bibtex,biblatex}.yaml', { cwd: snapshotRoot, nodir: true }).sort()) {
   const basename = path.basename(snapshot, '.yaml')
-  if (config.raw.includes(basename)) continue
   const library = yaml.load(readFileSync(path.join(snapshotRoot, snapshot), 'utf8'))
   if (!Array.isArray(library?.entries)) continue
   const expected = library.entries

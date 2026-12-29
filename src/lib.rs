@@ -412,8 +412,6 @@ pub struct Options {
   pub max_entries: Option<usize>,
   /// Additional predefined strings, matched without regard to key case.
   pub strings: HashMap<String, String>,
-  /// Skip TeX-to-Unicode conversion and sentence-casing while still parsing field structure.
-  pub raw: bool,
   /// Apply inherited cross-reference fields from the target entry to its children.
   pub apply_crossref: bool,
   /// Case-insensitive field-name patterns that select verbatim mode.
@@ -491,7 +489,6 @@ impl Default for Options {
     Self {
       max_entries: None,
       strings: HashMap::new(),
-      raw: false,
       apply_crossref: true,
       verbatim_fields: default_verbatim_fields(),
       remove_outer_braces: default_remove_outer_braces(),
@@ -896,7 +893,7 @@ mod wasm_bindings {
 // --- Tests ---
 #[cfg(test)]
 mod tests {
-  use super::{FieldValue, Options, ParsedLibrary, Transform, TransformConfig, TransformOptions, field_mode, parse, parse_verbatim, reparse_with_options};
+  use super::{FieldValue, Name, Options, ParsedLibrary, Transform, TransformConfig, TransformOptions, field_mode, parse, parse_verbatim, reparse_with_options};
 
   /// Ensure public parsing and conversion inputs drop carriage returns and turn paragraph
   /// separators into line feeds before internal processing.
@@ -1096,20 +1093,17 @@ mod tests {
   /// Preserve literal backslashes and their following whitespace in verbatim fields.
   fn verbatim_fields_preserve_backslash_words() {
     let source = "@misc{a, file={C:\\Users\\Wu et al.pdf}, custom={\\textbf more \t text \\a word \\ifdefined x \\fi}}";
-    for raw in [false, true] {
-      let options = Options {
-        raw,
-        verbatim_fields: vec!["custom".into()],
-        ..Options::default()
-      };
-      let parsed = parse(source, options);
-      assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-      let entry = &parsed.entries[0];
-      assert_eq!(entry.mode["file"], "verbatim");
-      assert_eq!(entry.verbatim["file"], r"C:\Users\Wu et al.pdf");
-      assert_eq!(entry.fields["file"], FieldValue::Text(r"C:\Users\Wu et al.pdf".into()));
-      assert_eq!(entry.fields["custom"], FieldValue::Text("\\textbf more \t text \\a word \\ifdefined x \\fi".into()));
-    }
+    let options = Options {
+      verbatim_fields: vec!["custom".into()],
+      ..Options::default()
+    };
+    let parsed = parse(source, options);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let entry = &parsed.entries[0];
+    assert_eq!(entry.mode["file"], "verbatim");
+    assert_eq!(entry.verbatim["file"], r"C:\Users\Wu et al.pdf");
+    assert_eq!(entry.fields["file"], FieldValue::Text(r"C:\Users\Wu et al.pdf".into()));
+    assert_eq!(entry.fields["custom"], FieldValue::Text("\\textbf more \t text \\a word \\ifdefined x \\fi".into()));
   }
 
   #[test]
@@ -2056,7 +2050,7 @@ mod tests {
     ));
 
     let mut session = super::tex::LibraryRenderer::default();
-    let narrow_space = super::parse_name("van\u{2005}Loon, John", "", &mut session, false);
+    let narrow_space = super::parse_name("van\u{2005}Loon, John", "", &mut session);
     assert_eq!(narrow_space.last_name.as_deref(), Some("van\u{2005}Loon"));
     assert_eq!(narrow_space.prefix, None);
   }
@@ -2190,6 +2184,50 @@ mod tests {
   }
 
   #[test]
+  /// A comma inside a brace group is content, not a name separator, in every name syntax.
+  fn name_commas_inside_groups_do_not_split() {
+    let expected = Name {
+      last_name: Some("Roe, Inc.".into()),
+      first_name: Some("Jane".into()),
+      ..Name::default()
+    };
+    for source in [
+      "@misc{a, author={{Roe, Inc.}, Jane}}",
+      "@misc{a, author={Jane {Roe, Inc.}}}",
+      "@misc{a, author={family={Roe, Inc.}, given=Jane}}",
+      "@misc{a, author={given=Jane, family={Roe, Inc.}}}",
+    ] {
+      let parsed = parse(source, Options::default());
+      assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors.first());
+      let FieldValue::Names(names) = &parsed.entries[0].fields["author"] else {
+        panic!("{source}: author should be parsed as a name list");
+      };
+      assert_eq!(names, &[expected.clone()], "{source}");
+    }
+
+    // The suffix slot is still recognized around a group containing commas.
+    let parsed = parse("@misc{a, author={{Roe, Inc.}, Jr., Jane}}", Options::default());
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors.first());
+    let FieldValue::Names(names) = &parsed.entries[0].fields["author"] else {
+      panic!("author should be parsed as a name list");
+    };
+    assert_eq!(names[0].last_name.as_deref(), Some("Roe, Inc."));
+    assert_eq!(names[0].suffix.as_deref(), Some("Jr."));
+    assert_eq!(names[0].first_name.as_deref(), Some("Jane"));
+
+    // Root-level commas still separate parts, and TeX inside each part still renders.
+    let parsed = parse("@misc{a, author={H\\'{e}ne, Nils and Roe, Jr., Jane,}}", Options::default());
+    let FieldValue::Names(names) = &parsed.entries[0].fields["author"] else {
+      panic!("author should be parsed as a name list");
+    };
+    assert_eq!(names[0].last_name.as_deref(), Some("He\u{0301}ne"));
+    assert_eq!(names[0].first_name.as_deref(), Some("Nils"));
+    assert_eq!(names[1].last_name.as_deref(), Some("Roe"));
+    assert_eq!(names[1].suffix.as_deref(), Some("Jr."));
+    assert_eq!(names[1].first_name.as_deref(), Some("Jane"));
+  }
+
+  #[test]
   /// Checks recovery from an empty field and normalization of a double-braced institution.
   fn parses_double_comma_fixture_like_default_case() {
     let parsed = fixture(include_str!("../test/better-bibtex/import/double-comma.bib"));
@@ -2211,7 +2249,7 @@ mod tests {
   }
 
   #[test]
-  /// Parses BibLaTeX comma-separated fields as literal lists, including in raw mode.
+  /// Parses BibLaTeX comma-separated fields as literal lists.
   fn separated_biblatex_fields_split_on_commas() {
     let source = "@book{x,entryset={A, {B,C}},related={ref1,ref2},relatedoptions={dataonly,skipbib},xdata={parent}}";
     let parsed = parse(source, Options::default());
@@ -2222,31 +2260,10 @@ mod tests {
     assert_eq!(parsed.entries[0].fields["related"], FieldValue::List(vec!["ref1".into(), "ref2".into()]));
     assert_eq!(parsed.entries[0].fields["relatedoptions"], FieldValue::List(vec!["dataonly".into(), "skipbib".into()]));
     assert_eq!(parsed.entries[0].fields["xdata"], FieldValue::List(vec!["parent".into()]));
-
-    let raw = parse(source, Options { raw: true, ..Options::default() });
-    assert_eq!(raw.entries[0].fields["related"], FieldValue::List(vec!["ref1".into(), "ref2".into()]));
   }
 
   #[test]
-  /// Ensure raw name mode preserves typed structures for extended and three-part comma names.
-  fn raw_name_parsing_matches_rendered_structure() {
-    let source = "@book{x,author={family=Smith, given=Jane and Doe, Jr., Jane}}";
-    let rendered = parse(source, Options::default());
-    let raw = parse(source, Options { raw: true, ..Options::default() });
-    assert_eq!(raw.entries[0].fields["author"], rendered.entries[0].fields["author"]);
-
-    let FieldValue::Names(names) = &raw.entries[0].fields["author"] else {
-      panic!("author should be parsed as a name list");
-    };
-    assert_eq!(names[0].first_name.as_deref(), Some("Jane"));
-    assert_eq!(names[0].last_name.as_deref(), Some("Smith"));
-    assert_eq!(names[1].first_name.as_deref(), Some("Jane"));
-    assert_eq!(names[1].last_name.as_deref(), Some("Doe"));
-    assert_eq!(names[1].suffix.as_deref(), Some("Jr."));
-  }
-
-  #[test]
-  /// Checks top-level keyword splitting, TeX rendering, and raw preservation.
+  /// Checks top-level keyword splitting and TeX rendering.
   fn splits_and_renders_keyword_fields() {
     let parsed = parse("@article{k, keywords={zeta, alpha; beta}}", Options::default());
     let FieldValue::List(keywords) = parsed.entries[0].fields["keywords"].clone() else {
@@ -2271,9 +2288,6 @@ mod tests {
 
     let rendered = parse(r"@article{k, keywords={\textbf{alpha,beta}; \emph{gamma}}}", Options::default());
     assert_eq!(rendered.entries[0].fields["keywords"], FieldValue::List(vec!["<b>alpha,beta</b>".into(), "<i>gamma</i>".into()]));
-
-    let raw = parse(r"@article{k, keywords={\textbf{alpha,beta}; gamma}}", Options { raw: true, ..Options::default() });
-    assert_eq!(raw.entries[0].fields["keywords"], FieldValue::Text(r"\textbf{alpha,beta}; gamma".into()));
   }
 
   /// Force known numbered export fields to verbatim while rejecting incomplete or nonnumeric suffixes.
@@ -2314,7 +2328,6 @@ mod tests {
     let options = Options {
       max_entries: Some(1),
       strings: [("custom".to_string(), "From options".to_string())].into(),
-      raw: false,
       apply_crossref: true,
       verbatim_fields: vec![],
       remove_outer_braces: vec![],

@@ -252,8 +252,6 @@ export interface Options extends ParserOptions {
   removeOuterBraces?: string[]
   /** Override the default parsing mode for individual fields. */
   fieldMode?: Record<string, ParseMode>
-  /** Return field text without LaTeX-to-Unicode conversion. */
-  raw?: boolean
   /** Inherit missing fields from cross-referenced entries. */
   applyCrossRef?: boolean
 }

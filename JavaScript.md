@@ -66,14 +66,6 @@ const options = new Options()
 // (these are all enabled by default)
 ```
 
-Set `options.raw` to skip TeX conversion and sentence casing:
-
-```js
-const options = new Options()
-options.raw = true
-const library = parse(source, options)
-```
-
 ### Unicode-to-LaTeX Conversion
 
 `Transform` converts Unicode text or HTML to LaTeX:
