@@ -51,7 +51,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bbt-bibtex-data"
-version = "17.1.6"
+version = "17.1.7"
 dependencies = [
  "miniz_oxide",
  "serde_json",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "bbt-bibtex-parser"
-version = "17.1.6"
+version = "17.1.7"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -1971,7 +1971,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "17.1.6"
+version = "17.1.7"
 dependencies = [
  "bbt-bibtex-parser",
  "csv",
