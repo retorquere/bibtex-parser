@@ -423,7 +423,7 @@ impl Parser {
 
     let start = self.position;
     // Control words consume a run of letters; control symbols consume one nonletter.
-    let control_word = self.chars[self.position].is_alphabetic();
+    let mut control_word = self.chars[self.position].is_alphabetic();
     if control_word {
       while self.position < self.chars.len() && self.chars[self.position].is_alphabetic() {
         self.position += 1;
@@ -433,15 +433,23 @@ impl Parser {
     }
     let mut name: String = self.chars[start..self.position].iter().collect();
     if name == "a" {
-      // see tabbing explanation above
+      /*
+      Inside tabbing, several punctuation characters are reassigned to tab-stop alignment duties (like \=, \', and \`),
+      which would otherwise collide with text accents. LaTeX uses \a as a prefix to reach those accents inside tabbing:
+      \a' → acute accent (instead of \')
+      \a` → grave accent (instead of \`)
+      \a= → macron accent (instead of \=)
+      */
       match self.chars.get(self.position).copied() {
         Some(accent @ ('=' | '\'' | '`')) => {
           self.position += 1;
+          control_word = false;
           name = accent.to_string();
         }
         _ => return Node::Expansion(Vec::new(), self.span(control_sequence_start, self.position)),
       }
     }
+
     let control_sequence_span = self.span(control_sequence_start, self.position);
     // Literal control sequences bypass arity lookup and recursive argument parsing entirely.
     if matches!(name.as_str(), "verb" | "path") {
