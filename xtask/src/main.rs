@@ -7,6 +7,7 @@ use std::{
 mod abbreviations;
 
 const PARSER_FILES: &[&str] = &["bibtex_parser_bg.wasm", "bibtex_parser.js", "bibtex_parser.d.ts", "bibtex_parser_bg.wasm.d.ts", "index.js", "index.d.ts", "snippets"];
+const DATA_PACKAGE_FILES: &[&str] = &["bibtex_data_bg.wasm", "bibtex_data.js", "bibtex_data.d.ts", "bibtex_data_bg.wasm.d.ts", "data.js", "data.d.ts"];
 const ABBREVIATION_FILES: &[&str] = &["strings.bib", "strings.json", "unabbreviate.json"];
 
 /// Run a command with inherited output and report both launch and exit failures.
@@ -120,10 +121,11 @@ impl Tasks {
     run(Command::new("wasm-pack").current_dir(directory).arg("build").arg(input).args(["--target", "web", "--out-dir"]).arg(output).arg("--out-name").arg(name))
   }
 
-  /// Generate shared mappings and build the parser WASM module and package adapter.
+  /// Generate shared mappings and build the parser and data WASM packages.
   fn build(&self) -> io::Result<()> {
     let dist = self.root.join("dist");
     let pkg = self.root.join("pkg");
+    let data_pkg = self.root.join("pkg-data");
     remove_directory(&dist)?;
     fs::create_dir_all(dist.join("data"))?;
 
@@ -131,6 +133,7 @@ impl Tasks {
     self.copy_unicode_mappings(&pkg, &dist)?;
     self.build_parser_package(&pkg, &dist)?;
     self.copy_package_data(&pkg, &dist)?;
+    self.build_data_package(&data_pkg, &dist)?;
     self.copy_abbreviation_data(&dist)
   }
 
@@ -170,6 +173,18 @@ impl Tasks {
     configure_manifest(&mut manifest)?;
     fs::write(manifest_path, format!("{}\n", serde_json::to_string(&manifest)?))?;
     for file in PARSER_FILES {
+      copy(&pkg.join(file), &dist.join(file))?;
+    }
+    Ok(())
+  }
+
+  /// Build the abbreviation data WASM module and adapter, then copy its artifacts to the distribution.
+  fn build_data_package(&self, pkg: &Path, dist: &Path) -> io::Result<()> {
+    self.wasm_pack(&self.root, &self.root.join("data"), pkg, "bibtex_data")?;
+    let source = pkg.join("data.ts");
+    remove_file(&source)?;
+    with_temporary_copy(&self.root.join("data.ts"), &source, || self.typescript(&source, None, false))?;
+    for file in DATA_PACKAGE_FILES {
       copy(&pkg.join(file), &dist.join(file))?;
     }
     Ok(())

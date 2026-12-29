@@ -23,7 +23,7 @@ strip = "debuginfo"
 
 [features]
 [workspace]
-members = ["xtask"]
+members = ["data", "xtask"]
 resolver = "3"
 
 [lib]

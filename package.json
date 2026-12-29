@@ -10,7 +10,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./bibtex_parser_bg.wasm": "./dist/bibtex_parser_bg.wasm"
+    "./bibtex_parser_bg.wasm": "./dist/bibtex_parser_bg.wasm",
+    "./data": {
+      "types": "./dist/data.d.ts",
+      "import": "./dist/data.js"
+    },
+    "./bibtex_data_bg.wasm": "./dist/bibtex_data_bg.wasm"
   },
   "scripts": {
     "lint": "cargo +nightly fmt --all -- --check",
