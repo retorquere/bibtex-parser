@@ -475,7 +475,7 @@ impl Parser {
       return Node::ControlSequence { name, arguments, span: control_sequence_span };
     }
 
-    let arity = narguments(&name, math.is_some());
+    let arity = narguments(&name);
     for _ in 0..arity {
       // Whitespace separates the control sequence name from either a group or one unbraced token.
       self.skip_argument_space();
@@ -725,20 +725,20 @@ impl Parser {
 
 /// Return how many arguments the parser reads for a known command.
 ///
-/// Accents use the generated mapping table. `_` and `^` take an argument only in math.
-fn narguments(name: &str, in_math: bool) -> usize {
+/// Accents use the generated mapping table. Bare math scripts are parsed as synthetic
+/// `math_`/`math^` nodes in `sequence`, so escaped control symbols like `\_` and `\^`
+/// must not consume an argument here.
+fn narguments(name: &str) -> usize {
   // Accent arity comes from the generated combining table rather than a second accent list.
   if unicode_mapping(&format!("\\{name}")).is_some_and(|mapping| mapping.combining.is_some()) {
     return 1;
   }
-  // Underscore and caret take arguments only while parsing math.
   match name {
     "frac" | "href" => 2,
     "discretionary" => 3,
     "advance" | "allcaps" | "bar" | "begin" | "bibcyr" | "bibstring" | "chsf" | "cite" | "citeauthor" | "cyrchar" | "ding" | "ElsevierGlyph" | "emph" | "end" | "enquote" | "hbox" | "hskip" | "hspace" | "ht" | "mbox" | "mkbibbold" | "mkbibemph" | "mkbibitalic" | "mkbibquote" | "noopsort"
     | "ocirc" | "overline" | "rlap" | "sb" | "section" | "sp" | "subsection" | "subsubsection" | "subsubsubsection" | "symbol" | "t" | "textbf" | "mathbf" | "textcite" | "textit" | "mathit" | "textrm" | "mathrm" | "textsc" | "mathsc" | "textsf" | "mathsf" | "textsl" | "mathsl" | "texttt"
     | "mathtt" | "textup" | "url" | "vphantom" | "vspace" | "wd" | "textsubscript" | "textsuperscript" => 1,
-    "_" | "^" if in_math => 1,
     // Unlisted control sequences stay intact and do not consume following groups as arguments.
     _ => 0,
   }
@@ -1487,9 +1487,6 @@ impl LibraryRenderer {
       "math^" | "math_" => {
         let script = if name == "math^" { "^" } else { "_" };
         return self.render_script_argument(arguments, 0, script, context);
-      }
-      "^" | "_" if mode == RenderMode::Math => {
-        return self.render_script_argument(arguments, 0, name, context);
       }
       "frac" if mode == RenderMode::Math => {
         // Prefer an exact fraction mapping; otherwise compose mapped numerator and denominator scripts.

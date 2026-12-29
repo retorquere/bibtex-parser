@@ -879,7 +879,7 @@ mod render_tests {
 
   #[test]
   fn compound_math_control_sequence_37() {
-    for (value, expected) in [(r#"$\sigma\_$v and w"#, "σ_v and w")] {
+    for (value, expected) in [(r#"$\sigma\_$v and w"#, "σ_v and w"), (r#"25 $^\circ$C"#, "25 °C"), (r#"\ensuremath{x^2}"#, "x²"), (r#"\ensuremath{\frac{3}{2}}"#, "³⁄₂")] {
       let source = format!("@misc{{a,note={{{value}}}}}");
       let parsed = parse(&source, Options::default());
       assert!(parsed.errors.is_empty(), "{value}: {:?}", parsed.errors);
