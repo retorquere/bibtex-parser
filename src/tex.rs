@@ -1655,7 +1655,7 @@ impl LibraryRenderer {
         let body = self.render_nodes(&content[start..end], RenderContext { verbatim: false, ..context });
         markup.wrap(body.trim().to_string())
       }
-      "quotation" | "itemize" => {
+      "enumerate" | "quotation" | "itemize" => {
         let body = self.render_nodes(&content[start..end], RenderContext { verbatim: false, ..context }).trim().to_string();
         if mode != RenderMode::RichText {
           return body;
@@ -1663,8 +1663,9 @@ impl LibraryRenderer {
         match name {
           "quotation" => format!("<blockquote>{body}</blockquote>"),
           "itemize" => format!("<ul>{body}</ul>"),
+          "enumerate" => format!("<ol>{body}</ol>"),
           // The enclosing arm admits only these two environment names.
-          _ => unreachable!("expected quotation or itemize environment"),
+          _ => unreachable!("expected quotation, enumerate or itemize environment"),
         }
       }
       // Do not recurse into unknown environments: their complete source is one unsupported node.

@@ -1340,6 +1340,7 @@ mod tests {
   fn tex_visitor_renders_declarations_lists_and_quotes() {
     assert_eq!(super::tex::render(r"\bf bold \em italic", "literal"), "<b>bold <i>italic</i></b>");
     assert_eq!(super::tex::render(r"\begin{itemize}\item First\item Second\end{itemize}", "richtext"), "<ul><li>First<li>Second</ul>");
+    assert_eq!(super::tex::render(r"\begin{enumerate}\item First\item Second\end{enumerate}", "richtext"), "<ol><li>First<li>Second</ol>");
     assert_eq!(super::tex::render(r"\enquote{quoted}", "literal"), "\u{201c}quoted\u{201d}");
     assert_eq!(super::tex::render(r"\textbf abc", "literal"), "<b>a</b>bc");
     assert_eq!(super::tex::render(r"\LaTeX", "literal"), "L\u{1d2c}T<sub>E</sub>X");
