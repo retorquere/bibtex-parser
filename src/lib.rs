@@ -1151,7 +1151,7 @@ mod tests {
     let nodes = super::tex::parse("alpha  \n\n% comment\n beta gamma");
     assert!(nodes.content.iter().any(|node| matches!(node, super::tex::Node::Whitespace(_, _))));
     assert!(nodes.content.iter().any(|node| matches!(node, super::tex::Node::Parbreak(_))));
-    assert_eq!(super::tex::render("alpha  \n\n% comment\n beta gamma", "title"), "alpha beta gamma");
+    assert_eq!(super::tex::render("alpha  \n\n% comment\n beta gamma", "title"), "alpha % comment beta gamma");
     assert_eq!(super::tex::render(r"foo\ bar", "title"), "foo bar");
     assert_eq!(super::tex::render("A.  \n   B", "literal"), "A. B");
     let nbsp = super::tex::parse("a\u{00a0}b");

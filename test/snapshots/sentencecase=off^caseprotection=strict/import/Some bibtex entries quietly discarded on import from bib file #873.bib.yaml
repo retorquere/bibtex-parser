@@ -14166,7 +14166,9 @@ entries:
         - firstName: Peter
           lastName: Norvig
       school:
-        - Computer Science Division (EECS),University of California at Berkeley
+        - >-
+          Computer Science Division (EECS), % University of California at
+          Berkeley
       title: Unified Theory of Inference for Text Understanding
       year: '1987'
     input: "@phdthesis{Norvig:thesis,\n\tauthor =\t{Peter Norvig},\n\ttitle =\t\t\"Unified Theory of Inference for Text Understanding\",\n\tschool = \t{Computer Science Division (EECS), %\n\t\t\t\tUniversity of California at Berkeley},\n\tyear\t=\t{1987}}"
@@ -27315,10 +27317,11 @@ entries:
         inference consistently averaged about 2 milliseconds while updates
         averaged approximately 1.2 milliseconds. Furthermore, we demonstrate
         that incompleteness is nonproblematic in practice, since our mechanism
-        makes over 99incorporated our method into the XII planner, which
-        supports our Internet Softbot (software robot). The technique cut the
-        number of actions executed by the Softbot by a factor of one hundred,
-        and resulted in a corresponding speedup to XII.
+        makes over 99% of the desired inferences. We incorporated our method
+        into the XII planner, which supports our Internet Softbot (software
+        robot). The technique cut the number of actions executed by the Softbot
+        by a factor of one hundred, and resulted in a corresponding speedup to
+        XII.
       author:
         - firstName: Oren
           lastName: Etzioni
@@ -27608,7 +27611,7 @@ entries:
         Welty; 15. Natural language processing E. Franconi; 16. Description
         logics for data bases A. Borgida, M. Lenzerini and R. Rosati; Appendix.
         Description logic terminology F. Baader; Bibliography. See also
-        http://www.inf.unibz.it/
+        http://www.inf.unibz.it/%7efranconi/dl/course/
       editor:
         - firstName: Franz
           lastName: Baader
