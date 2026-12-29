@@ -878,13 +878,18 @@ mod render_tests {
   }
 
   #[test]
-  fn compound_math_control_sequence_37() {
+  fn compound_math_control_sequence_36_37() {
     for (value, expected) in [
       (r#"$\sigma\_$v and w"#, "σ_v and w"),
       (r#"25 $^\circ$C"#, "25 °C"),
       (r#"\ensuremath{x^2}"#, "x²"),
       (r#"\ensuremath{\frac{3}{2}}"#, "³⁄₂"),
       (r#"\ensuremath{\frac{1}{7}}"#, "\u{2150}"),
+      (r#"$\hat{q}$"#, "q̂"),
+      (r#"$\hat{\iota}$"#, "\u{03b9}\u{0302}"),
+      (r#"$\frac{dN}{d\eta}$"#, "<sup>dN</sup>⁄<sub>dη</sub>"),
+      (r#"$$x^2$$""#, "x²"),
+      (r#"$$\frac{a}{b}$$"#, "ᵃ⁄<sub>b</sub>"),
     ] {
       let source = format!("@misc{{a,note={{{value}}}}}");
       let parsed = parse(&source, Options::default());

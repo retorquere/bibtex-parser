@@ -2610,8 +2610,8 @@ A\u030A > \AA text
 \u2225\u0338 = \nparallel math.unicode-math
 \u2227 = \wedge math
 \u2227 < \textcap text.xecjk
-\u2227 < \widehat math.unicode-math combining
-\u2227 < \hat math.unicode-math combining
+\u0302 < \widehat math.unicode-math combining
+\u0302 < \hat math.unicode-math combining
 \u2228 = \vee math
 \u2229 = \cap math
 \u2229 < \textintersection text.inputenx
@@ -5626,7 +5626,7 @@ A\u030A > \AA text
 \u02cb = \textasciigrave text
  < \@ text
  < \/ text
-\u03B9\u0306\u0301 = \hat{\iota} math
-\u03B9\u0306\u0301 = \textgreek{ῐ} text.textgreek
+\u03B9\u0302 = \hat{\iota} math
+\u03B9\u0306 = \textgreek{ῐ} text.textgreek
 \u03B1\u0306 = \breve{\alpha} math
 \u03B1\u0306 = \textgreek{ᾰ} text.textgreek
