@@ -864,6 +864,7 @@ fn normalize_month(value: &str) -> String {
 #[cfg(test)]
 mod render_tests {
   use super::is_sequence_verbatim_field;
+  use crate::{FieldValue, Options, parse};
 
   /// Recognize only the three numbered export-field families with nonempty ASCII digits.
   #[test]
@@ -873,6 +874,16 @@ mod render_tests {
     }
     for field in ["keywords+duplicate-", "keywords+duplicate-١", "citeulike-linkout-2x", "bdsk-url-1-more", "url-1"] {
       assert!(!is_sequence_verbatim_field(field), "{field}");
+    }
+  }
+
+  #[test]
+  fn compound_math_control_sequence_37() {
+    for (value, expected) in [(r#"$\sigma\_$v and w"#, "σ_v and w")] {
+      let source = format!("@misc{{a,note={{{value}}}}}");
+      let parsed = parse(&source, Options::default());
+      assert!(parsed.errors.is_empty(), "{value}: {:?}", parsed.errors);
+      assert_eq!(parsed.entries[0].fields["note"], FieldValue::Text(expected.into()));
     }
   }
 }
