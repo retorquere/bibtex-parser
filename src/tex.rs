@@ -86,19 +86,6 @@ pub(crate) enum Node {
   Whitespace(String, SourceSpan),
   /// A paragraph break or blank-line separator between TeX segments.
   Parbreak(SourceSpan),
-  /// A TeX comment and its parser metadata; its span may include leading space or one line ending.
-  Comment {
-    /// Text after `%`, excluding the line ending.
-    content: String,
-    /// Source range, possibly including leading whitespace or one line ending.
-    span: SourceSpan,
-    /// Whether the comment follows content on the same line.
-    sameline: bool,
-    /// Whether horizontal whitespace precedes `%` on the same line.
-    leading_whitespace: bool,
-    /// Whether a separate paragraph-break node follows the comment.
-    suffix_parbreak: bool,
-  },
   /// A braced group whose delimiters are retained until rendering.
   Group(Vec<Node>, SourceSpan),
   /// A custom control sequence replacement visited as an argument subtree, not as field-root nodes.
@@ -197,7 +184,7 @@ impl Parser {
   fn node_span(&self, node: &Node) -> SourceSpan {
     match node {
       Node::String(_, span) | Node::Whitespace(_, span) | Node::Parbreak(span) | Node::Group(_, span) | Node::Expansion(_, span) | Node::InlineMath(_, span) | Node::Verb(_, span) => *span,
-      Node::Comment { span, .. } | Node::Environment { span, .. } | Node::ControlSequence { span, .. } => *span,
+      Node::Environment { span, .. } | Node::ControlSequence { span, .. } => *span,
     }
   }
 
@@ -345,59 +332,6 @@ impl Parser {
               nodes.push(Node::Expansion(self.expand_control_sequence(&name, 0, &arguments, span), span));
             }
             control_sequence_node => nodes.push(control_sequence_node),
-          }
-        }
-        '%' => {
-          // Keep comments as distinct AST nodes so later visitors can ignore them without
-          // collapsing adjacent text and whitespace boundaries together.
-          self.flush_text(&mut nodes, &mut text, &mut text_start);
-          let marker = self.position;
-          let line = self.positions[marker].line;
-          let mut comment_start = marker;
-          let mut leading_whitespace = false;
-          let mut sameline = nodes.last().is_some_and(|node| !matches!(node, Node::Parbreak(_)) && self.node_span(node).end.line == line);
-          if let Some(Node::Whitespace(content, span)) = nodes.last() {
-            let whitespace_has_line_break = content.contains('\n');
-            comment_start = span.start.offset;
-            leading_whitespace = !whitespace_has_line_break;
-            sameline &= !whitespace_has_line_break;
-            nodes.pop();
-          }
-          let content_start = self.position + 1;
-          while self.position < self.chars.len() && self.chars[self.position] != '\n' {
-            self.position += 1;
-          }
-          let comment = self.chars[content_start..self.position].iter().collect();
-          let content_end = self.position;
-          let mut line_breaks = 0;
-          let mut line_ending_end = content_end;
-          let mut lookahead = content_end;
-          while lookahead < self.chars.len() {
-            match self.chars[lookahead] {
-              '\n' => {
-                line_breaks += 1;
-                lookahead += 1;
-                line_ending_end = lookahead;
-              }
-              _ => break,
-            }
-            while lookahead < self.chars.len() && !matches!(self.chars[lookahead], '\n') && self.chars[lookahead].is_whitespace() {
-              lookahead += 1;
-            }
-          }
-          let suffix_parbreak = line_breaks > 1;
-          if line_breaks > 0 {
-            self.position = lookahead;
-          }
-          nodes.push(Node::Comment {
-            content: comment,
-            span: self.span(comment_start, if line_breaks == 0 || suffix_parbreak { content_end } else { lookahead }),
-            sameline,
-            leading_whitespace,
-            suffix_parbreak,
-          });
-          if suffix_parbreak {
-            nodes.push(Node::Parbreak(self.span(content_end, line_ending_end)));
           }
         }
         // Keep non-ASCII spacing characters as text so rendering preserves their width.
@@ -981,7 +915,7 @@ impl LibraryRenderer {
       }
       let is_parbreak = matches!(node, Node::Parbreak(_)) || matches!(node, Node::ControlSequence { name, .. } if name == "par");
       if mode == RenderMode::RichText {
-        let next_non_layout = nodes[index + 1..].iter().find(|next| !matches!(next, Node::Whitespace(_, _) | Node::Comment { .. }));
+        let next_non_layout = nodes[index + 1..].iter().find(|next| !matches!(next, Node::Whitespace(_, _)));
         let tie_between_paragraphs = matches!(node, Node::String(text, _) if text == "~" || text == "\u{00a0}") && next_non_layout.is_some_and(|next| matches!(next, Node::Parbreak(_)) || matches!(next, Node::ControlSequence { name, .. } if name == "par"));
         // Collapse repeated paragraph boundaries, their layout whitespace, and ties between them.
         if is_parbreak && paragraph_boundary {
@@ -1008,7 +942,7 @@ impl LibraryRenderer {
 
       if mode == RenderMode::RichText && is_parbreak {
         paragraph_boundary = true;
-      } else if !matches!(node, Node::Comment { .. }) && !rendered.is_empty() {
+      } else if !rendered.is_empty() {
         paragraph_boundary = false;
       }
 
@@ -1189,8 +1123,6 @@ impl LibraryRenderer {
         // A paragraph boundary is structural HTML only for rich-text fields.
         if mode == RenderMode::RichText { "<p>".to_string() } else { " ".to_string() }
       }
-      // Comments affect TeX source layout but never contribute rendered field text.
-      Node::Comment { .. } => String::new(),
       // Verbatim contents bypass normal TeX rendering, preserving their literal text unchanged.
       Node::Verb(contents, _) => contents.clone(),
       // Group delimiters protect structure but are omitted from rendered field text.
@@ -1887,7 +1819,6 @@ fn serialize_nodes_with_mode(nodes: &[Node], print_raw: bool) -> String {
           "\n\n".to_string()
         }
       }
-      Node::Comment { content, .. } => format!("%{content}"),
       Node::Verb(contents, _) => contents.clone(),
       Node::Group(children, _) => {
         format!("{{{}}}", serialize_nodes_with_mode(children, print_raw))

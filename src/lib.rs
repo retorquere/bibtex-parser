@@ -1146,12 +1146,11 @@ mod tests {
   }
 
   #[test]
-  /// Checks whitespace, paragraph breaks, and comments remain as distinct AST nodes.
+  /// Checks whitespace and paragraph breaks remain as distinct AST nodes.
   fn tex_parser_preserves_whitespace_parbreaks_and_comments() {
     let nodes = super::tex::parse("alpha  \n\n% comment\n beta gamma");
     assert!(nodes.content.iter().any(|node| matches!(node, super::tex::Node::Whitespace(_, _))));
     assert!(nodes.content.iter().any(|node| matches!(node, super::tex::Node::Parbreak(_))));
-    assert!(nodes.content.iter().any(|node| matches!(node, super::tex::Node::Comment { .. })));
     assert_eq!(super::tex::render("alpha  \n\n% comment\n beta gamma", "title"), "alpha beta gamma");
     assert_eq!(super::tex::render(r"foo\ bar", "title"), "foo bar");
     assert_eq!(super::tex::render("A.  \n   B", "literal"), "A. B");
@@ -1188,64 +1187,6 @@ mod tests {
                 && span.start.offset == 0
                 && span.end.offset == 2
                 && span.end.column == 3
-    ));
-
-    let comment = super::tex::parse("a % c\nb");
-    assert!(matches!(
-        &comment.content[1],
-        super::tex::Node::Comment {
-            content,
-            span,
-            sameline: true,
-            leading_whitespace: true,
-            suffix_parbreak: false,
-        } if content == " c" && span.start.offset == 1 && span.end.offset == 6
-    ));
-
-    let comment_parbreak = super::tex::parse("a% c\n\nb");
-    assert!(
-      matches!(
-      comment_parbreak.content.as_slice(),
-      [
-          super::tex::Node::String(_, _),
-          super::tex::Node::Comment {
-              content,
-              suffix_parbreak: true,
-              span,
-              ..
-          },
-          super::tex::Node::Parbreak(parbreak_span),
-          super::tex::Node::String(_, _),
-      ] if content == " c"
-          && span.start.offset == 1
-          && span.end.offset == 4
-          && parbreak_span.start.offset == 4
-          && parbreak_span.end.offset == 6
-      ),
-      "{:#?}",
-      comment_parbreak.content
-    );
-
-    let comment_after_linebreak = super::tex::parse("a\n% c\nb");
-    assert!(matches!(
-        &comment_after_linebreak.content[1],
-        super::tex::Node::Comment {
-            content,
-            span,
-            sameline: false,
-            leading_whitespace: false,
-            ..
-        } if content == " c" && span.start.offset == 1 && span.end.offset == 6
-    ));
-
-    let indented_comment = super::tex::parse("a% c\n b");
-    assert!(matches!(
-        indented_comment.content.as_slice(),
-        [
-            super::tex::Node::String(_, _),
-            super::tex::Node::Comment { span, .. },
-            super::tex::Node::String(b, _),
-        ] if span.start.offset == 1 && span.end.offset == 6 && b == "b"
     ));
   }
 

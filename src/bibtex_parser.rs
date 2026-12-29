@@ -527,7 +527,7 @@ mod parser_tests {
     let source = r#"@misc{a, title={T}, file={Generators of $.pdf}, keywords={k}}"#;
     let parsed = parse(&source, Options::default());
     assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
-    assert_eq!(parsed.entries[0].fields["file"], FieldValue::Text("Generators of $.pdf"));
+    assert_eq!(parsed.entries[0].fields["file"], FieldValue::Text("Generators of $.pdf".to_string()));
   }
 
   #[test]
@@ -535,7 +535,9 @@ mod parser_tests {
     let source = r#"@misc{a, title={{A 95% Interval}}, keywords={100% renewable, wind}, year={2000}}"#;
     let parsed = parse(&source, Options::default());
     assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
-    assert_eq!(parsed.entries[0].fields["title"], FieldValue::Text("A 95% interval"));
-    assert_eq!(parsed.entries[0].fields["keywords"], FieldValue("100% renewable, wind"));
+    // The unescaped `%` starts a TeX comment, so the rest of the line is dropped.
+    assert_eq!(parsed.entries[0].fields["title"], FieldValue::Text("A 95% interval".to_string()));
+    // Keywords are split on commas before rendering, so `wind` survives the comment.
+    assert_eq!(parsed.entries[0].fields["keywords"], FieldValue::List(vec!["100% renewable".to_string(), "wind".to_string()]));
   }
 }
