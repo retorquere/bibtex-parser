@@ -888,7 +888,7 @@ mod render_tests {
       (r#"$\hat{q}$"#, "q̂"),
       (r#"$\hat{\iota}$"#, "\u{03b9}\u{0302}"),
       (r#"$\frac{dN}{d\eta}$"#, "<sup>dN</sup>⁄<sub>dη</sub>"),
-      (r#"$$x^2$$""#, "x²"),
+      (r#"$$x^2$$"#, "x²"),
       (r#"$$\frac{a}{b}$$"#, "ᵃ⁄<sub>b</sub>"),
     ] {
       let source = format!("@misc{{a,note={{{value}}}}}");

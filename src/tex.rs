@@ -105,6 +105,8 @@ pub(crate) enum Node {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MathDelimiter {
   Dollar,
+  /// Display math delimited by consecutive dollars; both opener and closer consume two `$`.
+  DoubleDollar,
   Parenthesis,
   Bracket,
   /// Math entered by `\ensuremath`; its brace group supplies the closing delimiter.
@@ -214,6 +216,21 @@ impl Parser {
           self.position += 1;
           closed = true;
           break;
+        }
+        // Consecutive dollars delimit display math and must be consumed together; otherwise the
+        // first pair would open and immediately close empty inline math.
+        '$' if math == Some(MathDelimiter::DoubleDollar) && self.chars.get(self.position + 1) == Some(&'$') => {
+          self.flush_text(&mut nodes, &mut text, &mut text_start);
+          self.position += 2;
+          closed = true;
+          break;
+        }
+        '$' if math.is_none() && self.chars.get(self.position + 1) == Some(&'$') => {
+          self.flush_text(&mut nodes, &mut text, &mut text_start);
+          let start = self.position;
+          self.position += 2;
+          let (content, _) = self.sequence(false, Some(MathDelimiter::DoubleDollar), environment_end);
+          nodes.push(Node::InlineMath(content, self.span(start, self.position)));
         }
         '$' if math.is_none() => {
           self.flush_text(&mut nodes, &mut text, &mut text_start);
@@ -1518,12 +1535,10 @@ impl LibraryRenderer {
         }
         let numerator = self.render_argument(arguments, 0, context);
         let denominator = self.render_argument(arguments, 1, context);
-        return match (script_text(&numerator, "^"), script_text(&denominator, "_")) {
-          (Some(numerator), Some(denominator)) => {
-            format!("{numerator}\u{2044}{denominator}")
-          }
-          _ => latex,
-        };
+        // The fraction slash comes from the shared Unicode table rather than a literal glyph.
+        let slash = unicode_mapping("\\fracslash").and_then(|mapping| mapping.math.as_deref().or(mapping.text.as_deref())).unwrap_or("/");
+        // Script mappings are applied per side so one unsupported side still falls back to markup.
+        return format!("{}{slash}{}", script_or_tag(&numerator, "^"), script_or_tag(&denominator, "_"));
       }
       // Rich text retains paragraph/list structure; scalar fields flatten both markers to spaces.
       "par" => {
@@ -1669,12 +1684,21 @@ impl LibraryRenderer {
   /// lacks a mapping, wrap the whole value in an HTML `sup` or `sub` tag.
   fn render_script_argument(&mut self, arguments: &[Vec<Node>], index: usize, script_prefix: &str, context: RenderContext) -> String {
     let value = self.render_argument(arguments, index, context);
-    if let Some(script) = script_text(&value, script_prefix) {
-      script
-    } else {
-      let tag = if script_prefix == "^" { "sup" } else { "sub" };
-      format!("<{tag}>{value}</{tag}>")
-    }
+    script_or_tag(&value, script_prefix)
+  }
+}
+
+/// Render a script value as Unicode glyphs, falling back to an HTML `sup`/`sub` wrapper.
+///
+/// `value` is already rendered text and `script_prefix` is `^` or `_`. Return the mapped glyphs
+/// when every character has a script mapping; otherwise wrap the original value in the matching
+/// tag so unsupported characters remain readable.
+fn script_or_tag(value: &str, script_prefix: &str) -> String {
+  if let Some(script) = script_text(value, script_prefix) {
+    script
+  } else {
+    let tag = if script_prefix == "^" { "sup" } else { "sub" };
+    format!("<{tag}>{value}</{tag}>")
   }
 }
 
