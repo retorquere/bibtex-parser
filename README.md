@@ -23,6 +23,13 @@ Choose the guide that matches your use case:
 - **[Rust.md](./Rust.md)** – Installation and usage for Rust projects
 - **[Unicode.md](./Unicode.md)** – Generated Unicode-to-LaTeX mapping tables per LaTeX package
 
+## API reference
+
+The generated API pages are separate per language:
+
+- **[JavaScript / TypeScript API](https://retorquere.github.io/bibtex-parser/)** – TypeDoc reference for `@retorquere/bibtex-parser`
+- **[Rust API](https://retorquere.github.io/bibtex-parser/rust/)** – rustdoc reference for crate `bbt-bibtex-parser`
+
 ## Updating Unicode-to-LaTeX fixtures
 
 Run `npm run test:unicode2latex -- --snap --force` to regenerate existing fixture expectations. Redundant `biblatex` and `bibtex` overrides are removed when they match their respective fallback values.

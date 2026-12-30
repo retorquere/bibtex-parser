@@ -1,5 +1,6 @@
 {
   "out": "docs",
+  "name": "BibTeX Parser (TypeDoc)",
   "exclude": "+(gen-tests.ts|__tests__|node_modules|mini|build)",
   "excludePrivate": true,
   "excludeProtected": true,
@@ -8,6 +9,11 @@
   "highlightLanguages": ["bash", "json", "js", "ts", "tsx", "html", "css", "jsonc", "toml", "rust"],
   "readme": "README.md",
   "cacheBust": true,
+  "customCss": "docs-src/typedoc-custom.css",
+  "customJs": "docs-src/typedoc-custom.js",
+  "navigationLinks": {
+    "Rust API (rustdoc)": "https://retorquere.github.io/bibtex-parser/rust/"
+  },
   "gitRevision": "master",
   "entryPoints": ["typedoc-entry.ts"]
 }

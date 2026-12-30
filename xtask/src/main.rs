@@ -13,6 +13,10 @@ const ABBREVIATION_FILES: &[&str] = &["strings.bib", "strings.json", "unabbrevia
 const RUSTDOC_SITE: &str = "docs/rust";
 /// Directory name rustdoc emits for the parser library crate.
 const RUSTDOC_CRATE: &str = "bibtex_parser";
+/// HTML fragment injected into every rustdoc page head to style the API banner.
+const RUSTDOC_HEAD: &str = "docs-src/rustdoc-head.html";
+/// HTML fragment injected before every rustdoc page's content to identify the Rust API.
+const RUSTDOC_BANNER: &str = "docs-src/rustdoc-banner.html";
 
 /// Run a command with inherited output and report both launch and exit failures.
 fn run(command: &mut Command) -> io::Result<()> {
@@ -64,7 +68,7 @@ fn copy(source: &Path, destination: &Path) -> io::Result<()> {
 fn write_rustdoc_index(site: &Path) -> io::Result<()> {
   let target = format!("{RUSTDOC_CRATE}/index.html");
   let html = format!(
-    "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={target}\">\n<title>bbt-bibtex-parser documentation</title>\n</head>\n<body>\n<p><a href=\"{target}\">bibtex_parser documentation</a> | <a href=\"https://github.com/retorquere/bibtex-parser\">GitHub repository</a></p>\n</body>\n</html>\n"
+    "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={target}\">\n<title>bbt-bibtex-parser Rust API documentation</title>\n</head>\n<body>\n<p><a href=\"{target}\">bibtex_parser Rust API documentation</a> | <a href=\"https://github.com/retorquere/bibtex-parser\">GitHub repository</a></p>\n</body>\n</html>\n"
   );
   fs::write(site.join("index.html"), html)
 }
@@ -220,11 +224,16 @@ impl Tasks {
   ///
   /// Replaces any existing rustdoc tree. Cargo writes documentation to `target/doc`;
   /// removing that directory first keeps documentation for other workspace crates out
-  /// of the published site.
+  /// of the published site. The injected banner and styles label this tree as the Rust
+  /// API and link to the TypeDoc site so the two documentation sets stay distinct.
   fn docs_rust(&self) -> io::Result<()> {
     let cargo_doc = self.root.join("target/doc");
     remove_directory(&cargo_doc)?;
-    run(self.cargo().args(["doc", "--no-deps", "--package", "bbt-bibtex-parser", "--locked"]))?;
+    let head = self.root.join(RUSTDOC_HEAD);
+    let banner = self.root.join(RUSTDOC_BANNER);
+    // `cargo rustdoc` passes the trailing flags directly to rustdoc, avoiding the
+    // whitespace quoting rules of RUSTDOCFLAGS for absolute asset paths.
+    run(self.cargo().args(["rustdoc", "--package", "bbt-bibtex-parser", "--locked", "--", "--html-in-header"]).arg(head).arg("--html-before-content").arg(banner))?;
 
     let site = self.root.join(RUSTDOC_SITE);
     remove_directory(&site)?;
@@ -331,9 +340,22 @@ mod tests {
     let html = fs::read_to_string(directory.join("index.html")).unwrap();
     assert!(html.contains(&format!("url={RUSTDOC_CRATE}/index.html")));
     assert!(html.contains(&format!("href=\"{RUSTDOC_CRATE}/index.html\"")));
+    assert!(html.contains("Rust API documentation"));
     assert!(html.contains("https://github.com/retorquere/bibtex-parser"));
     fs::remove_file(directory.join("index.html")).unwrap();
     fs::remove_dir(directory).unwrap();
+  }
+
+  /// The rustdoc banner labels the Rust API and links back to the TypeDoc site.
+  #[test]
+  fn rustdoc_banner_identifies_rust_api() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let banner = fs::read_to_string(root.join(RUSTDOC_BANNER)).unwrap();
+    assert!(banner.contains("rustdoc documentation"));
+    assert!(banner.contains("Rust API reference"));
+    assert!(banner.contains("https://retorquere.github.io/bibtex-parser/"));
+    let head = fs::read_to_string(root.join(RUSTDOC_HEAD)).unwrap();
+    assert!(head.contains(".api-site-banner--rust"));
   }
 
   /// Preserve unrelated wasm-pack metadata while exposing the parser adapter and artifacts.
