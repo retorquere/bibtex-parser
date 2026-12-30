@@ -655,13 +655,14 @@ impl Transform {
     let tables = load_unicode_tables();
     // One generated table serves all styles; BibTeX brace output is adapted below.
     let table = &tables.unicode2latex;
+    let minimal_mode = mode.is_minimal();
     // Minimal mode allows only entries carrying the generated minimal flag.
-    let allowed = |key: &str| !mode.is_minimal() || table.base.get(key).is_some_and(|entry| entry.minimal);
+    let allowed = |key: &str| !minimal_mode || table.base.get(key).is_some_and(|entry| entry.minimal);
     // Alternative packages are not required by the base mapping's TeX.
     let mut map: CharMap = table
       .base
       .iter()
-      .filter(|(chr, _)| allowed(chr))
+      .filter(|(_, entry)| !minimal_mode || entry.minimal)
       .map(|(chr, tex)| {
         let mut tex = tex.clone();
         tex.alt = None;
@@ -724,16 +725,15 @@ impl Transform {
         map.insert(chr, entry);
       }
     }
-    if mode.is_bibtex() {
-      // BibTeX modes use brace-safe control sequences instead of a duplicated table.
-      for entry in map.values_mut() {
-        apply_bibtex_braces(entry);
-      }
-    }
+    let bibtex_mode = mode.is_bibtex();
     let mut math_scripts = IndexMap::new();
     let mut text_script = IndexMap::new();
     // Classify both sides of final mappings once, including package layers and custom overrides.
     for (unicode, entry) in &mut map {
+      if bibtex_mode {
+        // BibTeX modes use brace-safe control sequences instead of a duplicated table.
+        apply_bibtex_braces(entry);
+      }
       if let Some(script) = entry.math.as_deref().and_then(ScriptMapping::math) {
         math_scripts.insert(unicode.clone(), script);
       }
