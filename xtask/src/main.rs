@@ -63,7 +63,9 @@ fn copy(source: &Path, destination: &Path) -> io::Result<()> {
 /// working under any GitHub Pages base path.
 fn write_rustdoc_index(site: &Path) -> io::Result<()> {
   let target = format!("{RUSTDOC_CRATE}/index.html");
-  let html = format!("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={target}\">\n<title>bbt-bibtex-parser documentation</title>\n</head>\n<body>\n<p><a href=\"{target}\">bibtex_parser documentation</a></p>\n</body>\n</html>\n");
+  let html = format!(
+    "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={target}\">\n<title>bbt-bibtex-parser documentation</title>\n</head>\n<body>\n<p><a href=\"{target}\">bibtex_parser documentation</a> | <a href=\"https://github.com/retorquere/bibtex-parser\">GitHub repository</a></p>\n</body>\n</html>\n"
+  );
   fs::write(site.join("index.html"), html)
 }
 
@@ -329,6 +331,7 @@ mod tests {
     let html = fs::read_to_string(directory.join("index.html")).unwrap();
     assert!(html.contains(&format!("url={RUSTDOC_CRATE}/index.html")));
     assert!(html.contains(&format!("href=\"{RUSTDOC_CRATE}/index.html\"")));
+    assert!(html.contains("https://github.com/retorquere/bibtex-parser"));
     fs::remove_file(directory.join("index.html")).unwrap();
     fs::remove_dir(directory).unwrap();
   }

@@ -2,6 +2,8 @@
 
 A BibTeX parser with LaTeX control sequence support. Originally written in JavaScript for Zotero Better BibTeX, now ported to Rust. The Rust version is compiled to WebAssembly for use in Zotero Better BibTeX, while also being available as a standalone Rust crate.
 
+The source code and issue tracker are on [GitHub](https://github.com/retorquere/bibtex-parser).
+
 ## Dual-Target Library
 
 This repository contains the parser available in two forms:

@@ -4,6 +4,7 @@
 //! Synchronous and asynchronous entry points use the same parsing and normalization steps.
 //!
 //! See the [Rust guide](https://retorque.re/bibtex-parser/documents/Rust.html) for installation and usage.
+//! The source code and issue tracker are on [GitHub](https://github.com/retorquere/bibtex-parser).
 
 use serde::{Deserialize, Serialize};
 use std::{

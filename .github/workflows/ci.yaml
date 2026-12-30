@@ -142,6 +142,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
+    - name: initialize Biber submodule
+      run: git submodule update --init -- submodules/biber
     - name: install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
     - name: install node
