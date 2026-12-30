@@ -143,6 +143,8 @@ impl Tasks {
     remove_file(&pkg.join("jabref.js"))?;
     remove_file(&pkg.join("jabref.d.ts"))?;
 
+    // wasm-pack creates the package directory but not its data subdirectory.
+    fs::create_dir_all(pkg.join("data"))?;
     fs::copy(self.root.join("data/english.json"), pkg.join("data/english.json"))?;
     let source = pkg.join("index.ts");
     remove_file(&source)?;
