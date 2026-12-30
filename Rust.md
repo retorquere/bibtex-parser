@@ -236,7 +236,7 @@ cargo xtask test-rust
 
 ### Unicode Mapping Data
 
-The parser and its Unicode-to-LaTeX module use `data/unicode2latex.ssv` as their shared source. The build-time generator in `build/unicode_mapping_generator.rs` produces the mappings. Cargo compiles the parser's Unicode-to-LaTeX data into the crate at build time.
+The parser and its Unicode-to-LaTeX module use `data/unicode2latex.ssv` as their shared source. The build-time generator in `build/unicode_mapping_generator.rs` produces the mappings. Cargo compiles the parser's Unicode-to-LaTeX data into the crate at build time. The generated package mapping tables are published in the [Unicode mapping page](./Unicode.md).
 
 The generator serializes character, package, combining-recipe, stopgap, and reverse-map data in one deterministic payload. Unicode-to-TeX data is stored in a single table shared by all conversion styles; minimal membership is a flag on each entry, and BibTeX brace output is adapted by the runtime. Combining-mark and reverse-map keys are normalized, and conflicting normalized mappings fail the build.
 
@@ -270,6 +270,7 @@ Reverse mappings use a `MappingModes` enum: `Shared` stores one string for both 
 
 - **Source code and issue tracking**: [github.com/retorquere/bibtex-parser](https://github.com/retorquere/bibtex-parser)
 - **Rust API documentation**: [retorque.re/bibtex-parser/rust/](https://retorque.re/bibtex-parser/rust/)
+- **Unicode mapping tables**: [retorque.re/bibtex-parser/documents/Unicode.html](https://retorque.re/bibtex-parser/documents/Unicode.html)
 - **JavaScript version**: [@retorquere/bibtex-parser on npm](https://www.npmjs.com/package/@retorquere/bibtex-parser)
 - **Built for**: [Zotero Better BibTeX](https://retorquere.github.io/zotero-better-bibtex/)
 

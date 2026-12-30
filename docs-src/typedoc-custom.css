@@ -38,3 +38,9 @@ a.api-site-banner__link:hover {
 .tsd-page-toolbar {
     box-shadow: inset 0 3px 0 #3178c6;
 }
+/* Keep wide generated tables inside the content column instead of overlapping the sidebar. */
+.tsd-typography table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+}

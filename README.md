@@ -27,8 +27,9 @@ Choose the guide that matches your use case:
 
 The generated API pages are separate per language:
 
-- **[JavaScript / TypeScript API](https://retorquere.github.io/bibtex-parser/)** – TypeDoc reference for `@retorquere/bibtex-parser`
-- **[Rust API](https://retorquere.github.io/bibtex-parser/rust/)** – rustdoc reference for crate `bbt-bibtex-parser`
+- **[JavaScript / TypeScript API](https://retorque.re/bibtex-parser/)** – TypeDoc reference for `@retorquere/bibtex-parser`
+- **[Rust API](https://retorque.re/bibtex-parser/rust/)** – rustdoc reference for crate `bbt-bibtex-parser`
+- **[Unicode mapping tables](https://retorque.re/bibtex-parser/documents/Unicode.html)** – Generated Unicode-to-LaTeX mappings per LaTeX package
 
 ## Updating Unicode-to-LaTeX fixtures
 

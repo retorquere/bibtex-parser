@@ -35,6 +35,15 @@ a.api-site-banner__link:hover {
     color: #fff;
     text-decoration-thickness: 2px;
 }
+.api-site-banner__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin-left: auto;
+}
+.api-site-banner__links a.api-site-banner__link {
+    margin-left: 0;
+}
 /* Rustdoc lays out body as a single flex row on desktop; wrap so the banner gets its own row. */
 body.rustdoc {
     flex-wrap: wrap;

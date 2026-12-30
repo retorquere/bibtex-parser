@@ -353,7 +353,7 @@ mod tests {
     let banner = fs::read_to_string(root.join(RUSTDOC_BANNER)).unwrap();
     assert!(banner.contains("rustdoc documentation"));
     assert!(banner.contains("Rust API reference"));
-    assert!(banner.contains("https://retorquere.github.io/bibtex-parser/"));
+    assert!(banner.contains("https://retorque.re/bibtex-parser/"));
     let head = fs::read_to_string(root.join(RUSTDOC_HEAD)).unwrap();
     assert!(head.contains(".api-site-banner--rust"));
   }
