@@ -238,27 +238,24 @@ cargo xtask test-rust
 
 The parser and its Unicode-to-LaTeX module use `data/unicode2latex.ssv` as their shared source. The build-time generator in `build/unicode_mapping_generator.rs` produces the mappings. Cargo compiles the parser's Unicode-to-LaTeX data into the crate at build time.
 
-The Unicode-to-LaTeX generator serializes character, package, and combining-recipe
-maps in deterministic key order. At runtime, they are decoded into indexed maps.
+The generator serializes character, package, combining-recipe, stopgap, and reverse-map data in one deterministic payload. Unicode-to-TeX data is stored in a single table shared by all conversion styles; minimal membership is a flag on each entry, and BibTeX brace output is adapted by the runtime. Combining-mark and reverse-map keys are normalized, and conflicting normalized mappings fail the build.
 
-The parser's `build.rs` normalizes shared text/math mappings and merges combining accents, then uses `postcard::to_allocvec` and `miniz_oxide::deflate::compress_to_vec` (level 9) to write `OUT_DIR/unicode_tables.deflate`. Cargo reruns the build script when the configuration or generator changes. Building the parser requires a C compiler for the bundled SQLite used by the generator.
+The parser's `build.rs` normalizes shared text/math mappings and merges combining accents, then uses `postcard::to_allocvec` and `miniz_oxide::deflate::compress_to_vec` (level 9) to write `OUT_DIR/unicode_tables.deflate`. No JSON mapping artifacts are generated. Cargo reruns the build script when the configuration, generator, or shared schema changes. Building the parser requires a C compiler for the bundled SQLite used by the generator.
 
-The embedded payload is a raw DEFLATE stream (no zlib or gzip wrapper) containing a Postcard-encoded `Vec<UnicodeMapping>`. Both build and runtime use the same schema from `shared/unicode_mapping.rs`. Postcard encodes struct fields in declaration order (`key`, `text`, `math`, `combining`), without field names. Its [wire format](https://postcard.jamesmunns.com/wire-format.html) is documented and stable since Postcard 1.0.
+The embedded payload is a raw DEFLATE stream (no zlib or gzip wrapper) containing a Postcard-encoded `UnicodeTablesBlob`. Both build and runtime use the same schema from `shared/unicode_tables.rs`. Postcard encodes struct fields in declaration order, without field names. Its [wire format](https://postcard.jamesmunns.com/wire-format.html) is documented and stable since Postcard 1.0.
 
 ```rust
 // Build time: serialize the shared schema, then compress.
-let encoded = postcard::to_allocvec(&rows)?;
+let encoded = postcard::to_allocvec(&blob)?;
 let compressed = miniz_oxide::deflate::compress_to_vec(&encoded, 9);
 
 // Runtime: decompress, then deserialize the same schema.
 let encoded = miniz_oxide::inflate::decompress_to_vec(&compressed)?;
-let (rows, remaining): (Vec<UnicodeMapping>, _) = postcard::take_from_bytes(&encoded)?;
+let (blob, remaining) = postcard::take_from_bytes::<UnicodeTablesBlob>(&encoded)?;
 assert!(remaining.is_empty());
 ```
 
-Mode and combining fields are `Option<String>`; `None` means unavailable, while `Some("")` is a valid replacement. Scalar source mappings apply to both text and math. Combining accents supplement rather than overwrite those mode values. Keys are unique and sorted by UTF-8 bytes for binary search.
-
-The decoder rejects trailing bytes and invalid key order; a `OnceLock` caches the owned strings for subsequent lookups.
+Reverse mappings use a `MappingModes` enum: `Shared` stores one string for both modes, `Split` keeps text and math independent, and `None` denotes a combining-only entry. Combining accents supplement rather than overwrite mode values. Keys are unique and normalized before serialization. The runtime rejects trailing bytes and duplicate reverse keys; a `OnceLock` caches the decoded tables for subsequent lookups and JavaScript export.
 
 ## Features
 

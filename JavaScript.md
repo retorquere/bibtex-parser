@@ -71,7 +71,7 @@ const options = new Options()
 `Transform` converts Unicode text or HTML to LaTeX:
 
 ```js
-import init, { Transform, biblatex } from '@retorquere/bibtex-parser'
+import init, { Transform, unicodeTables } from '@retorquere/bibtex-parser'
 
 await init()
 
@@ -80,7 +80,7 @@ const result = converter.tolatex('Overall Normalization of the Astrophysical →
 console.log(result.latex, result.packages)
 
 // Access mapping data directly
-console.log(biblatex.base['→'])  // Output: \rightarrow
+console.log(unicodeTables().unicode2latex.base['→'])  // Output: \rightarrow
 ```
 
 `Transform` accepts these `TranslationMode` values:
@@ -119,11 +119,20 @@ It separates output from following ASCII letters, preserves whitespace, and
 does not add a space before other characters.
 `controlsequencespacers: true` has the same effect.
 
-The `biblatex`, `bibtex`, and `minimal` exports expose their mapping tables, each with
-`base` mappings and package-specific overrides. `latex2unicode` exposes reverse mappings.
-The exported combining table lists letter-only names in `combining.control_words`.
-Its `combining.tolatex` recipes contain `mode` and `control_sequence`; the latter is
-the control word or control symbol name without its leading backslash.
+`unicodeTables()` decodes and caches all generated mapping data from the embedded
+compressed payload. Call `init()` or `initSync()` first. The returned object contains:
+
+- `unicode2latex`: the shared Unicode-to-TeX table (`base` mappings, each with a
+  `minimal` flag, and package-specific overrides). BibTeX brace output is adapted
+  during `Transform` conversion; no separate BibTeX table is embedded.
+- `combining`: combining-mark recipes plus `control_words` and `regex` helpers;
+  `recipes` entries contain `mode` and `control_sequence` without a leading backslash.
+- `stopgaps`: fallback mappings and alternative package hints.
+- `latex2unicode`: reverse mappings keyed by normalized TeX spelling; each value has
+  `modes` (`Shared`, `Split`, or `None`) and an optional `combining` mark.
+
+Mapping tables now follow the unified runtime schema instead of the former static
+JSON export files (`biblatex`, `bibtex`, `minimal`, `combining`, `latex2unicode`).
 
 For formatted title text, the converter handles HTML or pseudo-HTML, title casing,
 case protection, quote preferences, and package hints:
@@ -172,8 +181,7 @@ The package exports the following functions and types:
 - `MapOptions` – Converter mapping options
 - `TransformOptions` – Per-conversion options
 - `ParsedLibrary` – Parsed result containing entries and errors
-- `biblatex`, `bibtex`, `minimal` – Pre-computed Unicode-to-LaTeX mapping tables
-- `combining`, `latex2unicode` – Combining-mark recipes and LaTeX-to-Unicode mappings
+- `unicodeTables()` – Decode and cache the generated Unicode mapping tables at runtime
 - `replace_control_sequence_spacers` – Resolve retained separators between LaTeX fragments
 
 ## Features

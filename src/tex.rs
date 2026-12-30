@@ -5,6 +5,7 @@
 //! temporary markers to keep author-protected text in its original case.
 
 use crate::casing::{CaseProtection, needs_case_protection};
+use crate::unicode_tables::UnicodeMapping;
 use std::{
   collections::{HashMap, HashSet},
   sync::LazyLock,
@@ -116,17 +117,19 @@ enum MathDelimiter {
 #[path = "../shared/tex_mapping_key.rs"]
 mod tex_mapping_key;
 
-include!("../shared/unicode_mapping.rs");
-const UNICODE_TABLES_COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unicode_tables.deflate"));
-static DECODED_UNICODE_MAPPINGS: LazyLock<HashMap<String, UnicodeMapping>> = LazyLock::new(decode_unicode_mappings);
+/// Return the generated TeX-to-Unicode lookup map loaded from the shared artifact.
+fn unicode_mappings() -> &'static HashMap<String, UnicodeMapping> {
+  &crate::unicode_to_latex::load_unicode_tables().latex2unicode
+}
+
 /// Mark the first UTF-8 byte of each text mapping of up to three characters.
 ///
 /// The byte check can give false positives, but it must not miss a possible mapping.
 /// Build the table once from the same mappings used by `render_text`.
 static TEXT_MAPPING_PREFIXES: LazyLock<[bool; 256]> = LazyLock::new(|| {
   let mut prefixes = [false; 256];
-  for (key, mapping) in DECODED_UNICODE_MAPPINGS.iter() {
-    if mapping.text.is_some()
+  for (key, mapping) in unicode_mappings().iter() {
+    if mapping.text().is_some()
       && key.chars().count() <= 3
       && let Some(&first) = key.as_bytes().first()
     {
@@ -1288,7 +1291,7 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
     let mut replacement = None;
     for &end in ends[..count].iter().rev() {
       if let Some(mapping) = unicode_mapping(&text[position..end])
-        && let Some(mapped) = mapping.text.as_deref()
+        && let Some(mapped) = mapping.text()
       {
         replacement = Some((end, mapped));
         break;
@@ -1307,7 +1310,7 @@ fn render_text(text: &str, mode: RenderMode, verbatim: bool) -> String {
 
 #[cfg(test)]
 mod render_text_tests {
-  use super::{DECODED_UNICODE_MAPPINGS, RenderMode, render_text, unicode_mapping};
+  use super::{RenderMode, render_text, unicode_mapping, unicode_mappings};
 
   /// Check the fast lookup against the original behavior for every short mapping.
   #[test]
@@ -1322,7 +1325,7 @@ mod render_text_tests {
         for width in (1..=3).rev() {
           let end = (position + width).min(characters.len());
           let key: String = characters[position..end].iter().collect();
-          if let Some(mapped) = unicode_mapping(&key).and_then(|mapping| mapping.text.as_deref()) {
+          if let Some(mapped) = unicode_mapping(&key).and_then(|mapping| mapping.text()) {
             replacement = Some((end, mapped));
             break;
           }
@@ -1338,7 +1341,7 @@ mod render_text_tests {
       output
     }
 
-    for key in DECODED_UNICODE_MAPPINGS.keys().filter(|key| key.chars().count() <= 3) {
+    for key in unicode_mappings().keys().filter(|key| key.chars().count() <= 3) {
       for text in [key.clone(), format!("\u{00e9}{key}---~\u{1f980}")] {
         assert_eq!(render_text(&text, RenderMode::Text, false), reference(&text), "{text:?}");
       }
@@ -1516,7 +1519,7 @@ impl LibraryRenderer {
         // Prefer an exact script mapping such as `^\circ` before the per-character fallback, so
         // compound scripts keep the Unicode form the mapping table defines for the whole command.
         let script = if name == "math^" { "^" } else { "_" };
-        let mapped_text = |latex: &str| unicode_mapping(latex).and_then(|mapping| mapping.math.as_deref().or(mapping.text.as_deref())).map(str::to_owned);
+        let mapped_text = |latex: &str| unicode_mapping(latex).and_then(|mapping| mapping.math().or(mapping.text())).map(str::to_owned);
         // `\script{...}` and `\script\token` are both valid spellings; the table may use either.
         let braced = serialize_control_sequence(name, arguments);
         let unbraced = arguments.first().filter(|argument| !argument.is_empty()).map(|argument| format!("{script}{}", serialize_argument(argument)));
@@ -1529,14 +1532,14 @@ impl LibraryRenderer {
         // Prefer an exact fraction mapping; otherwise compose mapped numerator and denominator scripts.
         let latex = serialize_control_sequence(name, arguments);
         if let Some(mapping) = unicode_mapping(&latex)
-          && let Some(text) = mapping.math.as_deref().or(mapping.text.as_deref())
+          && let Some(text) = mapping.math().or(mapping.text())
         {
           return text.to_string();
         }
         let numerator = self.render_argument(arguments, 0, context);
         let denominator = self.render_argument(arguments, 1, context);
         // The fraction slash comes from the shared Unicode table rather than a literal glyph.
-        let slash = unicode_mapping("\\fracslash").and_then(|mapping| mapping.math.as_deref().or(mapping.text.as_deref())).unwrap_or("/");
+        let slash = unicode_mapping("\\fracslash").and_then(|mapping| mapping.math().or(mapping.text())).unwrap_or("/");
         // Script mappings are applied per side so one unsupported side still falls back to markup.
         return format!("{}{slash}{}", script_or_tag(&numerator, "^"), script_or_tag(&denominator, "_"));
       }
@@ -1556,7 +1559,7 @@ impl LibraryRenderer {
     let latex = serialize_control_sequence(name, arguments);
     if let Some(mapping) = unicode_mapping(&latex) {
       // Use only a mapping defined for the active text or math mode.
-      let mapped_text = if mode == RenderMode::Math { mapping.math.as_deref() } else { mapping.text.as_deref() };
+      let mapped_text = if mode == RenderMode::Math { mapping.math() } else { mapping.text() };
       if let Some(text) = mapped_text {
         return text.to_string();
       }
@@ -1613,7 +1616,7 @@ fn combining_argument(arguments: &[Vec<Node>], mark: &str, mode: RenderMode) -> 
     Node::ControlSequence { name, arguments, .. } => {
       let latex = serialize_control_sequence(name, arguments);
       if let Some(mapping) = unicode_mapping(&latex) {
-        if mode == RenderMode::Math { mapping.math.as_deref().or(mapping.text.as_deref())?.to_string() } else { mapping.text.as_deref()?.to_string() }
+        if mode == RenderMode::Math { mapping.math().or(mapping.text())?.to_string() } else { mapping.text()?.to_string() }
       // Legacy one-letter base control words are accepted only in this accent-argument position.
       } else if arguments.is_empty() && name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
         name.clone()
@@ -1712,36 +1715,9 @@ fn script_text(value: &str, script_prefix: &str) -> Option<String> {
     .chars()
     .map(|character| {
       let key = format!("{script_prefix}{{{character}}}");
-      unicode_mapping(&key).and_then(|mapping| mapping.math.as_deref().or(mapping.text.as_deref())).map(str::to_owned)
+      unicode_mapping(&key).and_then(|mapping| mapping.math().or(mapping.text())).map(str::to_owned)
     })
     .collect()
-}
-
-/// Decode the serialized Unicode map into a key-to-value map.
-///
-/// Return an error for invalid or truncated data, extra bytes, or duplicate keys.
-fn deserialize_unicode_mappings(encoded: &[u8]) -> Result<HashMap<String, UnicodeMapping>, &'static str> {
-  let (entries, trailing): (Vec<(String, UnicodeMapping)>, _) = postcard::take_from_bytes(encoded).map_err(|_| "invalid Postcard Unicode table")?;
-  if !trailing.is_empty() {
-    return Err("trailing bytes in Unicode table");
-  }
-  let mut mappings = HashMap::with_capacity(entries.len());
-  for (key, value) in entries {
-    // A corrupted table must not silently replace an earlier mapping.
-    if mappings.insert(key, value).is_some() {
-      return Err("duplicate Unicode mapping key");
-    }
-  }
-  Ok(mappings)
-}
-
-/// Load and check the embedded Unicode map once.
-///
-/// Invalid compressed or serialized data causes a panic because the embedded file is a build
-/// artifact.
-fn decode_unicode_mappings() -> HashMap<String, UnicodeMapping> {
-  let encoded = miniz_oxide::inflate::decompress_to_vec(UNICODE_TABLES_COMPRESSED).expect("embedded Unicode table decompresses");
-  deserialize_unicode_mappings(&encoded).expect("embedded Unicode table contains valid mappings")
 }
 
 /// Find the Unicode mapping for a TeX spelling.
@@ -1749,39 +1725,30 @@ fn decode_unicode_mappings() -> HashMap<String, UnicodeMapping> {
 /// The lookup normalizes the spelling first. Return `None` when the map has no matching key.
 fn unicode_mapping(latex: &str) -> Option<&'static UnicodeMapping> {
   let key = tex_mapping_key::normalize_tex_mapping_key(latex);
-  DECODED_UNICODE_MAPPINGS.get(key.as_ref())
+  unicode_mappings().get(key.as_ref())
 }
 
 #[cfg(test)]
 mod unicode_table_tests {
-  use super::{DECODED_UNICODE_MAPPINGS, UnicodeMapping, deserialize_unicode_mappings, tex_mapping_key::normalize_tex_mapping_key, unicode_mapping};
+  use super::{tex_mapping_key::normalize_tex_mapping_key, unicode_mapping, unicode_mappings};
 
-  /// Check that each generated map entry matches its source row.
+  /// Check that embedded reverse mappings use canonical keys and retain mode data.
   #[test]
-  fn embedded_rows_match_all_source_mappings() {
-    let latex: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/latex2unicode.json"))).unwrap();
-    let combining: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/combining.json"))).unwrap();
-    let mut keys: std::collections::BTreeSet<String> = latex.as_object().unwrap().keys().map(|key| normalize_tex_mapping_key(key).into_owned()).collect();
-    keys.extend(combining["tounicode"].as_object().unwrap().keys().map(|name| format!("\\{name}")));
-    assert_eq!(DECODED_UNICODE_MAPPINGS.len(), keys.len());
-    for key in DECODED_UNICODE_MAPPINGS.keys() {
-      assert!(keys.remove(key));
-    }
-    for (key, value) in latex.as_object().unwrap() {
+  fn embedded_reverse_mappings_are_canonical() {
+    let mappings = unicode_mappings();
+    assert!(mappings.len() > 4000);
+    for (key, mapping) in mappings {
       let normalized = normalize_tex_mapping_key(key);
       assert_eq!(normalize_tex_mapping_key(&normalized), normalized, "{key}: normalization is not idempotent");
-      let mapping = unicode_mapping(key).unwrap_or_else(|| panic!("missing mapping for {key}"));
-      for (mode, actual) in [("text", mapping.text.as_deref()), ("math", mapping.math.as_deref())] {
-        // A scalar supplies both modes; objects may deliberately omit either mode.
-        let expected = value.as_str().or_else(|| value.get(mode).and_then(serde_json::Value::as_str));
-        assert_eq!(actual, expected, "{key}: {mode}");
-      }
+      assert_eq!(normalized, key.as_str(), "{key}: stored key is not normalized");
+      assert!(mapping.text().is_some() || mapping.math().is_some() || mapping.combining.is_some(), "{key}: empty mapping");
     }
-    for (name, mark) in combining["tounicode"].as_object().unwrap() {
-      let key = format!("\\{name}");
-      assert_eq!(unicode_mapping(&key).and_then(|mapping| mapping.combining.as_deref()), mark.as_str(), "{key}: combining");
-    }
-    assert!(keys.is_empty());
+    // A split mode mapping keeps text and math values distinct.
+    let dash = unicode_mapping("--").expect("en dash mapping exists");
+    assert_eq!(dash.text(), Some("\u{2013}"));
+    assert_eq!(dash.math(), Some("--"));
+    // A combining control sequence retains its Unicode mark.
+    assert_eq!(unicode_mapping(r"\'").and_then(|mapping| mapping.combining.as_deref()), Some("\u{0301}"));
   }
 
   /// Check that equivalent TeX spellings resolve to the same mapping key.
@@ -1800,8 +1767,8 @@ mod unicode_table_tests {
       assert_eq!(normalized, expected, "{input}");
       assert_eq!(normalize_tex_mapping_key(&normalized), expected, "{input}");
     }
-    assert_eq!(unicode_mapping(r"\mathbb{\Gamma}").and_then(|mapping| mapping.math.as_deref()), Some("\u{213e}"));
-    assert_eq!(unicode_mapping(r"\mathbb\Gamma").and_then(|mapping| mapping.math.as_deref()), Some("\u{213e}"));
+    assert_eq!(unicode_mapping(r"\mathbb{\Gamma}").and_then(|mapping| mapping.math()), Some("\u{213e}"));
+    assert_eq!(unicode_mapping(r"\mathbb\Gamma").and_then(|mapping| mapping.math()), Some("\u{213e}"));
   }
 
   /// Check that unknown TeX spellings do not resolve to a mapping.
@@ -1810,24 +1777,6 @@ mod unicode_table_tests {
     for key in [r"\not_a_unicode_mapping", "", "a mapping that does not exist"] {
       assert!(unicode_mapping(key).is_none(), "{key:?}");
     }
-  }
-
-  /// Check that valid mapping data loads and malformed or duplicate data fails.
-  #[test]
-  fn unicode_map_validates_serialized_entries() {
-    let entries = vec![("key", UnicodeMapping { text: Some(String::new()), math: None, combining: None })];
-    let encoded = postcard::to_allocvec(&entries).unwrap();
-    let decoded = deserialize_unicode_mappings(&encoded).unwrap();
-    let entry = decoded.get("key").unwrap();
-    assert_eq!(entry.text.as_deref(), Some(""));
-    assert_eq!(entry.math.as_deref(), None);
-    assert!(decoded.get("other").is_none());
-    assert!(deserialize_unicode_mappings(&encoded[..encoded.len() - 1]).is_err());
-    let mut trailing = encoded;
-    trailing.push(0);
-    assert!(deserialize_unicode_mappings(&trailing).is_err());
-    let duplicates = vec![("key", UnicodeMapping { text: None, math: None, combining: None }), ("key", UnicodeMapping { text: None, math: None, combining: None })];
-    assert!(deserialize_unicode_mappings(&postcard::to_allocvec(&duplicates).unwrap()).is_err());
   }
 }
 

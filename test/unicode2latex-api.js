@@ -2,21 +2,23 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { before, test } from 'node:test'
 
-import init, { Transform, biblatex, bibtex, combining, latex2unicode, minimal, replace_control_sequence_spacers } from '@retorquere/bibtex-parser'
+import init, { Transform, replace_control_sequence_spacers, unicodeTables } from '@retorquere/bibtex-parser'
 
 before(async () => {
   const wasm = readFileSync(new URL(import.meta.resolve('@retorquere/bibtex-parser/bibtex_parser_bg.wasm')))
   await init({ module_or_path: wasm })
 })
 
-test('exported mapping tables are available', () => {
-  for (const table of [biblatex, bibtex, minimal, combining, latex2unicode]) {
-    assert.ok(Object.keys(table).length > 0)
-  }
-  assert.ok(biblatex.base['£'])
-  assert.ok(combining.control_words.includes('acute'))
-  assert.deepEqual(combining.tolatex['\u0301'], { mode: 'text', control_sequence: "'" })
-  assert.deepEqual(combining.tolatex['\u0305'], { mode: 'math', control_sequence: 'overline' })
+test('runtime mapping tables are available', () => {
+  const tables = unicodeTables()
+  assert.strictEqual(tables, unicodeTables())
+  assert.ok(Object.keys(tables.unicode2latex.base).length > 0)
+  assert.ok(tables.unicode2latex.base['£'])
+  assert.ok(tables.combining.control_words.includes('acute'))
+  assert.deepEqual(tables.combining.recipes['\u0301'], { mode: 'text', control_sequence: "'" })
+  assert.deepEqual(tables.combining.recipes['\u0305'], { mode: 'math', control_sequence: 'overline' })
+  assert.ok(Object.keys(tables.stopgaps).length > 0)
+  assert.ok(Object.keys(tables.latex2unicode).length > 0)
 })
 
 test('all translation modes use Transform', () => {

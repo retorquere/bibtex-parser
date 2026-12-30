@@ -1,11 +1,6 @@
 /** @module @retorquere/bibtex-parser */
-import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsTransform, replace_control_sequence_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm } from './bibtex_parser.js'
+import init, { initSync, parse as parseWasm, parseAsync as parseAsyncWasm, parseVerbatim as parseVerbatimWasm, parseVerbatimAsync as parseVerbatimAsyncWasm, JsTransform, replace_control_sequence_spacers, tokenize as tokenizeWasm, toSentenceCase as toSentenceCaseWasm, toTitleCase as toTitleCaseWasm, unicodeTables as unicodeTablesWasm } from './bibtex_parser.js'
 import englishDefaults from './data/english.json' with { type: 'json' }
-import biblatexTable from './data/unicode2latex/biblatex.json' with { type: 'json' }
-import bibtexTable from './data/unicode2latex/bibtex.json' with { type: 'json' }
-import combiningTable from './data/unicode2latex/combining.json' with { type: 'json' }
-import latex2unicodeTable from './data/unicode2latex/latex2unicode.json' with { type: 'json' }
-import minimalTable from './data/unicode2latex/minimal.json' with { type: 'json' }
 
 /** Inputs for asynchronous WASM initialization: a URL-like resource to fetch, bytes, or a compiled module. */
 export type { InitInput } from './bibtex_parser.js'
@@ -392,6 +387,8 @@ export interface TeXChar {
   mathcontrolsequencespacer?: boolean
   stopgap?: boolean
   combining?: boolean
+  /** Whether the mapping is included in minimal conversion modes. */
+  minimal?: boolean
   /** Package names required by this mapping. */
   alt?: string[]
 }
@@ -430,25 +427,76 @@ export interface MapOptions {
   charmap?: CharMap
 }
 
-/** BibLaTeX Unicode-to-LaTeX mappings. */
-export const biblatex = biblatexTable as TeXMap
-/** BibTeX Unicode-to-LaTeX mappings. */
-export const bibtex = bibtexTable as TeXMap
-/** Minimal Unicode-to-LaTeX mappings. */
-export const minimal = minimalTable as TeXMap
-/** Combining-mark mappings and the TeX recipes used to convert them. */
-export const combining = combiningTable as {
+/** Text and math replacements for one normalized TeX mapping. */
+export type MappingModes =
+  | { Shared: string }
+  | { Split: { text?: string; math?: string } }
+  | 'None'
+
+/** One normalized TeX mapping and its optional combining mark. */
+export interface UnicodeMapping {
+  /** Mode replacements for this TeX spelling. */
+  modes: MappingModes
+  /** Unicode mark represented by a combining control sequence, when defined. */
+  combining?: string
+}
+
+/** A base fallback and packages that can provide a better mapping. */
+export interface StopgapMapping {
+  /** Base TeX used to check whether the fallback remains selected. */
+  tex: string
+  /** Packages offering alternatives; these are not needed for the fallback TeX. */
+  packages: string[]
+}
+
+/** Fallback metadata for the text and math forms of a Unicode key. */
+export interface Stopgap {
+  /** Text-mode fallback, when defined. */
+  text?: StopgapMapping
+  /** Math-mode fallback, when defined. */
+  math?: StopgapMapping
+}
+
+/** Output mode and control sequence for one combining-mark recipe. */
+export interface CombiningRecipe {
+  /** Mode in which the recipe applies. */
+  mode: OutputMode
+  /** Control sequence applied to the base character, without a leading backslash. */
+  control_sequence: string
+}
+
+/** Combining-mark recipes and derived helper data. */
+export interface CombiningTables {
+  /** Ordered-NFD mark sequences mapped to their recipe. */
+  recipes: Record<string, CombiningRecipe>
   /** Letter-only TeX names used in combining-mark recipes. */
   control_words: string[]
-  /** Output mode and control sequence for each combining mark. */
-  tolatex: Record<string, { mode: OutputMode; control_sequence: string }>
-  /** Unicode characters represented by each combining mark. */
-  tounicode: Record<string, string>
   /** Regular expression source used to recognize combining sequences. */
   regex: string
 }
-/** LaTeX-to-Unicode mappings, optionally split by text and math mode. */
-export const latex2unicode = latex2unicodeTable as Record<string, string | { text?: string; math?: string }>
+
+/** All generated Unicode mapping tables. */
+export interface UnicodeTables {
+  /** Unicode-to-TeX mappings shared by all conversion styles. */
+  unicode2latex: TeXMap
+  /** Combining-mark recipes and helpers. */
+  combining: CombiningTables
+  /** Base stopgaps and alternative packages, keyed by normalized Unicode. */
+  stopgaps: Record<string, Stopgap>
+  /** TeX-to-Unicode mappings, keyed by normalized TeX spelling. */
+  latex2unicode: Record<string, UnicodeMapping>
+}
+
+let cachedUnicodeTables: UnicodeTables | undefined
+
+/**
+ * Return the generated Unicode mapping tables.
+ *
+ * The tables are decoded from the embedded compressed payload on first call and cached. Call {@link init} or {@link initSync} before calling this function.
+ */
+export function unicodeTables(): UnicodeTables {
+  return (cachedUnicodeTables ??= unicodeTablesWasm() as UnicodeTables)
+}
 
 /** Resolve internal NUL separator markers after LaTeX fragments have been joined. */
 export { replace_control_sequence_spacers }

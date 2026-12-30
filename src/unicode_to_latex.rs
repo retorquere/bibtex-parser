@@ -34,12 +34,15 @@
 
 use crate::canonical_order::ordered_nfd;
 use crate::combining_mode::Mode;
+use crate::unicode_tables::{CharacterTableData, CombiningTables, Stopgap, UnicodeMapping, UnicodeTablesBlob};
 use indexmap::{IndexMap, IndexSet};
-use serde::Deserialize;
-use std::sync::OnceLock;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, sync::OnceLock};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 use wasm_bindgen::prelude::*;
+
+pub use crate::unicode_tables::TeX;
 
 impl Mode {
   /// Return the other output mode when the current mapping is unavailable.
@@ -61,32 +64,6 @@ pub enum Markup {
   Minimal,
   /// Parse full HTML.
   Full,
-}
-
-/// Named package overrides, each containing a Unicode-to-TeX map.
-type PackageOverrides = IndexMap<String, CharMap>;
-
-/// Combining mark sequences mapped to their mode and control sequence.
-type CombiningMap = IndexMap<String, (Mode, String)>;
-
-/// A generated base fallback and packages offering Unicode-to-TeX alternatives.
-///
-/// Field order matches the build-time Postcard representation.
-#[derive(Clone, Deserialize)]
-struct StopgapMapping {
-  /// Base TeX used to check whether the fallback is still selected.
-  tex: String,
-  /// Candidate packages, not requirements for the fallback output.
-  packages: Vec<String>,
-}
-
-/// Stopgap mappings in text and math modes, in build-time serialization order.
-#[derive(Clone, Default, Deserialize)]
-struct Stopgap {
-  /// Text-mode fallback, if defined.
-  text: Option<StopgapMapping>,
-  /// Math-mode fallback, if defined.
-  math: Option<StopgapMapping>,
 }
 
 impl Stopgap {
@@ -111,67 +88,57 @@ impl Stopgap {
   }
 }
 
-/// Default Unicode-to-TeX map and package-specific overrides for one conversion mode.
-struct CharacterTable {
-  default_map: CharMap,
-  package_overrides: PackageOverrides,
-}
-
-/// Mappings for each conversion mode and shared combining-mark recipes.
-struct UnicodeTables {
-  minimal: CharacterTable,
-  bibtex: CharacterTable,
-  biblatex: CharacterTable,
-  combining_marks: CombiningMap,
+/// Mappings shared by runtime conversion and wasm export.
+///
+/// Field order matches the serialized unified table so the export exposes the
+/// same names as the generation schema.
+#[derive(Serialize)]
+pub(crate) struct UnicodeTables {
+  unicode2latex: CharacterTableData,
+  combining: CombiningTables,
   /// Generated base stopgaps, indexed by ordered-NFD Unicode key.
   stopgaps: IndexMap<String, Stopgap>,
-}
-
-/// Compact serialized representation emitted by the table generator.
-#[derive(Deserialize)]
-struct SerializedUnicodeTables {
-  minimal: (CharMap, PackageOverrides),
-  bibtex: (CharMap, PackageOverrides),
-  biblatex: (CharMap, PackageOverrides),
-  combining_marks: CombiningMap,
-  stopgaps: IndexMap<String, Stopgap>,
+  /// Normalized TeX-to-Unicode lookup map.
+  pub(crate) latex2unicode: HashMap<String, UnicodeMapping>,
 }
 
 /// Unicode mappings decompressed and indexed once for the current process.
 static UNICODE_TABLES: OnceLock<UnicodeTables> = OnceLock::new();
 
+/// Decode one Postcard Unicode table payload and build its runtime lookup map.
+///
+/// Return an error for invalid/truncated input, trailing bytes, or duplicate
+/// reverse-mapping keys so corrupt embedded data cannot silently overwrite a
+/// mapping.
+fn decode_unicode_tables(encoded: &[u8]) -> std::result::Result<UnicodeTables, &'static str> {
+  let (blob, trailing) = postcard::take_from_bytes::<UnicodeTablesBlob>(encoded).map_err(|_| "invalid Postcard Unicode table")?;
+  if !trailing.is_empty() {
+    return Err("trailing bytes in Unicode table");
+  }
+  let UnicodeTablesBlob { unicode2latex, combining, stopgaps, latex2unicode } = blob;
+  let mut mappings = HashMap::with_capacity(latex2unicode.len());
+  for (key, value) in latex2unicode {
+    if mappings.insert(key, value).is_some() {
+      return Err("duplicate Unicode mapping key");
+    }
+  }
+  Ok(UnicodeTables {
+    unicode2latex,
+    combining,
+    stopgaps,
+    latex2unicode: mappings,
+  })
+}
+
 /// Load and cache the embedded Unicode tables.
 ///
 /// The build must provide a valid compressed Postcard table. Invalid data
 /// panics because the table is a required build artifact.
-fn load_unicode_tables() -> &'static UnicodeTables {
+pub(crate) fn load_unicode_tables() -> &'static UnicodeTables {
   UNICODE_TABLES.get_or_init(|| {
-    const COMPRESSED_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unicode_to_latex_tables.deflate"));
+    const COMPRESSED_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unicode_tables.deflate"));
     let decompressed = miniz_oxide::inflate::decompress_to_vec(COMPRESSED_TABLES).expect("Unicode table decompression succeeds");
-    let tables: SerializedUnicodeTables = postcard::from_bytes(&decompressed).expect("Unicode table deserialization succeeds");
-
-    let minimal = CharacterTable {
-      default_map: tables.minimal.0,
-      package_overrides: tables.minimal.1,
-    };
-
-    let bibtex = CharacterTable {
-      default_map: tables.bibtex.0,
-      package_overrides: tables.bibtex.1,
-    };
-
-    let biblatex = CharacterTable {
-      default_map: tables.biblatex.0,
-      package_overrides: tables.biblatex.1,
-    };
-
-    UnicodeTables {
-      minimal,
-      bibtex,
-      biblatex,
-      combining_marks: tables.combining_marks,
-      stopgaps: tables.stopgaps,
-    }
+    decode_unicode_tables(&decompressed).expect("Unicode table deserialization succeeds")
   })
 }
 
@@ -180,7 +147,7 @@ fn load_unicode_tables() -> &'static UnicodeTables {
 /// Only alphabetic expansions in the minimal table are used; other characters
 /// remain unchanged. This runs before title casing.
 pub(crate) fn expand_compatibility_ligatures(text: &str) -> String {
-  let map = &load_unicode_tables().minimal.default_map;
+  let map = &load_unicode_tables().unicode2latex.base;
   let mut output = String::with_capacity(text.len());
   for character in text.chars() {
     // ASCII characters are already expanded and need no table lookup.
@@ -189,7 +156,7 @@ pub(crate) fn expand_compatibility_ligatures(text: &str) -> String {
       continue;
     }
     let chr = character.to_string();
-    let replacement = map.get(&chr).and_then(|entry| entry.text.as_deref()).filter(|value| value.len() > 1 && value.bytes().all(|byte| byte.is_ascii_alphabetic()));
+    let replacement = map.get(&chr).filter(|entry| entry.minimal).and_then(|entry| entry.text.as_deref()).filter(|value| value.len() > 1 && value.bytes().all(|byte| byte.is_ascii_alphabetic()));
     // The minimal table limits these plain alphabetic expansions to compatibility ligatures.
     if let Some(replacement) = replacement {
       output.push_str(replacement);
@@ -198,22 +165,6 @@ pub(crate) fn expand_compatibility_ligatures(text: &str) -> String {
     }
   }
   output
-}
-
-/// A character's text/math TeX outputs and conversion metadata.
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct TeX {
-  pub text: Option<String>,
-  pub math: Option<String>,
-  #[serde(default)]
-  pub textcontrolsequencespacer: bool,
-  #[serde(default)]
-  pub mathcontrolsequencespacer: bool,
-  #[serde(default)]
-  pub stopgap: bool,
-  #[serde(default)]
-  pub combining: bool,
-  pub alt: Option<Vec<String>>,
 }
 
 /// Character or normalized-sequence mappings.
@@ -236,6 +187,21 @@ pub struct TranslateOptions {
   pub bracemath: bool,
   pub preservecontrolsequencespacers: bool,
   pub markup: Markup,
+}
+
+/// Convert BibLaTeX brace control symbols to their BibTeX-safe text names.
+///
+/// The single generated Unicode-to-TeX table stores BibLaTeX brace output.
+/// BibTeX conversion styles call this on selected entries so `{` and `}` emit
+/// `\textbraceleft` and `\textbraceright` without embedding a second table.
+fn apply_bibtex_braces(entry: &mut TeX) {
+  match entry.text.as_deref() {
+    // Replace the opening-brace control symbol with its BibTeX-safe name.
+    Some("\\{") => entry.text = Some("\\textbraceleft".into()),
+    // Replace the closing-brace control symbol with its BibTeX-safe name.
+    Some("\\}") => entry.text = Some("\\textbraceright".into()),
+    _ => {}
+  }
 }
 
 impl TeX {
@@ -606,6 +572,11 @@ impl ConversionMode {
   pub(crate) fn is_minimal(self) -> bool {
     matches!(self, Self::BibTeXMinimal | Self::BibLaTeXMinimal)
   }
+
+  /// Return whether this mode emits BibTeX-compatible TeX.
+  fn is_bibtex(self) -> bool {
+    matches!(self, Self::BibTeX | Self::BibTeXCreator | Self::BibTeXMinimal)
+  }
 }
 
 /// A Unicode-to-TeX map built for one conversion policy.
@@ -682,16 +653,13 @@ impl Transform {
     let mode = config.mode;
     let options = config.mappings;
     let tables = load_unicode_tables();
-    // Creator mode uses the bibtex table, then applies creator-specific grouping below.
-    let selected_table = match mode {
-      ConversionMode::BibTeX | ConversionMode::BibTeXCreator | ConversionMode::BibTeXMinimal => &tables.bibtex,
-      ConversionMode::BibLaTeX | ConversionMode::BibLaTeXMinimal => &tables.biblatex,
-    };
-    // The generated minimal table contains precisely the SSV-flagged keys.
-    let allowed = |key: &str| !mode.is_minimal() || tables.minimal.default_map.contains_key(key);
+    // One generated table serves all styles; BibTeX brace output is adapted below.
+    let table = &tables.unicode2latex;
+    // Minimal mode allows only entries carrying the generated minimal flag.
+    let allowed = |key: &str| !mode.is_minimal() || table.base.get(key).is_some_and(|entry| entry.minimal);
     // Alternative packages are not required by the base mapping's TeX.
-    let mut map: CharMap = selected_table
-      .default_map
+    let mut map: CharMap = table
+      .base
       .iter()
       .filter(|(chr, _)| allowed(chr))
       .map(|(chr, tex)| {
@@ -704,7 +672,7 @@ impl Transform {
     let mut stopgaps: IndexMap<String, Stopgap> = tables.stopgaps.iter().filter_map(|(chr, stopgap)| map.get(chr).map(|entry| (chr.clone(), stopgap.matching(entry)))).collect();
     // Package overrides are layered in the requested order; later ones win.
     for package in options.packages {
-      if let Some(overrides) = selected_table.package_overrides.get(&package) {
+      if let Some(overrides) = table.package.get(&package) {
         for (chr, tex) in overrides.iter().filter(|(chr, _)| allowed(chr)) {
           let mut tex = tex.clone();
           tex.alt = Some(vec![package.clone()]);
@@ -729,16 +697,18 @@ impl Transform {
         }
       }
     }
-    // ASCII overrides restore default BibTeX mappings even when another table was selected.
+    // ASCII overrides restore default BibTeX mappings even when another style was selected.
     for character in options.ascii.unwrap_or_default().chars() {
       let chr = character.to_string();
-      if let Some(entry) = tables.bibtex.default_map.get(&chr) {
+      if let Some(entry) = table.base.get(&chr) {
         let mut tex = entry.clone();
         tex.alt = None;
-        map.insert(chr, tex);
+        // ASCII overrides use the BibTeX default, including brace-safe output.
+        apply_bibtex_braces(&mut tex);
+        map.insert(chr, tex.clone());
         // Restoring a base mapping must also restore its matching stopgap metadata.
         if let Some(stopgap) = tables.stopgaps.get(&character.to_string()) {
-          stopgaps.insert(character.to_string(), stopgap.matching(entry));
+          stopgaps.insert(character.to_string(), stopgap.matching(&tex));
         }
       }
     }
@@ -752,6 +722,12 @@ impl Transform {
         let chr = if mode.is_minimal() { unicode.nfd().collect() } else { ordered_nfd(&unicode) };
         stopgaps.shift_remove(&chr);
         map.insert(chr, entry);
+      }
+    }
+    if mode.is_bibtex() {
+      // BibTeX modes use brace-safe control sequences instead of a duplicated table.
+      for entry in map.values_mut() {
+        apply_bibtex_braces(entry);
       }
     }
     let mut math_scripts = IndexMap::new();
@@ -871,16 +847,17 @@ impl Transform {
   /// Keep the base metadata and place the accent command inside any script.
   fn apply(&self, base_entry: &TeX, marks: &str) -> Option<TeX> {
     // Unknown marks are handled as literal text by the caller.
-    let (mode, control_sequence) = load_unicode_tables().combining_marks.get(marks)?;
+    let recipe = load_unicode_tables().combining.recipes.get(marks)?;
     // A control sequence must not be applied to a base that lacks its declared mode.
-    base_entry.get(*mode)?;
+    base_entry.get(recipe.mode)?;
     let mut entry = base_entry.clone();
-    match *mode {
+    match recipe.mode {
       // Retain only the form compatible with the selected combining entry.
       Mode::Text => entry.math = None,
       Mode::Math => entry.text = None,
     }
     transform_combined(&mut entry, |character| {
+      let control_sequence = &recipe.control_sequence;
       let uses_control_word = control_sequence.bytes().any(|byte| byte.is_ascii_alphabetic());
       let is_single = character.chars().count() == 1 || is_control_word(character);
       let is_whitespace = character.chars().any(char::is_whitespace);
@@ -1038,9 +1015,9 @@ impl Translation<'_> {
               // Keep modifying the base so later compatible marks can still apply.
               entry = mapped;
               has_mapping = true;
-            } else if let Some((mark_mode, control_sequence)) = load_unicode_tables().combining_marks.get(mark) {
+            } else if let Some(recipe) = load_unicode_tables().combining.recipes.get(mark) {
               // A known mark in the wrong mode gets its own empty argument.
-              following.push(TeX::in_mode(*mark_mode, format!("\\{control_sequence}{{}}")));
+              following.push(TeX::in_mode(recipe.mode, format!("\\{}{{}}", recipe.control_sequence)));
             } else {
               // Give an unknown combining mark a space base so it does not attach to preceding output.
               following.push(TeX::in_mode(Mode::Text, format!(" {mark}")));
@@ -1144,7 +1121,7 @@ mod tests {
   #[test]
   #[ignore]
   fn benchmark_combining_recipe_lookups() {
-    let map = &load_unicode_tables().combining_marks;
+    let map = &load_unicode_tables().combining.recipes;
     let mut sorted: Vec<_> = map.iter().collect();
     sorted.sort_unstable_by_key(|(key, _)| key.as_str());
     let queries: Vec<_> = map.keys().map(String::as_str).chain(["\u{0301}\u{0300}", "\u{0338}", "\u{10ffff}"]).collect();
@@ -1502,17 +1479,15 @@ mod tests {
   #[test]
   fn generated_unicode_table_keys_are_ordered() {
     let tables = load_unicode_tables();
-    for table in [&tables.minimal, &tables.bibtex, &tables.biblatex] {
-      for (chr, _) in &table.default_map {
-        assert_eq!(ordered_nfd(chr), *chr, "misordered mapping key: {chr:?}");
-      }
-      for (_, map) in &table.package_overrides {
-        for (chr, _) in map {
-          assert_eq!(ordered_nfd(chr), *chr, "misordered package mapping key: {chr:?}");
-        }
+    for (chr, _) in &tables.unicode2latex.base {
+      assert_eq!(ordered_nfd(chr), *chr, "misordered mapping key: {chr:?}");
+    }
+    for (_, map) in &tables.unicode2latex.package {
+      for (chr, _) in map {
+        assert_eq!(ordered_nfd(chr), *chr, "misordered package mapping key: {chr:?}");
       }
     }
-    for chr in tables.combining_marks.keys() {
+    for chr in tables.combining.recipes.keys() {
       assert_eq!(ordered_nfd(chr), *chr, "misordered combining recipe key: {chr:?}");
     }
   }
@@ -1630,13 +1605,42 @@ mod tests {
     assert_eq!(minimal.tolatex("<widget title=\"a > b\"><b>x</b></widget>"), format!("{opening}\\textbf{{x}}{closing}"));
   }
 
-  /// Ensure the converter and exported JSON agree on a real configured mapping.
+  /// Ensure the converter and unified table agree on a real configured mapping.
   #[test]
-  fn generated_json_matches_converter() {
-    let serialized_table: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/biblatex.json"))).unwrap();
-    let expected = serialized_table["base"]["\u{00a3}"]["text"].as_str().unwrap();
+  fn generated_table_matches_converter() {
+    let expected = load_unicode_tables().unicode2latex.base.get("\u{00a3}").and_then(|tex| tex.text.as_deref()).unwrap();
+    assert_eq!(expected, "\\pounds");
     let actual = Transform::new(TransformConfig::default()).unwrap().with_options(TranslateOptions::default()).tolatex("\u{00a3}");
     assert_eq!(actual, expected);
+  }
+
+  /// Check that the unified payload rejects truncated, trailing, and duplicate data.
+  #[test]
+  fn unified_table_validates_serialized_entries() {
+    use crate::unicode_tables::MappingModes;
+    let entries = vec![(
+      "key".to_owned(),
+      UnicodeMapping {
+        modes: MappingModes::Shared(String::new()),
+        combining: None,
+      },
+    )];
+    let blob = UnicodeTablesBlob { latex2unicode: entries, ..UnicodeTablesBlob::default() };
+    let encoded = postcard::to_allocvec(&blob).unwrap();
+    let decoded = decode_unicode_tables(&encoded).unwrap();
+    let entry = decoded.latex2unicode.get("key").unwrap();
+    assert_eq!(entry.text(), Some(""));
+    assert_eq!(entry.math(), Some(""));
+    assert!(decoded.latex2unicode.get("other").is_none());
+    assert!(decode_unicode_tables(&encoded[..encoded.len() - 1]).is_err());
+    let mut trailing = encoded;
+    trailing.push(0);
+    assert!(decode_unicode_tables(&trailing).is_err());
+    let duplicates = UnicodeTablesBlob {
+      latex2unicode: vec![("key".to_owned(), UnicodeMapping::default()), ("key".to_owned(), UnicodeMapping::default())],
+      ..UnicodeTablesBlob::default()
+    };
+    assert!(decode_unicode_tables(&postcard::to_allocvec(&duplicates).unwrap()).is_err());
   }
 
   /// Expand compatibility ligatures for every mode while preserving the reverse IJ control sequence.
@@ -1649,8 +1653,8 @@ mod tests {
         "dz ff fi fl ffi ffl st ij lj nj"
       );
     }
-    let reverse: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/latex2unicode.json"))).unwrap();
-    assert_eq!(reverse["\\ij"], "\u{0133}");
+    let reverse = load_unicode_tables().latex2unicode.get("\\ij").unwrap();
+    assert_eq!(reverse.text(), Some("\u{0133}"));
   }
 
   /// Keep settings and package hints independent across contexts borrowing the same transform.

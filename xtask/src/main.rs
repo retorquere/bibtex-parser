@@ -98,7 +98,7 @@ impl Tasks {
     command
   }
 
-  /// Ensure the build script has generated Unicode mappings.
+  /// Ensure the build script has generated the embedded Unicode table.
   fn ensure_unicode_mappings(&self) -> io::Result<()> {
     run(self.cargo().args(["build", "--lib"]))
   }
@@ -129,30 +129,10 @@ impl Tasks {
     remove_directory(&dist)?;
     fs::create_dir_all(dist.join("data"))?;
 
-    self.ensure_unicode_mappings()?;
-    self.copy_unicode_mappings(&pkg, &dist)?;
     self.build_parser_package(&pkg, &dist)?;
     self.copy_package_data(&pkg, &dist)?;
     self.build_data_package(&data_pkg, &dist)?;
     self.copy_abbreviation_data(&dist)
-  }
-
-  /// Copy generated Unicode JSON mappings into the package and distribution.
-  fn copy_unicode_mappings(&self, pkg: &Path, dist: &Path) -> io::Result<()> {
-    let gen_mappings = self.root.join("gen/unicode2latex");
-    let package_mappings = pkg.join("data/unicode2latex");
-    let distribution_mappings = dist.join("data/unicode2latex");
-    remove_directory(&package_mappings)?;
-    fs::create_dir_all(&package_mappings)?;
-    fs::create_dir_all(&distribution_mappings)?;
-    for entry in fs::read_dir(&gen_mappings)? {
-      let entry = entry?;
-      if entry.path().extension().is_some_and(|extension| extension == "json") {
-        fs::copy(entry.path(), package_mappings.join(entry.file_name()))?;
-        fs::copy(entry.path(), distribution_mappings.join(entry.file_name()))?;
-      }
-    }
-    Ok(())
   }
 
   /// Build the WASM parser and its TypeScript adapter, then copy package artifacts to the distribution.

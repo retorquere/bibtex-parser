@@ -46,6 +46,7 @@ wildflower = "0.3"
 [build-dependencies]
 anyhow = "1.0.104"
 csv = "1.4.0"
+indexmap = { version = "2", features = ["serde"] }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }

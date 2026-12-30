@@ -24,6 +24,8 @@ pub(crate) mod htmlparser;
 mod prepositions;
 mod tex;
 mod tokenizer;
+#[path = "../shared/unicode_tables.rs"]
+mod unicode_tables;
 mod unicode_to_latex;
 
 pub(crate) use bibtex_parser::{Parser, VERBATIM_FIELDS};
@@ -816,6 +818,15 @@ mod wasm_bindings {
   /// Serialize Rust maps as plain JavaScript objects rather than key/value pair arrays.
   fn encode_result<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
     value.serialize(&serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true)).map_err(|error| JsValue::from_str(&error.to_string()))
+  }
+
+  /// Return all generated Unicode mapping tables for JavaScript callers.
+  ///
+  /// Tables are decoded from the embedded compressed payload on first use;
+  /// callers must initialize the WASM module before calling this function.
+  #[wasm_bindgen(js_name = unicodeTables)]
+  pub fn unicode_tables_js() -> Result<JsValue, JsValue> {
+    encode_result(crate::unicode_to_latex::load_unicode_tables())
   }
 
   /// Tokenize input text and return its recognized tokens.
