@@ -269,6 +269,7 @@ Reverse mappings use a `MappingModes` enum: `Shared` stores one string for both 
 ## Related
 
 - **Source code and issue tracking**: [github.com/retorquere/bibtex-parser](https://github.com/retorquere/bibtex-parser)
+- **Rust API documentation**: [retorque.re/bibtex-parser/rust/](https://retorque.re/bibtex-parser/rust/)
 - **JavaScript version**: [@retorquere/bibtex-parser on npm](https://www.npmjs.com/package/@retorquere/bibtex-parser)
 - **Built for**: [Zotero Better BibTeX](https://retorquere.github.io/zotero-better-bibtex/)
 

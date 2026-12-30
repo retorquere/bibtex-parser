@@ -2,6 +2,8 @@
 //! according to its mode. The scanner handles entries, recovery, and string joins. The `tex`
 //! module reads and renders TeX. The `casing` and `tokenizer` modules handle title casing.
 //! Synchronous and asynchronous entry points use the same parsing and normalization steps.
+//!
+//! See the [Rust guide](https://retorque.re/bibtex-parser/documents/Rust.html) for installation and usage.
 
 use serde::{Deserialize, Serialize};
 use std::{

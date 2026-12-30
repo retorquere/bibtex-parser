@@ -196,6 +196,7 @@ The package exports the following functions and types:
 ## Related
 
 - **Source code and issue tracking**: [github.com/retorquere/bibtex-parser](https://github.com/retorquere/bibtex-parser)
+- **JavaScript API documentation**: [retorque.re/bibtex-parser/](https://retorque.re/bibtex-parser/)
 - **Rust version**: [crates.io/crates/bbt-bibtex-parser](https://crates.io/crates/bbt-bibtex-parser)
 - **Used in**: [Zotero Better BibTeX](https://retorquere.github.io/zotero-better-bibtex/)
 

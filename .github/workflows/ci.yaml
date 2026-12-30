@@ -142,6 +142,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
+    - name: install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
     - name: install node
       uses: actions/setup-node@v7
       with:
@@ -156,6 +158,8 @@ jobs:
         path: dist/
     - name: generate documentation
       run: npm run docs --ignore-scripts -- --treatWarningsAsErrors
+    - name: generate Rust documentation
+      run: npm run docs:rust --ignore-scripts
     - name: configure Pages
       uses: actions/configure-pages@v6
     - name: upload documentation

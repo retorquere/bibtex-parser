@@ -9,6 +9,10 @@ mod abbreviations;
 const PARSER_FILES: &[&str] = &["bibtex_parser_bg.wasm", "bibtex_parser.js", "bibtex_parser.d.ts", "bibtex_parser_bg.wasm.d.ts", "index.js", "index.d.ts", "snippets"];
 const DATA_PACKAGE_FILES: &[&str] = &["bibtex_data_bg.wasm", "bibtex_data.js", "bibtex_data.d.ts", "bibtex_data_bg.wasm.d.ts", "data.js", "data.d.ts"];
 const ABBREVIATION_FILES: &[&str] = &["strings.bib", "strings.json", "unabbreviate.json"];
+/// Subdirectory of the generated documentation site that holds the rustdoc tree.
+const RUSTDOC_SITE: &str = "docs/rust";
+/// Directory name rustdoc emits for the parser library crate.
+const RUSTDOC_CRATE: &str = "bibtex_parser";
 
 /// Run a command with inherited output and report both launch and exit failures.
 fn run(command: &mut Command) -> io::Result<()> {
@@ -50,6 +54,17 @@ fn copy(source: &Path, destination: &Path) -> io::Result<()> {
     fs::copy(source, destination)?;
   }
   Ok(())
+}
+
+/// Write the entry page that forwards `docs/rust/` to the crate documentation.
+///
+/// Cargo does not emit a root `index.html` when documenting a single crate, so the
+/// published rustdoc tree needs one. The target is relative so the redirect keeps
+/// working under any GitHub Pages base path.
+fn write_rustdoc_index(site: &Path) -> io::Result<()> {
+  let target = format!("{RUSTDOC_CRATE}/index.html");
+  let html = format!("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={target}\">\n<title>bbt-bibtex-parser documentation</title>\n</head>\n<body>\n<p><a href=\"{target}\">bibtex_parser documentation</a></p>\n</body>\n</html>\n");
+  fs::write(site.join("index.html"), html)
 }
 
 /// Run an action with a temporary copied file and remove it even when the action fails.
@@ -199,6 +214,24 @@ impl Tasks {
     Ok(())
   }
 
+  /// Generate the rustdoc site for the parser crate into `docs/rust`.
+  ///
+  /// Replaces any existing rustdoc tree. Cargo writes documentation to `target/doc`;
+  /// removing that directory first keeps documentation for other workspace crates out
+  /// of the published site.
+  fn docs_rust(&self) -> io::Result<()> {
+    let cargo_doc = self.root.join("target/doc");
+    remove_directory(&cargo_doc)?;
+    run(self.cargo().args(["doc", "--no-deps", "--package", "bbt-bibtex-parser", "--locked"]))?;
+
+    let site = self.root.join(RUSTDOC_SITE);
+    remove_directory(&site)?;
+    copy(&cargo_doc, &site)?;
+    // Cargo locks the documentation directory while building; the lock file is not site content.
+    remove_file(&site.join(".lock"))?;
+    write_rustdoc_index(&site)
+  }
+
   /// Run workspace tests; Cargo generates shared Unicode mappings as needed.
   fn test_rust(&self) -> io::Result<()> {
     run(self.cargo().args(["test", "--workspace"]))
@@ -240,6 +273,7 @@ fn main() -> io::Result<()> {
       tasks.wasm_pack(&tasks.root, &tasks.root, Path::new("pkg"), "bibtex_parser")
     }
     "test-rust" => tasks.test_rust(),
+    "docs-rust" => tasks.docs_rust(),
     "test-release" => tasks.test_release(),
     "start" => tasks.build(),
     "test" => tasks.test(),
@@ -283,6 +317,19 @@ mod tests {
     assert_eq!(fs::read_to_string(&destination).unwrap(), "keep");
     fs::remove_file(source).unwrap();
     fs::remove_file(destination).unwrap();
+    fs::remove_dir(directory).unwrap();
+  }
+
+  /// The rustdoc root page forwards to the crate index with a relative link.
+  #[test]
+  fn rustdoc_index_redirects_to_crate_documentation() {
+    let directory = env::temp_dir().join(format!("bbt-xtask-rustdoc-test-{}", std::process::id()));
+    fs::create_dir(&directory).unwrap();
+    write_rustdoc_index(&directory).unwrap();
+    let html = fs::read_to_string(directory.join("index.html")).unwrap();
+    assert!(html.contains(&format!("url={RUSTDOC_CRATE}/index.html")));
+    assert!(html.contains(&format!("href=\"{RUSTDOC_CRATE}/index.html\"")));
+    fs::remove_file(directory.join("index.html")).unwrap();
     fs::remove_dir(directory).unwrap();
   }
 
