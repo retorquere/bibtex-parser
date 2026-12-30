@@ -6,5 +6,6 @@
  * @module
  * @document JavaScript.md
  * @document Rust.md
+ * @document Unicode.md
  */
 export * from './dist/index.js'

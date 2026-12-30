@@ -38,7 +38,13 @@ fn main() {
   crossref_generator::generate(&manifest).expect("cross-reference data generation succeeds");
   generate_parser_data(&manifest);
   let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
-  unicode_mapping_generator::load(&manifest, &output).expect("Unicode mappings generate from the shared configuration");
+  let unicode_blob = unicode_mapping_generator::load(&manifest, &output).expect("Unicode mappings generate from the shared configuration");
+
+  // Generate the site page only in a Git checkout, not when building a
+  // published crate archive where the source tree should stay read-only.
+  if manifest.join(".git").exists() {
+    unicode_mapping_generator::write_markdown(&manifest.join("Unicode.md"), &unicode_blob).expect("Unicode mapping page is writable");
+  }
 }
 
 #[derive(Deserialize, Serialize)]

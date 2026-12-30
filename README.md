@@ -21,6 +21,7 @@ Choose the guide that matches your use case:
 
 - **[JavaScript.md](./JavaScript.md)** – Installation and usage for JavaScript/TypeScript projects
 - **[Rust.md](./Rust.md)** – Installation and usage for Rust projects
+- **[Unicode.md](./Unicode.md)** – Generated Unicode-to-LaTeX mapping tables per LaTeX package
 
 ## Updating Unicode-to-LaTeX fixtures
 
